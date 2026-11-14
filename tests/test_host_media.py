@@ -164,6 +164,10 @@ def test_swap_of_a_missing_drive_keeps_everything(tmp_path: Path) -> None:
     assert m.fdc.drives[0].image is None
 
 
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write a 0o444 file",
+)
 def test_readonly_file_is_read_write_protected(tmp_path: Path) -> None:
     p = _dsk(tmp_path / "ro.dsk")
     os.chmod(p, 0o444)

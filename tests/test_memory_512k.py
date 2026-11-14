@@ -31,6 +31,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 _CONFIG = _ROOT / "config"
 
 _FAKE_ROM_32K = bytes(32768)
+_HAVE_HB_F1XD_DISK_ROM = (_ROOT / "roms" / "hb_f1xd" / "hb-f1xd_disk.rom").exists()
 
 
 def _write(path: Path, content: str) -> None:
@@ -435,6 +436,7 @@ def test_rejected_on_msx1_base_machine(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.skipif(not _HAVE_HB_F1XD_DISK_ROM, reason="real HB-F1XD disk ROM not present")
 def test_real_hb_f1xd_has_no_ram_mapper(tmp_path: Path) -> None:
     """Sanity check against the real machine catalogue: hb_f1xd (real
     hardware) accepts memory_512k, hb_f1xd_256k (hypothetical, already has a

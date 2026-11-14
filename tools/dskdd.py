@@ -37,6 +37,7 @@ import os
 import stat
 import struct
 import sys
+from collections.abc import Callable
 from typing import BinaryIO
 
 SECTOR_SIZE = 512
@@ -383,8 +384,9 @@ def main() -> int:
         print("error: run as root (raw block device access requires it).", file=sys.stderr)
         return 1
 
+    func: Callable[[argparse.Namespace], int] = args.func
     try:
-        return args.func(args)
+        return func(args)
     except Failure as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
