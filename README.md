@@ -57,6 +57,7 @@ The author verified this emulator only against the hardware and software below, 
 - [Remote control (Socket RPC & MCP)](#remote-control-socket-rpc--mcp)
 - [Machine configuration](#machine-configuration)
 - [Running tests](#running-tests)
+- [Continuous integration](#continuous-integration)
 - [Project layout](#project-layout)
 - [Contributing](#contributing)
 - [Acknowledgements](#acknowledgements)
@@ -847,6 +848,15 @@ python -m pytest -v
 # Run tests matching a keyword
 python -m pytest -k "psg"
 ```
+
+---
+
+## Continuous integration
+
+Two CI workflows run ruff, mypy and pytest on Python 3.10.
+
+- **Gitea, on a private server**: this is the only CI that runs every test. It uses the ROMs that the author dumped from their own HB-10, HB-F1XD and HBI-J1 machines and FM-PAC cartridge.
+- **GitHub** (`.github/workflows/tests.yaml`): it uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
 

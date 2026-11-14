@@ -57,6 +57,7 @@
 - [リモート制御（Socket RPC & MCP）](#リモート制御socket-rpc--mcp)
 - [マシン設定](#マシン設定)
 - [テストの実行](#テストの実行)
+- [継続的インテグレーション（CI）](#継続的インテグレーションci)
 - [プロジェクト構成](#プロジェクト構成)
 - [コントリビューション](#コントリビューション)
 - [謝辞](#謝辞)
@@ -852,6 +853,15 @@ python -m pytest -v
 # キーワードに一致するテストのみ実行
 python -m pytest -k "psg"
 ```
+
+---
+
+## 継続的インテグレーション（CI）
+
+2 つの CI ワークフローが、Python 3.10 で ruff、mypy、pytest を実行します。
+
+- **プライベートサーバ上の Gitea**：すべてのテストを実行するのは、この CI だけです。作者が自分の HB-10、HB-F1XD、HBI-J1 と FM-PAC カートリッジから吸い出した ROM を使います。
+- **GitHub**（`.github/workflows/tests.yaml`）：使うのは C-BIOS 0.29a と、[tools/README_tools_ja.md](tools/README_tools_ja.md) に挙げたオープンライセンスの golden テスト用メディアだけです。HB-10、HB-F1XD、FM-PAC の ROM はライセンス上アップロードできないため、それらを必要とするテストは GitHub ではスキップされます。テープとディスクの golden テストケースもこれに含まれます。
 
 ---
 
