@@ -68,7 +68,7 @@
 
 ## 対応ハードウェア
 
-以下の各節で、「実装」はソースファイル、「既知の制限」はまだ再現していない動作を示します。どのコンポーネントも純粋な Python で書いています。
+以下の各節で、「実装」はソースファイル、「既知の制限」はまだ再現していない動作を示します。
 
 ### CPU：Zilog Z80
 
@@ -77,7 +77,7 @@
 - 実装：`msx/cpu/z80.py`、`msx/cpu/opcodes_main.py`、`msx/cpu/registers.py`
 - 既知の制限：
   - 非公式のフラグビット Y（ビット5）と X（ビット3）は Zilog NMOS の規則に従います。`BIT n,(HL)`（内部レジスタ MEMPTR から取る）、繰り返し中のブロック命令（`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`、自身のアドレスから取る）、`SCF`/`CCF`（直前の命令がフラグを変えたかどうかで決まる）も、この規則に従います。
-  - エミュレータは Zilog 互換の Z80 を対象にしています。実機の SONY HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。
+  - エミュレータは Zilog 互換の Z80 を対象にしています。実機の Sony HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。
 
 ### VDP（Video Display Processor）：TMS9918A（MSX1）
 
@@ -712,7 +712,7 @@ F6、F7、F11、F12 とその Shift 付きは組み込みのデフォルトで�
 
 ## ツール
 
-`tools/` には、単独で動くコマンドラインツールを置いています。ディスクイメージ用には、ftp 風の対話シェル、空イメージの作成ツール、USB フロッピードライブとの間で生セクタをコピーするツールがあります。[リモート制御](#リモート制御socket-rpc--mcp)で使う RPC/MCP のクライアントツールもここにあります。テープ用の 2 つは WAV と MSX のテープ形式を変換するもので、`bas2wav.py` は ASCII 形式の BASIC プログラムからテープ用 WAV を作り、`wav2cas.py` はテープの WAV を `--tape` で使う CAS ファイルに変換します。Z80 コアだけを外部の命令テストで確かめるには、`run_z80_exercisers.py`（zexdoc、zexall、z80test）と `run_singlestep_tests.py`（SingleStepTests/z80）を使います。詳しくは技術資料の[命令テスト](docs/technical-implementation_ja.md#命令テスト)を参照してください。
+`tools/` には、単独で動くコマンドラインツールを置いています。ディスクイメージ用には、ftp 風の対話シェル、空イメージの作成ツール、USB フロッピードライブとの間で生セクタをコピーするツールがあります。[リモート制御](#リモート制御socket-rpc--mcp)で使う RPC/MCP のクライアントツールもここにあります。テープ用の 2 つは WAV と MSX のテープ形式を変換するもので、`bas2wav.py` は ASCII 形式の BASIC プログラムからテープ用 WAV を作り、`wav2cas.py` はテープの WAV を `--tape` で使う CAS ファイルに変換します。`golden_state.py` は、決まったケースをコア全体で実行し、結果の音声と映像のハッシュを `tests/vectors/golden_state.json` と照らし合わせます。Z80 コアだけを外部の命令テストで確かめるには、`run_z80_exercisers.py`（zexdoc、zexall、z80test）と `run_singlestep_tests.py`（SingleStepTests/z80）を使います。詳しくは技術資料の[命令テスト](docs/technical-implementation_ja.md#命令テスト)を参照してください。
 
 各スクリプトの使い方、オプション、実行例は [`tools/README_tools.md`](tools/README_tools.md) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md) を参照してください。
 
@@ -840,6 +840,8 @@ builtin_devices:
 
 テストスイートは 4998 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
 
+テストには `roms/cbios/` の C-BIOS ROM が必要です（[BIOS のセットアップ](QUICK_START_ja.md#bios-のセットアップ)を参照）。ないと一部のテストが失敗します。実機の ROM や `tests/media/` のファイルを使うテストは、ファイルがなければスキップされます。`tests/media/` の各ファイルの入手先は [`tools/README_tools_ja.md`](tools/README_tools_ja.md#golden_statepy) にあります。
+
 ```bash
 # 開発用依存関係（pytest、ruff、mypy）をインストール
 pip install -r requirements-dev.txt
@@ -860,7 +862,7 @@ python -m pytest -k "psg"
 
 2 つの CI ワークフローが、Python 3.10 で ruff、mypy、pytest を実行します。
 
-- **プライベートサーバ上の Gitea**：すべてのテストを実行するのは、この CI だけです。作者が自分の HB-10、HB-F1XD、HBI-J1 と FM-PAC カートリッジから吸い出した ROM を使います。
+- **プライベートサーバ上の Gitea**：すべてのテストを実行するのは、この CI だけです。作者が自分の HB-10 と HB-F1XD 本体、HBI-J1 と FM-PAC カートリッジから吸い出した ROM を使います。
 - **GitHub**（`.github/workflows/tests.yaml`）：使うのは C-BIOS 0.29a と、[tools/README_tools_ja.md](tools/README_tools_ja.md) に挙げたオープンライセンスの golden テスト用メディアだけです。HB-10、HB-F1XD、FM-PAC の ROM はライセンス上アップロードできないため、それらを必要とするテストは GitHub ではスキップされます。テープとディスクの golden テストケースもこれに含まれます。
 
 ---
@@ -869,6 +871,7 @@ python -m pytest -k "psg"
 
 ```
 py-msx-emulator/
+├── .github/workflows/     # GitHub の CI（継続的インテグレーションの章を参照）
 ├── __main__.py            # CLI エントリポイント（python .）
 ├── frontend/
 │   ├── audio_filter.py    # アナログ的な出力ローパス（BiquadLowPass）

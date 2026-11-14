@@ -68,7 +68,7 @@ The author verified this emulator only against the hardware and software below, 
 
 ## Emulated hardware
 
-Each component below is pure Python. "Implementation" gives the source file(s). "Known limitations" lists the behavior that the emulator does not reproduce (yet).
+"Implementation" gives the source file(s). "Known limitations" lists the behavior that the emulator does not reproduce (yet).
 
 ### CPU: Zilog Z80
 
@@ -77,7 +77,7 @@ The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and th
 - Implementation: `msx/cpu/z80.py`, `msx/cpu/opcodes_main.py`, `msx/cpu/registers.py`
 - Known limitations:
   - The undocumented flag bits Y (bit 5) and X (bit 3) follow the Zilog NMOS rules, including `BIT n,(HL)` (from the internal MEMPTR register), a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`, from its own address) and `SCF`/`CCF` (from whether the previous instruction changed the flags).
-  - The emulator targets a Zilog-compatible Z80. A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
+  - The emulator targets a Zilog-compatible Z80. A real Sony HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
 
 ### VDP (Video Display Processor): TMS9918A (MSX1)
 
@@ -707,7 +707,7 @@ F6, F7, F11, F12 and their Shift combinations are the built-in defaults. To assi
 
 ## Tools
 
-Standalone command-line utilities in `tools/`. They include disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive. They also include the RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below. Two tape tools convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`. Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
+Standalone command-line utilities in `tools/`. They include disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive. They also include the RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below. Two tape tools convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`. `golden_state.py` runs fixed cases on the whole core and checks the audio and video hashes of the result against `tests/vectors/golden_state.json`. Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
 
 For full usage, options, and examples for every script, see [`tools/README_tools.md`](tools/README_tools.md) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md).
 
@@ -835,6 +835,8 @@ To use a custom machine definition, add a new YAML file to `config/machines/` an
 
 The test suite has 4998 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
+The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
+
 ```bash
 # Install the development dependencies (pytest, ruff, mypy)
 pip install -r requirements-dev.txt
@@ -855,7 +857,7 @@ python -m pytest -k "psg"
 
 Two CI workflows run ruff, mypy and pytest on Python 3.10.
 
-- **Gitea, on a private server**: this is the only CI that runs every test. It uses the ROMs that the author dumped from their own HB-10, HB-F1XD and HBI-J1 machines and FM-PAC cartridge.
+- **Gitea, on a private server**: this is the only CI that runs every test. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges.
 - **GitHub** (`.github/workflows/tests.yaml`): it uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
@@ -864,6 +866,7 @@ Two CI workflows run ruff, mypy and pytest on Python 3.10.
 
 ```
 py-msx-emulator/
+├── .github/workflows/     # GitHub CI (see Continuous integration)
 ├── __main__.py            # CLI entry point (python .)
 ├── frontend/
 │   ├── audio_filter.py    # Analog-style output low-pass (BiquadLowPass)
