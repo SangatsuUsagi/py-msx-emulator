@@ -101,7 +101,7 @@ The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 
 
 The PSG has 16 registers, 3 tone channels, a noise channel, and an envelope generator with 8 waveform shapes. Its amplitude table comes from measured silicon. It uses the oscilloscope-measured AY-3-8910 DAC curve from ayumi, not an idealized geometric curve. The output is 44100 Hz PCM: 735 samples per frame on NTSC machines (60 fps) and 882 on PAL machines (50 fps).
 
-**Sub-frame software-PCM** reproduction records the cycle timestamp of each volume-register write. It then replays each write at its sample position in the frame. The tone generator integrates over each output sample. Thus an ultrasonic period-0 PCM carrier gives its band-limited duty average and does not alias to a full/zero chop.
+**Sub-frame software-PCM** is sound that the CPU plays by fast writes to a volume register. Its reproduction records the cycle timestamp of each volume-register write. It then replays each write at its sample position in the frame. The tone generator integrates over each output sample. Thus an ultrasonic period-0 PCM carrier gives its band-limited duty average and does not alias to a full/zero chop.
 
 - Implementation: `msx/psg.py`
 
@@ -391,7 +391,7 @@ The author implemented this project with [Claude Code](https://claude.ai/code) a
 
 Since v2.5.0, the project also uses [Allium](https://juxt.github.io/allium/) as a second, behavior-focused specification layer (`allium/*.allium`). This layer verifies that the implementation of each component stays aligned with its specification.
 
-The `openspec/` and `allium/` specs are not published yet. They are in `openspec/specs/<spec-id>/spec.md`, with one directory per component. Each ID has a domain prefix (`cpu-z80`, `vdp-tms9918a`, `audio-psg`, `fdc-wd2793`, and so on). Each file interleaves natural-language requirements with concrete WHEN/THEN scenarios. This is the start of `vdp-tms9918a`:
+The `openspec/` and `allium/` specs are not published yet, but this is their layout. The OpenSpec specs are in `openspec/specs/<spec-id>/spec.md`, with one directory per component. Each ID has a domain prefix (`cpu-z80`, `vdp-tms9918a`, `audio-psg`, `fdc-wd2793`, and so on). Each file interleaves natural-language requirements with concrete WHEN/THEN scenarios. This is the start of `vdp-tms9918a`:
 
 ```markdown
 ### Requirement: VRAM
@@ -438,7 +438,7 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.46×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.6×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.3× and Dragon Slayer IV at ~2.5×.
 
-A run goes below 60 fps in these cases: CPython on a Raspberry Pi 5 with an FM-PAC title, hardware slower than a Raspberry Pi 5, or a heavier title. The game then runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.9 to 5.5 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
+Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.9 to 5.5 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
 
