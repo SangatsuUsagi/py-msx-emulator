@@ -2,6 +2,12 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.11.4** (2026-11-15): Continuous integration on Gitea and GitHub.
+  - Gitea Actions on a private server runs ruff, mypy and the full test suite on every push and pull request. The runner fetches C-BIOS 0.29a and the open-licensed golden test media, and copies the owned machine ROMs from a read-only mount.
+  - GitHub Actions (`.github/workflows/tests.yaml`) runs the same checks with the redistributable ROMs and media only. The tests that need the HB-10, HB-F1XD or FM-PAC ROMs skip there.
+  - Tests: three tests that need the FM-PAC or HB-F1XD disk ROM skip when it is absent, and the file-permission test skips under root. `tools/dskdd.py` passes mypy on Linux.
+  - Docs: the README has a continuous integration section, notes which tests need ROMs, and reads more naturally in Japanese.
+  - No change to the save-state format, the MachineConfig format or the C ABI.
 - **v2.11.3** (2026-11-14): `tools/golden_state.py` records the audio and video hashes of each golden checkpoint, and two new cases load a game from tape and from disk.
   - Each checkpoint records the SHA-256 of its audio and its video. The state-section hashes are optional (`--state`), because the save-state layout can still change. The check compares only the hashes that a checkpoint records.
   - Two new cases load the FREEBALL game of MSX-10Liners (CC0): from tape on `hb_10` and from disk on `hb_f1xd`. A case can give a disk image and a tape image, each with its SHA-256. The tool skips a case when its machine ROM or medium is absent.
