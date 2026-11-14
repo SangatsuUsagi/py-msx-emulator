@@ -146,6 +146,7 @@ def test_a_jis_machine_definition_gives_the_japanese_layout() -> None:
 
 _PROJECT = Path(__file__).resolve().parent.parent
 _CONFIG = _PROJECT / "config"
+_HAVE_FMPAC_ROM = (_PROJECT / "roms" / "fmpac" / "fmpac.rom").exists()
 
 
 def _spec(machine_id: str):
@@ -212,6 +213,7 @@ def test_run_inputs_do_not_change_the_document(
     assert first == second
 
 
+@pytest.mark.skipif(not _HAVE_FMPAC_ROM, reason="FM-PAC ROM not present")
 def test_no_host_path_is_in_the_document(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -871,6 +873,7 @@ def test_a_missing_optional_logo_rom_is_skipped_with_a_warning(
     assert "optional ROM file not found, skipping" in capsys.readouterr().err
 
 
+@pytest.mark.skipif(not _HAVE_FMPAC_ROM, reason="FM-PAC ROM not present")
 def test_a_saved_sram_of_the_wrong_size_is_discarded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

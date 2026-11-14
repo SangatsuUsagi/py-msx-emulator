@@ -57,6 +57,7 @@ The author verified this emulator only against the hardware and software below, 
 - [Remote control (Socket RPC & MCP)](#remote-control-socket-rpc--mcp)
 - [Machine configuration](#machine-configuration)
 - [Running tests](#running-tests)
+- [Continuous integration](#continuous-integration)
 - [Project layout](#project-layout)
 - [Contributing](#contributing)
 - [Acknowledgements](#acknowledgements)
@@ -67,7 +68,7 @@ The author verified this emulator only against the hardware and software below, 
 
 ## Emulated hardware
 
-Each component below is pure Python. "Implementation" gives the source file(s). "Known limitations" lists the behavior that the emulator does not reproduce (yet).
+"Implementation" gives the source file(s). "Known limitations" lists the behavior that the emulator does not reproduce (yet).
 
 ### CPU: Zilog Z80
 
@@ -76,7 +77,7 @@ The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and th
 - Implementation: `msx/cpu/z80.py`, `msx/cpu/opcodes_main.py`, `msx/cpu/registers.py`
 - Known limitations:
   - The undocumented flag bits Y (bit 5) and X (bit 3) follow the Zilog NMOS rules, including `BIT n,(HL)` (from the internal MEMPTR register), a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`, from its own address) and `SCF`/`CCF` (from whether the previous instruction changed the flags).
-  - The emulator targets a Zilog-compatible Z80. A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
+  - The emulator targets a Zilog-compatible Z80. A real Sony HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
 
 ### VDP (Video Display Processor): TMS9918A (MSX1)
 
@@ -100,7 +101,7 @@ The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 
 
 The PSG has 16 registers, 3 tone channels, a noise channel, and an envelope generator with 8 waveform shapes. Its amplitude table comes from measured silicon. It uses the oscilloscope-measured AY-3-8910 DAC curve from ayumi, not an idealized geometric curve. The output is 44100 Hz PCM: 735 samples per frame on NTSC machines (60 fps) and 882 on PAL machines (50 fps).
 
-**Sub-frame software-PCM** reproduction records the cycle timestamp of each volume-register write. It then replays each write at its sample position in the frame. The tone generator integrates over each output sample. Thus an ultrasonic period-0 PCM carrier gives its band-limited duty average and does not alias to a full/zero chop.
+**Sub-frame software-PCM** is sound that the CPU plays by fast writes to a volume register. Its reproduction records the cycle timestamp of each volume-register write. It then replays each write at its sample position in the frame. The tone generator integrates over each output sample. Thus an ultrasonic period-0 PCM carrier gives its band-limited duty average and does not alias to a full/zero chop.
 
 - Implementation: `msx/psg.py`
 
@@ -390,7 +391,7 @@ The author implemented this project with [Claude Code](https://claude.ai/code) a
 
 Since v2.5.0, the project also uses [Allium](https://juxt.github.io/allium/) as a second, behavior-focused specification layer (`allium/*.allium`). This layer verifies that the implementation of each component stays aligned with its specification.
 
-The `openspec/` and `allium/` specs are not published yet. They are in `openspec/specs/<spec-id>/spec.md`, with one directory per component. Each ID has a domain prefix (`cpu-z80`, `vdp-tms9918a`, `audio-psg`, `fdc-wd2793`, and so on). Each file interleaves natural-language requirements with concrete WHEN/THEN scenarios. This is the start of `vdp-tms9918a`:
+The `openspec/` and `allium/` specs are not published yet, but this is their layout. The OpenSpec specs are in `openspec/specs/<spec-id>/spec.md`, with one directory per component. Each ID has a domain prefix (`cpu-z80`, `vdp-tms9918a`, `audio-psg`, `fdc-wd2793`, and so on). Each file interleaves natural-language requirements with concrete WHEN/THEN scenarios. This is the start of `vdp-tms9918a`:
 
 ```markdown
 ### Requirement: VRAM
@@ -437,7 +438,7 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.46×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.6×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.3× and Dragon Slayer IV at ~2.5×.
 
-A run goes below 60 fps in these cases: CPython on a Raspberry Pi 5 with an FM-PAC title, hardware slower than a Raspberry Pi 5, or a heavier title. The game then runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.9 to 5.5 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
+Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.9 to 5.5 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
 
@@ -706,7 +707,7 @@ F6, F7, F11, F12 and their Shift combinations are the built-in defaults. To assi
 
 ## Tools
 
-Standalone command-line utilities in `tools/`. They include disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive. They also include the RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below. Two tape tools convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`. Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
+Standalone command-line utilities in `tools/`. They include disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive. They also include the RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below. Two tape tools convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`. `golden_state.py` runs fixed cases on the whole core and checks the audio and video hashes of the result against `tests/vectors/golden_state.json`. Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
 
 For full usage, options, and examples for every script, see [`tools/README_tools.md`](tools/README_tools.md) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md).
 
@@ -834,6 +835,8 @@ To use a custom machine definition, add a new YAML file to `config/machines/` an
 
 The test suite has 4998 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
+The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
+
 ```bash
 # Install the development dependencies (pytest, ruff, mypy)
 pip install -r requirements-dev.txt
@@ -850,10 +853,20 @@ python -m pytest -k "psg"
 
 ---
 
+## Continuous integration
+
+Two CI workflows run ruff, mypy and pytest on Python 3.10.
+
+- **Gitea, on a private server**: this is the only CI that runs every test. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges.
+- **GitHub** (`.github/workflows/tests.yaml`): it uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
+
+---
+
 ## Project layout
 
 ```
 py-msx-emulator/
+├── .github/workflows/     # GitHub CI (see Continuous integration)
 ├── __main__.py            # CLI entry point (python .)
 ├── frontend/
 │   ├── audio_filter.py    # Analog-style output low-pass (BiquadLowPass)
