@@ -347,17 +347,16 @@ def test_port_99_17bit_address_via_r14() -> None:
 def test_status_read_returns_current_status() -> None:
     vdp = V9938()
     vdp.status = 0xA5
-    # The returned byte keeps the current F/5S/C bits and OR-s the idle
-    # last-sprite number (0x1F) into bits 4-0 (the stored bits are cleared
-    # by the read; see test_status_read_clears_f_5s_and_c).
-    assert vdp.read_port(0x99) == 0xBF  # (0xA5 & 0xE0) | 0x1F
+    # The returned byte is the stored S#0, bits 4-0 included (the F/5S/C
+    # bits are cleared by the read; see test_status_read_clears_f_5s_and_c).
+    assert vdp.read_port(0x99) == 0xA5
 
 
 def test_status_read_clears_f_flag() -> None:
     vdp = V9938()
     vdp.status = 0x80
     result = vdp.read_port(0x99)
-    assert result == 0x9F  # F set + idle last-sprite number (0x1F)
+    assert result == 0x80  # F set, stored bits 4-0 (0)
     assert vdp.status & 0x80 == 0
 
 
@@ -368,16 +367,6 @@ def test_status_read_clears_f_5s_and_c() -> None:
     vdp.status = 0xFF
     vdp.read_port(0x99)
     assert vdp.status == 0x1F  # F, 5S and C cleared; low sprite-number bits kept
-
-
-def test_status_s0_reports_idle_sprite_number() -> None:
-    # Real V9938 S#0 bits 4-0 hold the 5th/last sprite number; the idle value is
-    # 31 (0x1F). MSX2 C-BIOS cartridge boot reads S#0 and feeds it into its
-    # cartridge-scan loop counter, so reporting 0 there stalls boot (e.g.
-    # a Konami SCC MegaROM title hangs on "Init ROM Slot").
-    vdp = V9938()
-    vdp.status = 0x00
-    assert vdp.read_port(0x99) & 0x1F == 0x1F
 
 
 # ---------------------------------------------------------------------------

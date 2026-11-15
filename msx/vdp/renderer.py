@@ -255,7 +255,14 @@ def _render_mc(vdp: VDP, buf: bytearray) -> None:
 
 def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     """Draw the sprite plane into buf; return `status` (S#0) with the 5S /
-    sprite index / C bits this frame's sprites produce."""
+    sprite index / C bits this frame's sprites produce.
+
+    5S and its number are written only while F and 5S are both clear (TI
+    data manual Sec. 2.3.3; openMSX SpriteChecker; real SONY HB-10,
+    extras/HB-10/SPR5S.BAS). While 5S stays clear, bits 4:0 hold the index
+    where the scan stopped (the terminator, or 32), limited to 31. F here is
+    the value before this frame's vblank: Machine.run_frame renders before
+    VDP.begin_vblank() sets it."""
     r1 = vdp.regs[1]
     si = (r1 >> 1) & 1
     mag = r1 & 1
@@ -280,10 +287,13 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     sprite_painted = ZERO_BYTE * (_W * _H)
     sprite_touched = ZERO_BYTE * (_W * _H)
     coincidence = False
+    allow_5s = (status & 0xC0) == 0
+    stop = 32
 
     for i in range(32):
         y_byte = vram[(sat_base + i * 4) & 0x3FFF]
         if y_byte == 0xD0:
+            stop = i
             break
 
         x_byte = vram[(sat_base + i * 4 + 1) & 0x3FFF]
@@ -310,7 +320,7 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
             sprite_row = (line - y_top) & 0xFF  # guaranteed < render_size
 
             if line_count[line] >= 4:  # TMS9918A: max 4 sprites per scanline
-                if line < fifth_line:
+                if allow_5s and line < fifth_line:
                     status = (status & 0xA0) | 0x40 | (i & 0x1F)
                     fifth_line = line
                 continue
@@ -341,6 +351,8 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
 
     if coincidence:
         status |= 0x20
+    if not (status & 0x40):
+        status = (status & 0xE0) | min(stop, 31)
     return status
 
 

@@ -84,10 +84,10 @@ def _nop_case() -> dict[str, Any]:
 
 
 def _ldir_case() -> dict[str, Any]:
-    # LDIR at 0x2800, BC = 2: one repeating iteration (the core sets MEMPTR 0x2802).
+    # LDIR at 0x2800, BC = 2: one repeating iteration (the core sets MEMPTR 0x2801).
     ram = [[0x2800, 0xED], [0x2801, 0xB0], [0xC000, 0x00], [0xD000, 0x55]]
     case = _case("ED B0 0000", _state(0x2800, ram, b=0x00, c=0x02, h=0xC0, d=0xD0))
-    assert case["final"]["wz"] == 0x2802
+    assert case["final"]["wz"] == 0x2801
     return case
 
 
@@ -125,9 +125,10 @@ def test_port_transactions_are_compared(tmp_path: Path) -> None:
 def test_a_known_divergence_does_not_fail_the_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Spec "A known divergence does not fail the run": the tests' MEMPTR is ED + 1.
+    # Spec "A known divergence does not fail the run": a made-up wz divergence
+    # (the core gives ED + 1, as the tests do since the LDxR fix).
     case = _ldir_case()
-    case["final"]["wz"] = 0x2801
+    case["final"]["wz"] = 0x2802
     entry = {"id": "ldxr", "files": ["ed b0"], "fields": ["wz"]}
     path = _write(tmp_path, "ed b0", [case])
     assert _MOD.main([str(path), "--divergences", str(_divergences(tmp_path, [entry]))]) == 0
@@ -137,7 +138,7 @@ def test_a_known_divergence_does_not_fail_the_run(
 def test_an_unlisted_field_still_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # Spec "An unlisted field still fails".
     case = _ldir_case()
-    case["final"]["wz"] = 0x2801
+    case["final"]["wz"] = 0x2802
     case["final"]["f"] ^= 0x01
     entry = {"id": "ldxr", "files": ["ed b0"], "fields": ["wz"]}
     path = _write(tmp_path, "ed b0", [case])
@@ -159,4 +160,4 @@ def test_the_shipped_divergence_list_loads() -> None:
     ids = []
     for d in entries:
         ids.append(d.id)
-    assert ids == ["ldxr-cpxr-repeat-memptr", "block-out-port-high-byte"]
+    assert ids == ["block-out-port-high-byte"]

@@ -1,3 +1,6 @@
+import pytest
+
+from msx.vdp.v9938 import V9938
 from msx.vdp.vdp import VDP
 
 
@@ -132,22 +135,22 @@ def test_status_read_preserves_fifth_sprite_index() -> None:
     assert (vdp.status & 0x1F) == 0x1F  # bits 4:0 (5th-sprite index) untouched
 
 
-def test_status_read_substitutes_1f_for_stale_fifth_sprite_index_when_5s_clear() -> None:
-    # C-BIOS-safety hack (matches msx/vdp/v9938.py's own read_port): bits
-    # 4:0 read as 0x1F when 5S (bit 6) is clear, not whatever they actually
-    # hold -- some MSX BIOS/cartridge boot code feeds this into a loop
-    # counter and 0 there stalls it.
-    vdp = make_vdp()
-    vdp.status = 0x00  # F/5S/C all clear, bits 4:0 = 0
+@pytest.mark.parametrize("make", [VDP, V9938], ids=["tms9918a", "v9938"])
+def test_status_read_returns_stored_bits_4_0_when_5s_clear(make: type) -> None:
+    # vdp-sprites "S#0 read returns the stored bits 4:0 when 5S is clear, on
+    # either VDP generation": no 31 substitution (real SONY HB-10, SPR5S.BAS).
+    vdp = make()
+    vdp.status = 0x07  # F/5S/C clear, bits 4:0 = last sprite checked (7)
     result = vdp.read_port(0x99)
-    assert (result & 0x1F) == 0x1F, "returned byte substitutes 31 for the stale index"
+    assert (result & 0x1F) == 7
+    assert (vdp.status & 0x1F) == 7
 
 
-def test_status_read_does_not_substitute_when_5s_set() -> None:
+def test_status_read_returns_the_index_when_5s_set() -> None:
     vdp = make_vdp()
     vdp.status = 0x40 | 0x03  # 5S set, real index = 3
     result = vdp.read_port(0x99)
-    assert (result & 0x1F) == 0x03, "the real index is returned, not substituted, when 5S is set"
+    assert (result & 0x1F) == 0x03, "the stored index is returned when 5S is set"
 
 
 # --- Address latch and read-ahead buffer ---

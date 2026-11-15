@@ -1168,7 +1168,8 @@ def _ed_rrd(cpu: Z80, op: int) -> int:
 # A repeating LDIR/LDDR/CPIR/CPDR, with PC already back at the ED prefix, takes
 # Y/X from PC bits 13/11 instead of the A + byte (A - byte - H) value (David
 # Banks, hoglet67/Z80Decoder wiki "Undocumented Flags") and sets MEMPTR to the
-# ED address + 2, as openMSX's BLOCK_LD/BLOCK_CP do. The repeat case is tested
+# ED address + 1, as references/z80 does and real NEC, Sharp and Zilog Z80s give
+# (extras/HB-10/LDIRWZ.BAS; openMSX gives + 2). The repeat case is tested
 # first so each iteration computes Y/X once (the hot path of a block copy).
 
 
@@ -1190,7 +1191,7 @@ def _ed_block_ld(cpu: Z80, op: int) -> int:  # LDI / LDD / LDIR / LDDR
             f |= (pc >> 8) & _FLAG_YX
             r.F = f
             cpu.q_next = f
-            r.WZ = (pc + 2) & 0xFFFF
+            r.WZ = (pc + 1) & 0xFFFF
             return 21
     n = (r.A + val) & 0xFF
     f |= ((n << 4) & 0x20) | (n & 0x08)  # Y = bit 1, X = bit 3 of A + byte
@@ -1224,7 +1225,7 @@ def _ed_block_cp(cpu: Z80, op: int) -> int:  # CPI / CPD / CPIR / CPDR
             f |= (pc >> 8) & _FLAG_YX
             r.F = f
             cpu.q_next = f
-            r.WZ = (pc + 2) & 0xFFFF  # replaces the CPI/CPD step above
+            r.WZ = (pc + 1) & 0xFFFF  # replaces the CPI/CPD step above
             return 21
     n = (result - (1 if f & F.FLAG_H else 0)) & 0xFF
     f |= ((n << 4) & 0x20) | (n & 0x08)  # Y = bit 1, X = bit 3 of A - byte - H
@@ -1250,7 +1251,7 @@ def _ed_block_in(cpu: Z80, op: int) -> int:  # INI / IND / INIR / INDR
         f = _block_io_repeat_flags(r.F, val, r.B, pc)
         r.F = f
         cpu.q_next = f
-        # MEMPTR = PC + 1 (not + 2 as for LDIR/CPIR); replaces the BC-derived value above.
+        # MEMPTR = PC + 1, as for LDIR/CPIR; replaces the BC-derived value above.
         r.WZ = (pc + 1) & 0xFFFF
         return 21
     return 16
@@ -1272,7 +1273,7 @@ def _ed_block_out(cpu: Z80, op: int) -> int:  # OUTI / OUTD / OTIR / OTDR
         f = _block_io_repeat_flags(r.F, val, r.B, pc)
         r.F = f
         cpu.q_next = f
-        # MEMPTR = PC + 1 (not + 2 as for LDIR/CPIR); replaces the BC-derived value above.
+        # MEMPTR = PC + 1, as for LDIR/CPIR; replaces the BC-derived value above.
         r.WZ = (pc + 1) & 0xFFFF
         return 21
     return 16
