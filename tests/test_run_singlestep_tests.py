@@ -125,7 +125,8 @@ def test_port_transactions_are_compared(tmp_path: Path) -> None:
 def test_a_known_divergence_does_not_fail_the_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Spec "A known divergence does not fail the run": the tests' MEMPTR is ED + 1.
+    # Spec "A known divergence does not fail the run": a made-up wz divergence
+    # (the core gives ED + 1, as the tests do since the LDxR fix).
     case = _ldir_case()
     case["final"]["wz"] = 0x2802
     entry = {"id": "ldxr", "files": ["ed b0"], "fields": ["wz"]}
