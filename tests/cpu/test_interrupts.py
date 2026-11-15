@@ -1,3 +1,6 @@
+import pytest
+
+from msx.cpu import flags as F
 from msx.cpu.z80 import Z80
 from msx.mapper import FlatMapper
 from msx.memory import Memory
@@ -75,21 +78,110 @@ def test_nmi_fires_when_ei() -> None:
     assert cpu.iff1 is False
 
 
-def test_nmi_saves_iff1_into_iff2_and_retn_restores() -> None:
-    # NMI acceptance copies IFF1 into IFF2 and clears IFF1; RETN (IFF1<-IFF2)
-    # at the end of the handler must restore the pre-NMI enable state.
+def _nmi_retn_cpu() -> Z80:
     rom = [0x00] * 0x0068
     rom[0x0066] = 0xED
     rom[0x0067] = 0x45  # RETN at the NMI vector
-    cpu = make_cpu(rom)
+    return make_cpu(rom)
+
+
+def test_nmi_clears_iff1_and_keeps_iff2() -> None:
+    # Spec "NMI acceptance keeps IFF2": UM0080 p.18, only IFF1 resets.
+    cpu = _nmi_retn_cpu()
+    cpu.registers.PC = 0x0010
     cpu.iff1 = True
-    cpu.iff2 = False
+    cpu.iff2 = True
     cpu.nmi_pending = True
-    cpu.step()  # accept NMI: IFF2 <- IFF1 (True), IFF1 <- False, PC <- 0x0066
+    cpu.step()
     assert cpu.iff1 is False
     assert cpu.iff2 is True
+    assert cpu.registers.PC == 0x0066
+    sp = cpu.registers.SP
+    assert cpu.read_byte(sp) | (cpu.read_byte((sp + 1) & 0xFFFF) << 8) == 0x0010
+
+
+def test_retn_restores_the_pre_nmi_enable_state() -> None:
+    cpu = _nmi_retn_cpu()
+    cpu.iff1 = True
+    cpu.iff2 = True
+    cpu.nmi_pending = True
+    cpu.step()  # accept NMI
     cpu.step()  # RETN: IFF1 <- IFF2
     assert cpu.iff1 is True
+
+
+def test_nmi_taken_with_interrupts_disabled_stays_disabled_after_retn() -> None:
+    cpu = _nmi_retn_cpu()
+    cpu.iff1 = False
+    cpu.iff2 = False
+    cpu.nmi_pending = True
+    cpu.step()  # accept NMI
+    cpu.step()  # RETN
+    assert cpu.iff1 is False
+
+
+def test_a_nested_nmi_keeps_the_first_saved_state() -> None:
+    cpu = _nmi_retn_cpu()
+    cpu.iff1 = True
+    cpu.iff2 = True
+    cpu.nmi_pending = True
+    cpu.step()  # first NMI: IFF1 <- False, IFF2 kept
+    cpu.nmi_pending = True
+    cpu.step()  # second NMI inside the handler
+    assert cpu.iff2 is True
+    cpu.step()  # RETN of the second handler
+    assert cpu.iff1 is True
+
+
+def _ld_a_ir_cpu(op: int) -> Z80:
+    cpu = make_cpu([0xED, op, 0x00])  # LD A,I or LD A,R, then NOP
+    cpu.im = 1
+    cpu.iff1 = True
+    cpu.iff2 = True
+    return cpu
+
+
+@pytest.mark.parametrize("op", [0x57, 0x5F])  # LD A,I / LD A,R
+def test_an_interrupt_accepted_after_ld_a_ir_clears_pv(op: int) -> None:
+    # Spec "LD A,I and LD A,R read P/V 0 when an interrupt is accepted after
+    # them": UM0080 p.92-93.
+    cpu = _ld_a_ir_cpu(op)
+    cpu.step()  # LD A,I / LD A,R: P/V <- IFF2 (1)
+    assert cpu.registers.F & F.FLAG_PV
+    cpu.int_pending = True
+    cpu.step()  # interrupt accepted directly after it
+    assert cpu.registers.PC == 0x0038
+    assert not cpu.registers.F & F.FLAG_PV
+
+
+def test_no_interrupt_keeps_pv_after_ld_a_i() -> None:
+    cpu = _ld_a_ir_cpu(0x57)
+    cpu.step()  # LD A,I
+    cpu.step()  # NOP, no interrupt
+    assert cpu.registers.F & F.FLAG_PV
+
+
+def test_an_interrupt_after_a_later_instruction_keeps_pv() -> None:
+    cpu = _ld_a_ir_cpu(0x57)
+    cpu.step()  # LD A,I
+    cpu.step()  # NOP
+    cpu.int_pending = True
+    cpu.step()  # interrupt accepted after the NOP
+    assert cpu.registers.PC == 0x0038
+    assert cpu.registers.F & F.FLAG_PV
+
+
+def test_an_nmi_after_ld_a_i_keeps_pv_and_ends_the_effect() -> None:
+    cpu = _ld_a_ir_cpu(0x57)
+    cpu.step()  # LD A,I
+    cpu.nmi_pending = True
+    cpu.int_pending = True
+    cpu.step()  # NMI accepted: P/V unchanged
+    assert cpu.registers.F & F.FLAG_PV
+    cpu.iff1 = True  # let the maskable interrupt in right after the NMI
+    cpu.step()
+    assert cpu.registers.PC == 0x0038
+    assert cpu.registers.F & F.FLAG_PV
 
 
 def test_halt_nop_loop() -> None:

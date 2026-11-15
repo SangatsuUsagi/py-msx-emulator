@@ -112,11 +112,12 @@ For each case, the tool builds a `Z80` with flat 64 KB RAM and no M1 wait state.
 | `iff1 iff2 im`        | `iff1`, `iff2`, `im`                                                                        |
 | `ei`                  | `ei_pending` (EI just ran: no interrupt before the next instruction)                        |
 | `q`                   | `q_next` (the flag latch that the next instruction sees. `step()` moves it into `q` first.) |
+| `p`                   | `ld_a_ir_pending` (the instruction was `LD A,I`/`LD A,R`)                                   |
 | `ram`                 | the listed RAM bytes                                                                        |
 
 The tool also compares the port transactions with `ports`, in order: address, value, and read or write. It compares the T-states that `step()` returns with the number of `cycles` entries. A port read returns the value that `ports` gives for that address, else 0xFF. A failure names the case and the fields that differ.
 
-The tool does not compare the bus state of each cycle. It also does not compare `p`, which tells whether the previous instruction was `LD A,I`/`LD A,R`. The core does not model the interrupt quirk that uses this state.
+The tool does not compare the bus state of each cycle.
 
 `tools/singlestep_known_divergences.json` lists the cases where the core gives another result on purpose. Each entry has these keys:
 
@@ -128,11 +129,7 @@ The tool does not compare the bus state of each cycle. It also does not compare 
 
 A failing case of a listed file counts as a known divergence when the entry's `fields` include all of its differing fields. The tool reports an entry as stale when it matches no case among the files run, so a fix in the core also needs a change to the list. The exit status is 0 when there is no other failure and no stale entry. It is 1 otherwise, and 2 for a command-line error.
 
-Result: the core matches all 1,604,000 cases except one group. This group is a known divergence:
-
-- `block-out-port-high-byte`: `OUTI`/`OUTD`/`OTIR`/`OTDR`. The core puts B before its decrement on the high byte of the port address, as openMSX does. The tests use B after the decrement. This affects 4000 cases. MSX decodes only the low byte.
-
-The tests come from an emulator core, so they do not decide this case. The question stays open.
+Result: the core matches all 1,604,000 cases. The divergence list is empty.
 
 A port of the core to another language can use the same JSON files and the same divergence list. They check the port one instruction at a time, with no MSX machine and no stubbed operating system. A cycle-accurate port can also check its bus activity against `cycles`.
 

@@ -357,6 +357,9 @@
           "minimum": 0,
           "maximum": 2
         },
+        "ld_a_ir_pending": {
+          "type": "boolean"
+        },
         "q": {
           "type": "integer",
           "minimum": 0,
@@ -375,6 +378,7 @@
         "iff2",
         "im",
         "int_pending",
+        "ld_a_ir_pending",
         "nmi_pending",
         "q",
         "q_next",
