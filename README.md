@@ -72,7 +72,7 @@ The author verified this emulator only against the hardware and software below, 
 
 ### CPU: Zilog Z80
 
-The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and the shadow registers). It implements all 252 documented opcodes, the CB/DD/ED/FD prefix tables, and the undocumented IXH/IXL/IYH/IYL register-access opcodes. It supports maskable interrupts (INT mode 1 and mode 2) and the non-maskable interrupt (NMI). Stepping is T-state accurate, with a configurable MSX **M1 wait state**. This wait state adds 1 T-state per opcode fetch, as on a real MSX and in openMSX. The default of 0 keeps the core a pure Zilog Z80. The core passes the zexdoc and zexall instruction exercisers in full (see [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers)).
+The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and the shadow registers). It implements all 252 documented opcodes, the CB/DD/ED/FD prefix tables, and the undocumented IXH/IXL/IYH/IYL register-access opcodes. It supports maskable interrupts (INT mode 1 and mode 2) and the non-maskable interrupt (NMI). Stepping is T-state accurate, with a configurable MSX **M1 wait state**. This wait state adds 1 T-state per opcode fetch, as on a real MSX (Sony MSX Technical Handbook: one wait state in the M1 cycle). The default of 0 keeps the core a pure Zilog Z80. The core passes the zexdoc and zexall instruction exercisers in full (see [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers)).
 
 - Implementation: `msx/cpu/z80.py`, `msx/cpu/opcodes_main.py`, `msx/cpu/registers.py`
 - Known limitations:
@@ -107,7 +107,7 @@ The PSG has 16 registers, 3 tone channels, a noise channel, and an envelope gene
 
 ### Key click: PPI Port C bit 7
 
-PPI Port C bit 7 (I/O port 0xAA) drives a 1-bit DAC. Each change of the bit sets the output to 0 or to a fixed level. The emulator records the cycle of each change and places the change at its sample position in the frame. The Majutsushi cartridge DAC works in the same way. Thus the BIOS key click is audible, and software that toggles the bit plays 1-bit PCM. The level relative to the PSG follows openMSX's machine configurations.
+PPI Port C bit 7 (I/O port 0xAA) drives a 1-bit DAC. Each change of the bit sets the output to 0 or to a fixed level. The emulator records the cycle of each change and places the change at its sample position in the frame. The Majutsushi cartridge DAC works in the same way. Thus the BIOS key click is audible, and software that toggles the bit plays 1-bit PCM. The level relative to the PSG is a fixed ratio. It is not yet checked against real hardware.
 
 - Implementation: `msx/ppi.py`, `msx/dac.py` (the write-driven DAC channel that the key click and the Majutsushi DAC share)
 - Known limitations:
@@ -143,13 +143,13 @@ A mode register selects the Compatible or Plus mode of the SCC chip on the cartr
 
 ### FM-PAC: MSX-MUSIC cartridge (YM2413/OPLL)
 
-An optional overlay cartridge. Enable it with `--extension1`/`--extension2 fmpac`. See [`docs/README_extension.md`](docs/README_extension.md#fm-pac) for activation and ROM requirements. The cartridge has a 64 KB banked ROM, 8 KB of battery-backed SRAM with an openMSX-compatible magic-value unlock, and a YM2413 (OPLL) FM sound chip. The chip gives 9-channel 2-operator melody synthesis (15 built-in instruments plus a user-defined tone), ADSR envelopes, and rhythm mode (bass drum, snare, tom, top cymbal, hi-hat). The emulator mixes the chip output into the audio output with PSG/SCC.
+An optional overlay cartridge. Enable it with `--extension1`/`--extension2 fmpac`. See [`docs/README_extension.md`](docs/README_extension.md#fm-pac) for activation and ROM requirements. The cartridge has a 64 KB banked ROM, 8 KB of battery-backed SRAM that unlocks when 0x4D and 0x69 are written to 0x5FFE and 0x5FFF, and a YM2413 (OPLL) FM sound chip. The chip gives 9-channel 2-operator melody synthesis (15 built-in instruments plus a user-defined tone), ADSR envelopes, and rhythm mode (bass drum, snare, tom, top cymbal, hi-hat). The emulator mixes the chip output into the audio output with PSG/SCC.
 
 | Item             | Detail                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Implementation   | `msx/fmpac.py` (cartridge device), `msx/opll.py` (YM2413/OPLL chip)                                                                                                                                                                                                                  |
 | Activation       | `--extension1`/`--extension2 fmpac` (see [`docs/README_extension.md`](docs/README_extension.md#fm-pac)), ROM at `roms/fmpac/fmpac.rom`                                                                                                                                               |
-| Memory map       | 64 KB ROM in four 16 KB banks (`0x7FF7` bank register) at `0x4000-0x7FFF`. 8 KB SRAM (openMSX-exact `0x1FFE`-byte usable region, magic-value unlock at `0x5FFE`/`0x5FFF`). Memory-mapped OPLL registers (`0x7FF4`/`0x7FF5`) and enable register (`0x7FF6`)                           |
+| Memory map       | 64 KB ROM in four 16 KB banks (`0x7FF7` bank register) at `0x4000-0x7FFF`. 8 KB SRAM (`0x1FFE` usable bytes at `0x4000-0x5FFD`, unlocked by 0x4D/0x69 at `0x5FFE`/`0x5FFF`). Memory-mapped OPLL registers (`0x7FF4`/`0x7FF5`) and enable register (`0x7FF6`)                         |
 | I/O ports        | `0x7C`/`0x7D`, gated by bit 0 of the enable register                                                                                                                                                                                                                                 |
 | SRAM persistence | `saves/sram/fmpac.sram`. The emulator loads it on start and saves it on exit if it changed                                                                                                                                                                                           |
 | OPLL synthesis   | Python port of emu2413 v1.5.9: log-domain synthesis (log-sin + exp tables), hardware envelope-rate tables with key-scaling, AM/PM LFO, the YM2413 instrument ROM, and rhythm mode (register `0x0E`: bass drum, snare, tom, top cymbal, hi-hat) with the real short-noise / LFSR taps |
@@ -309,14 +309,14 @@ The MSX parallel printer port. The guest writes a byte to the data port, and the
 | `hb_f1xd`, `hb_f1xd_256k`, `fs_a1f` | 0x90-0x97, with mirrors | 0x00 / 0x02                |
 | `cbios_*`                           | No port                 | 0xFF                       |
 
-The status values and the mirrors come from the openMSX machine files. With no printer attached, the port reads busy. A real HB-F1XD with no printer reads the busy value in the table.
+With no printer attached, the port reads busy. A real HB-F1XD with no printer reads the busy value in the table. The ready value is not yet checked on real hardware.
 
 - Implementation: `msx/printer.py`, `host/printer_output.py`
 - Known limitations: a real HB-10 with no printer reads 0x02 on all eight ports 0x90-0x97, but the emulator reads 0xFF. The reads with a printer attached and ready are not yet checked on real hardware.
 
 ### Cassette tape
 
-The cassette port plays a CAS tape image. `--tape FILE.cas` (or the `tape` key of `py_emulator.yaml`) mounts it at startup. The debugger, the socket RPC and the MCP server can insert, eject, rewind and seek the tape at run time. The host converts the CAS file into the tape signal at 1200 baud, the MSX BIOS default, with the silence and sync lengths of the openMSX CAS player. The guest BIOS reads the signal with its own routines (`CLOAD`, `BLOAD"CAS:",R`, `RUN"CAS:"`). PPI Port C bit 4 starts and stops the motor, and the tape input is PSG register 14 bit 7. Every shipped machine has the port.
+The cassette port plays a CAS tape image. `--tape FILE.cas` (or the `tape` key of `py_emulator.yaml`) mounts it at startup. The debugger, the socket RPC and the MCP server can insert, eject, rewind and seek the tape at run time. The host converts the CAS file into the tape signal at 1200 baud, the MSX BIOS default, with 2 s of silence and 8000 sync bits before the first block of a file, and 1 s and 2000 sync bits before each other block. The guest BIOS reads the signal with its own routines (`CLOAD`, `BLOAD"CAS:",R`, `RUN"CAS:"`). PPI Port C bit 4 starts and stops the motor, and the tape input is PSG register 14 bit 7. Every shipped machine has the port.
 
 While a tape is mounted and the motor runs, the frontend runs as fast-forward and the window title shows `[TAPE]`. `--no-tape-fast` loads at normal speed. The speed does not change the result of a load. A save state records the identity of the tape signal (its size and SHA1), the position and the motor. It loads only with the same tape mounted.
 

@@ -53,6 +53,7 @@ def _case(
         "pc": r.PC, "sp": r.SP, "a": r.A, "f": r.F, "b": r.BC >> 8, "c": r.BC & 0xFF,
         "d": r.DE >> 8, "e": r.DE & 0xFF, "h": r.HL >> 8, "l": r.HL & 0xFF, "i": r.I,
         "r": r.R, "wz": r.WZ, "ix": r.IX, "iy": r.IY, "q": cpu.q_next,
+        "p": int(cpu.ld_a_ir_pending),
         "ei": int(cpu.ei_pending), "iff1": int(cpu.iff1), "iff2": int(cpu.iff2), "im": cpu.im,
     })
     final["ram"] = [[a, mem[a]] for a, _ in initial["ram"]]
@@ -122,6 +123,19 @@ def test_port_transactions_are_compared(tmp_path: Path) -> None:
     assert report.failures == 1
 
 
+def test_the_ld_a_ir_state_is_compared(tmp_path: Path) -> None:
+    # Spec "The LD A,I/LD A,R state is compared": LD A,I at 0x1000.
+    case = _case("ED 57 0000", _state(0x1000, [[0x1000, 0xED], [0x1001, 0x57]]))
+    assert case["final"]["p"] == 1
+    report = _MOD.Report()
+    _MOD.run_file(_write(tmp_path, "ed 57", [case]), None, [], report)
+    assert report.failures == 0
+    case["final"]["p"] = 0
+    report = _MOD.Report()
+    _MOD.run_file(_write(tmp_path, "ed 57", [case]), None, [], report)
+    assert report.failures == 1
+
+
 def test_a_known_divergence_does_not_fail_the_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -160,4 +174,4 @@ def test_the_shipped_divergence_list_loads() -> None:
     ids = []
     for d in entries:
         ids.append(d.id)
-    assert ids == ["block-out-port-high-byte"]
+    assert ids == []

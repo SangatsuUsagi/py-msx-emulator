@@ -437,6 +437,7 @@ def test_q_survives_a_save_state(machine, saves_dir):
     # Spec "Q flag latch": Q is internal state that survives a save state.
     machine.cpu.q = 0xBB
     machine.cpu.q_next = 0x44
+    machine.cpu.ld_a_ir_pending = True
     rgb = RgbFrame(256, 192, bytes(256 * 192 * 3))
     save_state(machine, rgb, "test")
 
@@ -445,6 +446,7 @@ def test_q_survives_a_save_state(machine, saves_dir):
 
     assert other.cpu.q == 0xBB
     assert other.cpu.q_next == 0x44
+    assert other.cpu.ld_a_ir_pending is True
 
 
 @pytest.mark.parametrize("halted", [True, False])

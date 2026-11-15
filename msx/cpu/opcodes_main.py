@@ -1022,6 +1022,7 @@ def _ed_ld_a_ir(cpu: Z80, op: int) -> int:
         f |= F.FLAG_S
     r.F = f
     cpu.q_next = f
+    cpu.ld_a_ir_pending = True
     return 9
 
 
@@ -1262,8 +1263,9 @@ def _ed_block_out(cpu: Z80, op: int) -> int:  # OUTI / OUTD / OTIR / OTDR
     inc = 1 if op in (0xA3, 0xB3) else -1
     val = cpu.read_byte(r.HL)
     r.HL = (r.HL + inc) & 0xFFFF
-    cpu.write_port((r.B << 8) | r.C, val)
+    # OUTI/OUTD put B after its decrement on A8-A15 (UM0080 p.306-312).
     r.B = (r.B - 1) & 0xFF
+    cpu.write_port((r.B << 8) | r.C, val)
     r.WZ = (r.BC + inc) & 0xFFFF
     # OUTI/OUTD use L after HL has been incremented/decremented.
     _block_io_flags(cpu, val, r.B, val + r.L)
