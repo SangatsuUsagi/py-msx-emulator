@@ -54,7 +54,7 @@ When the main dispatcher finds a prefix byte, it fetches the next byte and dispa
 
 ### Timing
 
-`step()` returns the number of T-states that the instruction used. `Machine.run_frame()` adds these values to a per-frame total and to `machine.cycle_count`. The NTSC frame budget is **59,736 T-states**: 228 T-states per scanline × 262 lines per frame. The 228 T-states per scanline is the real TMS9918A/V99x8 raster timing. The shared raster clock model of openMSX confirms this value for both VDP chip families.
+`step()` returns the number of T-states that the instruction used. `Machine.run_frame()` adds these values to a per-frame total and to `machine.cycle_count`. The NTSC frame budget is **59,736 T-states**: 228 T-states per scanline × 262 lines per frame. The 228 T-states per scanline is the real TMS9918A/V99x8 raster timing.
 
 This budget is different from the Z80A clock (3.579545 MHz) divided by a flat 60 Hz. The field rate of real MSX NTSC hardware is ~59.92 Hz, not exactly 60 Hz. PAL machines use 313 lines per frame, a budget of 71,364 T-states (see `video_standard` in [Machine YAML](#machine-yaml-configmachinesyaml)).
 
@@ -67,9 +67,9 @@ The core adds the wait per M1 cycle, not per instruction byte. `step()` adds `m1
 - An unprefixed instruction gets `+1`, whatever its operand length.
 - A `CB`/`ED`/`DD`/`FD` instruction gets `+2`.
 - `DDCB`/`FDCB` gets `+2`, because the displacement and the final opcode are operand reads, not M1 cycles.
-- Each extra prefix of a chain (`DD DD`, `DD FD`, ...) adds `4 + m1_wait_states`. The last prefix selects IX or IY. The whole chain runs in one `step()`, so a run of DD/FD bytes with no end never leaves the step, as in openMSX.
+- Each extra prefix of a chain (`DD DD`, `DD FD`, ...) adds `4 + m1_wait_states`. The last prefix selects IX or IY. The whole chain runs in one `step()`, so a run of DD/FD bytes with no end never leaves the step.
 
-This matches openMSX (`Z80.hh` `WAIT_CYCLES = 1`, M1 base 5 vs datasheet 4). The frame budget stays at 59,736 T-states, so the wait decreases the number of instructions per frame. Code with timing from the CPU loop (e.g. software-PCM audio from a delay loop) runs at the correct hardware rate, not ~13% fast. The wait has no effect on the interrupt cadence (VBlank) or the pitch of the PSG (AY-3-8910 sound chip).
+An M1 cycle thus takes 5 T-states instead of the datasheet's 4, as the Sony MSX Technical Handbook gives ("1 WAIT in M1 CYCLE"). The frame budget stays at 59,736 T-states, so the wait decreases the number of instructions per frame. Code with timing from the CPU loop (e.g. software-PCM audio from a delay loop) runs at the correct hardware rate, not ~13% fast. The wait has no effect on the interrupt cadence (VBlank) or the pitch of the PSG (AY-3-8910 sound chip).
 
 ### Instruction exercisers
 
@@ -331,7 +331,7 @@ At dispatch, `_cmd_remaining` is the element count times the cost of the current
 
 Outside GRAPHIC 4-7, HMMV writes one byte per line at `(Y × 128) | 0xFF` and ignores DX and NX. It costs one HMMV unit per line. The other commands end at once with no VRAM write.
 
-A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The first pixel or byte of a transfer comes from a pending COL write. The engine does not load it automatically when the command starts. This matches the openMSX behavior.
+A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The first pixel or byte of a transfer comes from a pending COL write. The engine does not load it automatically when the command starts.
 
 `_apply_log()` in `v9938.py` applies the logical operations (IMP, AND, OR, XOR, NOT) per pixel. `_vram_pixel_write()` handles the rest of the LOG field before it: the transparent operations (LOG bit 3: TIMP, TAND, TOR, TXOR, TNOT) skip a source dot of 0, and the undefined codes 5-7 write nothing.
 
@@ -450,13 +450,13 @@ The floppy subsystem is a generic layer (`msx/fdc/`). A new controller chip or c
 | Controller | `wd2793.py` (`WD2793`), `tc8566af.py` (`TC8566AF`) | The FDC chip                                                                                                                                                   |
 | Interface  | `interface.py`                                     | Connection style between the controller and the memory bus (see the address table below). Both styles share `swap()`, which mounts and ejects disks at runtime |
 
-`DskDiskImage` gets the geometry the way openMSX does. A 720 KB image is always 9 sectors/track and 2 sides. Otherwise it uses the sectors/track and heads of the BPB (BIOS Parameter Block) when the boot sector starts with a jump instruction, else from the FAT media byte (the first byte of sector 1, 0xF8 or more: bit 1 set gives 8 sectors/track, bit 0 set gives 2 sides). The default is 9 sectors/track with 1 side for a 360 KB image and 2 sides for other sizes. An image with a jump instruction but an invalid BPB takes the default, without the media byte. `DskDiskImage` buffers writes and marks the image dirty. `host/media.py` writes a dirty image back to its file on exit, before a save state, and when the disk leaves its drive.
+`DskDiskImage` gets the geometry as follows. A 720 KB image is always 9 sectors/track and 2 sides. Otherwise it uses the sectors/track and heads of the BPB (BIOS Parameter Block) when the boot sector starts with a jump instruction, else from the FAT media byte (the first byte of sector 1, 0xF8 or more: bit 1 set gives 8 sectors/track, bit 0 set gives 2 sides). The default is 9 sectors/track with 1 side for a 360 KB image and 2 sides for other sizes. An image with a jump instruction but an invalid BPB takes the default, without the media byte. `DskDiskImage` buffers writes and marks the image dirty. `host/media.py` writes a dirty image back to its file on exit, before a save state, and when the disk leaves its drive.
 
 `WD2793` has Type I-IV command decode, a status register, the data/track/sector registers and `abort()`. Only the Type I commands take time: the step rate (6/12/20/30 ms), the 30 ms head settle, and a verify that fails after 5 revolutions run on the machine clock, and the head-load output drops after 15 index pulses. The Type II and III commands have no timing model. The DRQ of each byte paces the transfer. `TC8566AF` (uPD765 family) has a Command/Execution/Result phase model, a Main Status Register and non-DMA transfers, and no directly addressable track/sector register. It counts a present cylinder number (PCN) per drive apart from the head, as openMSX does, and its drives report Track 0 and Write Protected only while the motor is on.
 
-Both connection styles cover 0x4000-0xBFFF, as openMSX maps them. The DISK ROM shows at 0x4000-0x7FFF only. The registers repeat in page 2: at 0xBFF8-0xBFFF for `SonyPhilipsInterface`, and at 0xBFF0-0xBFFF for `TC8566AFInterface`.
+Both connection styles cover 0x4000-0xBFFF. The DISK ROM shows at 0x4000-0x7FFF only. The registers repeat in page 2: at 0xBFF8-0xBFFF for `SonyPhilipsInterface`, and at 0xBFF0-0xBFFF for `TC8566AFInterface`.
 
-| Address       | `SonyPhilipsInterface` (= openMSX PhilipsFDC) | `TC8566AFInterface`                                                    |
+| Address       | `SonyPhilipsInterface`                        | `TC8566AFInterface`                                                    |
 | ------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
 | 0x7FF0-0x7FF7 | DISK ROM                                      | reads 0xFF                                                             |
 | 0x7FF8-0x7FFB | WD2793 registers                              | two control registers, the Main Status Register, and the Data Register |
@@ -492,7 +492,7 @@ The cassette port has three parts. The host converts a CAS file (a tape image fo
 | Mounted file   | `host/tape.py` (`TapeDeck`)        | Reads and converts the file, mounts the edge list through `mount_tape`, and keeps the file name and the block list for the CLI, the debugger, the RPC and the frontend. The core knows no file name                                                                                |
 | Cassette port  | `msx/cassette.py` (`CassettePort`) | Holds the end time of each edge (made from the edge list) and the position, gives the input level to PSG register 14 bit 7, and takes the motor from PPI Port C bit 4                                                                                                              |
 
-The edge list is the interface between the host and the core: unsigned 32-bit little-endian intervals in T-states between level changes, the first interval at level 1. The core does not parse CAS. A bit is 4 samples at 4800 Hz: a 0 bit is the levels 1 1 0 0 (one 1200 Hz cycle), a 1 bit is 1 0 1 0 (two 2400 Hz cycles). The level change at sample k is at T-state `k * 3579545 // 4800`, so the intervals have no rounding drift. The silence and sync lengths are those of the openMSX CAS player: 2 s of silence and 8000 one bits before the first block of a file, 1 s and 2000 one bits before the other blocks. With no tape, with the motor off and past the end of the tape, the input reads 1. A machine with no cassette port reads bit 7 as 0.
+The edge list is the interface between the host and the core: unsigned 32-bit little-endian intervals in T-states between level changes, the first interval at level 1. The core does not parse CAS. A bit is 4 samples at 4800 Hz: a 0 bit is the levels 1 1 0 0 (one 1200 Hz cycle), a 1 bit is 1 0 1 0 (two 2400 Hz cycles). The level change at sample k is at T-state `k * 3579545 // 4800`, so the intervals have no rounding drift. Before the first block of a file come 2 s of silence and 8000 one bits, and before the other blocks 1 s and 2000 one bits. With no tape, with the motor off and past the end of the tape, the input reads 1. A machine with no cassette port reads bit 7 as 0.
 
 The position is a T-state count into the tape. It grows by one per T-state while the motor runs. The port computes it from the cycle count when it is needed (a read, a motor change, a seek or a save), so it does no work between those events.
 
