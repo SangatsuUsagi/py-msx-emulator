@@ -128,18 +128,17 @@ The tool does not compare the bus state of each cycle. It also does not compare 
 
 A failing case of a listed file counts as a known divergence when the entry's `fields` include all of its differing fields. The tool reports an entry as stale when it matches no case among the files run, so a fix in the core also needs a change to the list. The exit status is 0 when there is no other failure and no stale entry. It is 1 otherwise, and 2 for a command-line error.
 
-Result: the core matches all 1,604,000 cases except two groups. Both groups are known divergences:
+Result: the core matches all 1,604,000 cases except one group. This group is a known divergence:
 
-- `ldxr-cpxr-repeat-memptr`: a repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` iteration. The core sets MEMPTR to the instruction address + 2, as openMSX does. The tests use + 1. This affects 3997 cases. Three `CPIR` cases end at once and match.
 - `block-out-port-high-byte`: `OUTI`/`OUTD`/`OTIR`/`OTDR`. The core puts B before its decrement on the high byte of the port address, as openMSX does. The tests use B after the decrement. This affects 4000 cases. MSX decodes only the low byte.
 
-The tests come from an emulator core, so they do not decide either case. Both questions stay open.
+The tests come from an emulator core, so they do not decide this case. The question stays open.
 
 A port of the core to another language can use the same JSON files and the same divergence list. They check the port one instruction at a time, with no MSX machine and no stubbed operating system. A cycle-accurate port can also check its bus activity against `cycles`.
 
 ### Known limitations
 
-The emulator models the undocumented flags Y and X, except the per-CPU difference in `SCF`/`CCF`. The undocumented flag bits Y (bit 5) and X (bit 3) follow the per-instruction rules that the sources below describe, including three less common sources: `BIT n,(HL)` takes them from the internal MEMPTR register, a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address, and `SCF`/`CCF` depend on whether the previous instruction changed the flags. A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)).
+The emulator models the undocumented flags Y and X, except the per-CPU difference in `SCF`/`CCF`. The undocumented flag bits Y (bit 5) and X (bit 3) follow the per-instruction rules that the sources below describe, including three less common sources: `BIT n,(HL)` takes them from the internal MEMPTR register, a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address, and `SCF`/`CCF` depend on whether the previous instruction changed the flags. A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)). A repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` sets MEMPTR to its own address + 1 too. Real SONY HB-10 and HB-F1XD machines give this value with three different Z80 chips.
 
 The limitation is in `SCF`/`CCF`. The emulator follows the Zilog NMOS rule. NEC and ST CMOS Z80s differ ([Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)). A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference. TODO: run the same test with Zilog, Sharp and NEC Z80s in one HB-10 (through a CPU socket) and record each result.
 

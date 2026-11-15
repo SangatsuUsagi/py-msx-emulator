@@ -722,6 +722,7 @@ def test_rld_rrd_set_memptr_to_hl_plus_1() -> None:
 
 
 def test_cpi_cpd_step_memptr() -> None:
+    # Spec "CPI adds 1 to MEMPTR".
     cpu = make_cpu([0xED, 0xA1])  # CPI
     cpu.registers.WZ = 0x1000
     cpu.step()
@@ -779,7 +780,7 @@ def _cpu_at(addr: int, code: list[int]) -> Z80:
 
 def test_repeating_ldir_takes_yx_from_the_instruction_address() -> None:
     # Spec "A repeating LDIR takes Y and X from the instruction address".
-    # Spec "A repeating LDIR sets MEMPTR to the instruction address + 2".
+    # Spec "A repeating LDIR sets MEMPTR to the instruction address + 1".
     cpu = _cpu_at(0x2800, [0xED, 0xB0])  # LDIR at 0x2800
     cpu.registers.HL = 0xC000  # byte 0x00
     cpu.registers.DE = 0xD000
@@ -788,7 +789,7 @@ def test_repeating_ldir_takes_yx_from_the_instruction_address() -> None:
     cpu.step()
     assert cpu.registers.PC == 0x2800
     assert cpu.registers.F & _YX == _YX
-    assert cpu.registers.WZ == 0x2802
+    assert cpu.registers.WZ == 0x2801
 
 
 def test_last_ldir_iteration_takes_yx_from_a_plus_byte() -> None:
@@ -814,7 +815,18 @@ def test_repeating_cpir_takes_yx_from_the_instruction_address() -> None:
     assert cpu.registers.PC == 0x0800
     assert cpu.registers.F & F.FLAG_X
     assert not (cpu.registers.F & F.FLAG_Y)
-    assert cpu.registers.WZ == 0x0802
+    assert cpu.registers.WZ == 0x0801
+
+
+def test_repeating_cpir_sets_memptr_to_the_instruction_address_plus_1() -> None:
+    # Spec "A repeating CPIR sets MEMPTR to the instruction address + 1".
+    cpu = _cpu_at(0x2800, [0xED, 0xB1])  # CPIR at 0x2800
+    cpu.registers.HL = 0xC000  # byte 0x00, no match for A = 0x01
+    cpu.registers.BC = 0x0002
+    cpu.registers.A = 0x01
+    cpu.step()
+    assert cpu.registers.PC == 0x2800
+    assert cpu.registers.WZ == 0x2801
 
 
 def test_repeating_lddr_and_cpdr_take_yx_from_the_instruction_address() -> None:
