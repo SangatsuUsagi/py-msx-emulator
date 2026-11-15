@@ -141,7 +141,10 @@ if TYPE_CHECKING:
 #   and the TC8566AF pcn.
 # Version 25: rtc.reset removed -- the RESET register is write-only and acts
 #   at once, so it holds no state. rtc.uncounted_cycles is bounded to 2^48.
-CURRENT_FORMAT_VERSION: int = 25
+# Version 26: v9938.f_before_vblank added -- S#0 F as it was before the
+#   frame's vblank, which gates 5S (vdp-sprites "5S and the overflow number
+#   are set only while F and 5S are clear").
+CURRENT_FORMAT_VERSION: int = 26
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40

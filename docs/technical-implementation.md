@@ -899,7 +899,7 @@ A port that has no YAML loader can write the document directly. It can also take
 
 ### Snapshots
 
-`save_state()` returns the whole machine state as canonical JSON (format version 25). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
+`save_state()` returns the whole machine state as canonical JSON (format version 26). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
 
 - `load_state()` accepts any whitespace and key order. It rejects floats, NaN or Infinity, duplicate keys, and another format version.
 - It checks the identity of the machine first: the machine type, the mapper kinds, the slot wiring, the FDC, the mounted disks (by size and SHA1, so the same content from another file is the same disk), and the mounted tape (by the size and SHA1 of its edge list). Then it compares `machine_config_sha256` with the hash of the running machine, which also covers the cartridge ROM bytes, so a snapshot loads only into a core built from the same MachineConfig document.

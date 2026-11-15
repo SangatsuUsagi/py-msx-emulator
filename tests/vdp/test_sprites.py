@@ -1,4 +1,5 @@
 from msx.vdp.renderer import render_frame
+from msx.vdp.v9938 import V9938
 from msx.vdp.vdp import VDP
 from tests.render_geometry import active_region
 from tests.vdp.conftest import RendererFlavor
@@ -197,6 +198,99 @@ def test_four_sprites_no_fifth_flag(flavor: RendererFlavor) -> None:
     flavor.render_frame(vdp)
 
     assert not (vdp.status & 0x40), "5th-sprite flag must not be set with only 4 sprites"
+
+
+def _set_pending_f(vdp: object) -> None:
+    """F set by an earlier frame's vblank and not read. The V9938 renders
+    after its own vblank start, so it gates 5S on F as saved there."""
+    vdp.status |= 0x80
+    if isinstance(vdp, V9938):
+        vdp.begin_scanline(vdp.vblank_start_line)
+
+
+def test_unread_5s_freezes_the_overflow_number(flavor: RendererFlavor) -> None:
+    vdp = make_sprite_vdp(flavor)
+    for i in range(5):  # sprites 0-4 on line 1: the 5th is sprite 4
+        _sat_entry(vdp, i, 0, i * 8, 0, 0x0F)
+    _sat_entry(vdp, 5, 0xD0, 0, 0, 0)
+    flavor.render_frame(vdp)
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 4
+
+    # Next frame, no S#0 read: sprites 0-1 on line 100, 2-6 on line 50, so
+    # the 5th sprite is now 6.
+    for i in range(2):
+        _sat_entry(vdp, i, 99, i * 8, 0, 0x0F)
+    for i in range(2, 7):
+        _sat_entry(vdp, i, 49, i * 8, 0, 0x0F)
+    _sat_entry(vdp, 7, 0xD0, 0, 0, 0)
+    flavor.render_frame(vdp)
+
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 4
+
+
+def test_pending_f_blocks_5s(flavor: RendererFlavor) -> None:
+    vdp = make_sprite_vdp(flavor)
+    _set_pending_f(vdp)
+    for i in range(5):
+        _sat_entry(vdp, i, 0, i * 8, 0, 0x0F)
+    _sat_entry(vdp, 5, 0xD0, 0, 0, 0)
+
+    flavor.render_frame(vdp)
+
+    assert not (vdp.status & 0x40)
+
+
+def test_terminator_index_is_stored(flavor: RendererFlavor) -> None:
+    vdp = make_sprite_vdp(flavor)
+    for i in range(7):  # no line has more than four sprites
+        _sat_entry(vdp, i, i * 20, 0, 0, 0x0F)
+    _sat_entry(vdp, 7, 0xD0, 0, 0, 0)
+
+    flavor.render_frame(vdp)
+
+    assert not (vdp.status & 0x40)
+    assert (vdp.status & 0x1F) == 7
+
+
+def test_list_without_terminator_stores_31(flavor: RendererFlavor) -> None:
+    vdp = make_sprite_vdp(flavor)
+    for i in range(32):  # 8-line sprites 6 lines apart: at most 2 per line
+        _sat_entry(vdp, i, i * 6, 0, 0, 0x0F)
+
+    flavor.render_frame(vdp)
+
+    assert not (vdp.status & 0x40)
+    assert (vdp.status & 0x1F) == 31
+
+
+def test_pending_f_keeps_5s_clear_and_stores_the_last_sprite_checked(
+    flavor: RendererFlavor,
+) -> None:
+    vdp = make_sprite_vdp(flavor)
+    _set_pending_f(vdp)
+    for i in range(5):  # five sprites on line 1
+        _sat_entry(vdp, i, 0, i * 8, 0, 0x0F)
+    _sat_entry(vdp, 5, 99, 0, 0, 0x0F)
+    _sat_entry(vdp, 6, 149, 0, 0, 0x0F)
+    _sat_entry(vdp, 7, 0xD0, 0, 0, 0)
+
+    flavor.render_frame(vdp)
+
+    assert not (vdp.status & 0x40)
+    assert (vdp.status & 0x1F) == 7
+
+
+def test_blank_display_leaves_bits_4_0_unchanged(flavor: RendererFlavor) -> None:
+    vdp = make_sprite_vdp(flavor)
+    vdp.regs[1] &= ~0x40  # BL clear: no sprite pass
+    vdp.status = 0x05
+    _sat_entry(vdp, 0, 0xD0, 0, 0, 0)
+
+    flavor.render_frame(vdp)
+
+    assert vdp.status == 0x05
 
 
 def test_tms9918a_overflow_latch_then_vblank_sets_f() -> None:

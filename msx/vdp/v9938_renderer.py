@@ -42,6 +42,7 @@ _COLLISION_Y_OFFSET = 8
 # "No line yet" for the topmost overflow line and the first collision line
 # and x: above any line or x (at most 511), and fits a u16.
 _NO_LINE = 0xFFFF
+_NO_STOP = -1
 
 # Cache border-fill buffers per border pattern (see _border_pattern) so a band
 # prefill can slice-assign a memoryview instead of rebuilding the fill every
@@ -218,9 +219,17 @@ class _RenderStatus:
     collision_x: int
     collision_y: int
     status2: int
+    # 5S and its number may be written this frame: F (as it was before this
+    # frame's vblank) and 5S were both clear when the frame started (TI data
+    # manual Sec. 2.3.3; openMSX SpriteChecker). Taken once, before any band.
+    allow_5s: bool
     # Topmost line on which a sprite overflowed this frame, across all sprite
     # passes: S#0 bits 4:0 take the overflowing sprite on that line.
     overflow_line: int = _NO_LINE
+    # Attribute index where the last sprite pass stopped (the terminator, or
+    # 32); _NO_STOP when no pass ran. Bits 4:0 take min(stop, 31) while 5S is
+    # clear after all passes (_finish_sprite_status).
+    stop: int = _NO_STOP
 
 
 def render_frame(vdp: "V9938", skip_render: bool = False) -> bytearray:
@@ -248,19 +257,31 @@ def render_preview(vdp: "V9938") -> bytearray:
 
 def _render(vdp: "V9938", skip_render: bool) -> tuple[bytearray, _RenderStatus]:
     """Render a frame; return it with the status the render produces."""
-    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2)
+    allow_5s = not vdp._f_before_vblank and not (vdp.status & 0x40)
+    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2, allow_5s)
     if skip_render:
         _render_sprite_status_only(vdp, st)
+        _finish_sprite_status(st)
         return bytearray(0), st
 
     log = vdp._reg_write_log
     buf = _render_banded(vdp, st) if log else _render_pass(vdp, st)
+    _finish_sprite_status(st)
     buf = _apply_display_adjust(vdp, buf)
     h = vdp.display_height
     # The frame's width comes from the buffer: a mid-frame width change makes it
     # the widest band's width, not the live registers' (see _render_banded).
     out = pad_to_output_height(buf, h, len(buf) // h, _border_pattern(vdp.regs))
     return out, st
+
+
+def _finish_sprite_status(st: _RenderStatus) -> None:
+    """While 5S is clear after the frame's sprite passes, set S#0 bits 4:0 to
+    the index where the last pass stopped, limited to 31 (openMSX
+    SpriteChecker; real SONY HB-10, extras/HB-10/SPR5S.BAS; not checked on a
+    real V9938). A frame with no sprite pass leaves them unchanged."""
+    if st.stop != _NO_STOP and not (st.status & 0x40):
+        st.status = (st.status & 0xE0) | min(st.stop, 31)
 
 
 def _r18_offset(reg18: int) -> tuple[int, int]:
@@ -1274,9 +1295,11 @@ def _render_sprites(
     # case is unaffected.
     sprite_runs = _sprite_runs(row_vscroll, regs[23], y_start, scan_hi, row_spd)
 
+    stop = 32
     for i in range(32):
         y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
         if y_byte == 0xD0:
+            stop = i
             break
 
         x_byte = vdp.vram[(sat_base + i * 4 + 1) & 0x1FFFF]
@@ -1295,7 +1318,7 @@ def _render_sprites(
         # scan when there is no per-line schedule.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 4:  # V9938 sprite mode 1: 4 sprites per line
-                if line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
+                if st.allow_5s and line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
                     st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
                     st.overflow_line = line
                 continue
@@ -1318,6 +1341,7 @@ def _render_sprites(
                     col_line = line
                     col_x = hit_x
 
+    st.stop = stop
     if coincidence:
         st.status |= 0x20
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
@@ -1536,9 +1560,11 @@ def _render_sprites_mode2(
     # whose SPD is set are skipped, so a band that blanks its sprites draws none.
     sprite_runs = _sprite_runs(row_vscroll, regs[23], y_start, scan_hi, row_spd)
 
+    stop = 32
     for i in range(32):
         y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
         if y_byte == 0xD8:  # sprite mode 2 list terminator is 216 (0xD8), not 208
+            stop = i
             break
 
         x_byte = vdp.vram[(sat_base + i * 4 + 1) & 0x1FFFF]
@@ -1563,7 +1589,7 @@ def _render_sprites_mode2(
         # partition the scanlines, so this equals a full scan at one vscroll.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 8:
-                if line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
+                if st.allow_5s and line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
                     st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
                     st.overflow_line = line
                 continue
@@ -1613,6 +1639,7 @@ def _render_sprites_mode2(
 
     _composite_sprite_buf(buf, sprite_buf, drawn, grb_mode, split_colour)
 
+    st.stop = stop
     if coincidence:
         st.status |= 0x20
         if not had_collision:  # first collision since C was last cleared wins (openMSX)

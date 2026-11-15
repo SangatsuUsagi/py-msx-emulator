@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 25
+      "const": 26
     },
     "machine_type": {
       "enum": [
@@ -2366,6 +2366,9 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "f_before_vblank": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2377,6 +2380,7 @@
         "collision_x",
         "collision_y",
         "control_pending",
+        "f_before_vblank",
         "first_byte",
         "palette",
         "palette_pending",

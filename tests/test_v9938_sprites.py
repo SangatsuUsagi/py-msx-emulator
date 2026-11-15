@@ -398,15 +398,6 @@ def test_s0_read_reports_real_overflow_index_when_5s_set() -> None:
     assert result & 0x1F == 7
 
 
-def test_s0_read_falls_back_to_idle_index_when_5s_not_set() -> None:
-    """Without 5S/9S set (no overflow this frame), S#0 bits 4:0 still report
-    the idle placeholder (0x1F), matching MSX2 C-BIOS's expectation."""
-    vdp = V9938()
-    vdp.status = 0x00
-    result = vdp.read_port(0x99)
-    assert result & 0x1F == 0x1F
-
-
 def test_5s_and_c_persist_across_frames_until_s0_read() -> None:
     """A frame that sets 5S/C, with no S#0 read, must leak the flags into a
     later frame that has neither a 5th sprite nor a collision (matches real
@@ -454,6 +445,55 @@ def test_sprite_mode2_9th_sprite_flag() -> None:
 
     assert vdp.status & 0x40           # 9th-sprite flag set
     assert (vdp.status & 0x1F) == 8   # index of 9th sprite (0-based = 8)
+
+
+def test_sprite_mode2_unread_9s_freezes_the_overflow_number() -> None:
+    """vdp-sprites "The rule holds in sprite mode 2"."""
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[5] = _SAT_R5
+    vdp.regs[6] = 0x00
+    for i in range(9):  # sprites 0-8 on line 1: the 9th is sprite 8
+        _write_sat_entry(vdp, i, y=0, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=9)
+    render_frame(vdp)
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
+
+    # Next frame, no S#0 read: sprites 0-1 on line 100, 2-10 on line 50, so
+    # the 9th sprite is now 10.
+    for i in range(2):
+        _write_sat_entry(vdp, i, y=99, x=i * 8, pat=0)
+    for i in range(2, 11):
+        _write_sat_entry(vdp, i, y=49, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=11)
+    render_frame(vdp)
+
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
+
+
+def test_f_set_by_this_frames_vblank_does_not_block_5s() -> None:
+    """The V9938 renders after begin_scanline(vblank_start_line) sets F: the
+    5S gate uses F as it was before that, so this frame's own F does not
+    block 5S."""
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[5] = _SAT_R5
+    vdp.regs[6] = 0x00
+    for i in range(9):
+        _write_sat_entry(vdp, i, y=0, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=9)
+
+    vdp.begin_scanline(vdp.vblank_start_line)
+    assert vdp.status & 0x80
+    render_frame(vdp)
+
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
 
 
 def test_sprite_mode2_9th_sprite_not_rendered() -> None:

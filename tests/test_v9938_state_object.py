@@ -60,6 +60,7 @@ def _busy_vdp() -> V9938:
     vdp._tr_delay = 7
     vdp.blink_state = True
     vdp.blink_count = 17
+    vdp._f_before_vblank = True
     return vdp
 
 

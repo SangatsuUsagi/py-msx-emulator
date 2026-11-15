@@ -323,6 +323,7 @@ class V9938State(TypedDict):
     palette_pending: bool
     blink_state: bool
     blink_count: int
+    f_before_vblank: bool
 
 
 # The timed-command countdowns are i32 in a port; a saved value must fit.
@@ -402,6 +403,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "palette_pending": _state_bool(state, label, "palette_pending"),
         "blink_state": _state_bool(state, label, "blink_state"),
         "blink_count": _state_int(state, label, "blink_count", 0, _BLINK_FRAMES_PER_UNIT * 15),
+        "f_before_vblank": _state_bool(state, label, "f_before_vblank"),
     }
 
 
@@ -518,6 +520,10 @@ class V9938:
     # when it flags C, cleared by a read of S#5.
     collision_x: int = field(default=0, init=False, repr=False)
     collision_y: int = field(default=0, init=False, repr=False)
+    # S#0 F as it was just before this frame's vblank set it. The frame is
+    # rendered after begin_scanline(vblank_start_line), so the sprite pass
+    # reads F from here: 5S is written only while F and 5S are clear.
+    _f_before_vblank: bool = field(default=False, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
     _line_kind: int = field(default=_COST_BLANK, init=False, repr=False)  # _COST_* of this line
@@ -714,6 +720,7 @@ class V9938:
             "palette_pending": self._pal_pending,
             "blink_state": self.blink_state,
             "blink_count": self.blink_count,
+            "f_before_vblank": self._f_before_vblank,
         }
 
     def restore_state(self, state: V9938State) -> None:
@@ -735,6 +742,7 @@ class V9938:
         self._pal_pending = state["palette_pending"]
         self.blink_state = state["blink_state"]
         self.blink_count = state["blink_count"]
+        self._f_before_vblank = state["f_before_vblank"]
         self._cmd_active = engine["active"]
         self._cmd_transfer = engine["transfer"]
         self._cmd_code = engine["code"]
@@ -771,9 +779,8 @@ class V9938:
     def peek_status_registers(self) -> bytes:
         """S#0-S#9 for inspection (core API VDP query), changing nothing.
 
-        S#0 and S#2 are the stored values: S#0 without the idle 0x1F
-        sprite-number fill and S#2 without the live HR/VR and reserved bits
-        that a port read adds. S#1 and S#3-S#9 are what a port read returns,
+        S#0 and S#2 are the stored values: S#2 without the live HR/VR and
+        reserved bits that a port read adds. S#1 and S#3-S#9 are what a port read returns,
         without its side effects (FH, collision and BD clearing, LMCM
         handshake)."""
         return bytes((
@@ -829,6 +836,7 @@ class V9938:
         self.blink_count = 0
         self.collision_x = 0
         self.collision_y = 0
+        self._f_before_vblank = False
         self._cmd_remaining = 0
         self._cmd_active = False
         self._cmd_code = 0
@@ -871,6 +879,7 @@ class V9938:
             self._line_kind = kind
         dh = self.vblank_start_line
         if line == dh:
+            self._f_before_vblank = bool(self.status & 0x80)
             self.status |= 0x80  # VBlank F
             self.update_irq()
         # Line interrupt: R#19 is an 8-bit raster line that may target any line
@@ -1082,19 +1091,10 @@ class V9938:
         self._ctrl_pending = False
         sel = self.regs[15]
         if sel == 0:
-            # S#0: bit7=F (frame flag), bit6=5S, bit5=C, bits4-0 = 5th/9th
-            # sprite number. The renderer already stores the real overflowing
-            # sprite's index in bits 4:0 alongside 5S (see v9938_renderer.py's
-            # `(st.status & 0xA0) | 0x40 | (i & 0x1F)`, committed to vdp.status
-            # by commit_render_status), so preserve it here
-            # when 5S is set. When idle (no 5th/9th sprite this frame), fall
-            # back to 31 (0x1F): returning 0 there stalls MSX2 C-BIOS
-            # cartridge boot, which feeds S#0 bits 4:0 into its cartridge-scan
-            # loop counter.
-            if self.status & 0x40:
-                result = self.status & 0xFF
-            else:
-                result = (self.status & 0xE0) | 0x1F
+            # S#0: bit7=F (frame flag), bit6=5S, bit5=C, bits4-0 = the 5th/9th
+            # sprite number while 5S is set, else the last sprite the scan
+            # checked (v9938_renderer). Returned as stored.
+            result = self.status & 0xFF
             self.status &= ~0xE0  # clear F, 5S and C flags together
             self.update_irq()
             return result & 0xFF
