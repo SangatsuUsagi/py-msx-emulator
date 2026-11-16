@@ -135,9 +135,9 @@ venvs/pypy-msx-emulator/bin/python tools/run_singlestep_tests.py \
 
 ### 既知の制限
 
-非公式のフラグ Y と X は、`SCF`/`CCF` の CPU ごとの違いを除いて再現しています。非公式のフラグ Y（bit 5）と X（bit 3）は、以下に挙げる資料が示す命令ごとの規則に従います。Y と X の取り出し元のうち、あまり一般的でない次の 3 つも再現しています。`BIT n,(HL)` は、内部レジスタ MEMPTR から Y と X を取ります。繰り返し中のブロック命令（`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`）は、自身のアドレスから Y と X を取ります。`SCF`/`CCF` は、直前の命令がフラグを変えたかどうかで結果が変わります。繰り返し中の `INIR`/`INDR`/`OTIR`/`OTDR` は、さらに H と P/V を変え、MEMPTR を自身のアドレス + 1 にします（[redcode/Z80](https://github.com/redcode/Z80)）。繰り返し中の `LDIR`/`LDDR`/`CPIR`/`CPDR` も、MEMPTR を自身のアドレス + 1 にします。実機の SONY HB-10 と HB-F1XD で、3 種類の Z80 がこの値になりました。
+非公式のフラグ Y と X は、`SCF`/`CCF` の CPU ごとの違いを除いて再現しています。非公式のフラグ Y（bit 5）と X（bit 3）は、以下に挙げる資料が示す命令ごとの規則に従います。Y と X の取り出し元のうち、あまり一般的でない次の 3 つも再現しています。`BIT n,(HL)` は、内部レジスタ MEMPTR から Y と X を取ります。繰り返し中のブロック命令（`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`）は、自身のアドレスから Y と X を取ります。`SCF`/`CCF` は、直前の命令がフラグを変えたかどうかで結果が変わります。繰り返し中の `INIR`/`INDR`/`OTIR`/`OTDR` は、さらに H と P/V を変え、MEMPTR を自身のアドレス + 1 にします（[redcode/Z80](https://github.com/redcode/Z80)）。繰り返し中の `LDIR`/`LDDR`/`CPIR`/`CPDR` も、MEMPTR を自身のアドレス + 1 にします。実機の SONY HB-10 と HB-F1XD で、4 種類の Z80 がこの値になりました。
 
-制限があるのは `SCF`/`CCF` です。エミュレータは Zilog NMOS の規則に従います。NEC 製や ST 製 CMOS の Z80 では規則が異なります（[Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)）。実機の SONY HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。TODO: 1 台の HB-10 で Zilog、Sharp、NEC の Z80 を（CPU ソケットで差し替えて）同じテストにかけ、それぞれの結果を記録します。
+制限があるのは `SCF`/`CCF` です。エミュレータは Zilog NMOS の規則に従います。NEC 製や ST 製 CMOS の Z80 では規則が異なります（[Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)）。実機の SONY HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。同じ HB-10 に CPU ソケットで Sharp LH0080A（NMOS）を付けると、エミュレータと同じ Zilog NMOS の結果になります。TODO: Zilog 製の Z80（NMOS）で同じテストを行います。
 
 ---
 
