@@ -51,7 +51,7 @@ import hashlib
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -148,7 +148,9 @@ def cartridge_bytes(case: dict[str, Any], root: Path = _PROJECT_ROOT) -> bytes |
 def build_case_machine(case: dict[str, Any], root: Path = _PROJECT_ROOT) -> CoreApi:
     """The case's machine, built as the CLI's headless run builds it, with
     its disk in drive A and its tape mounted. The disk is never written back
-    (the run ignores the loaded config's disk_files)."""
+    (the run ignores the loaded config's disk_files), and no saved
+    battery-backed image is loaded: the RTC CMOS and any SRAM start as with
+    no file in saves/sram, so a local save cannot change a case."""
     cartridge = cartridge_bytes(case, root)
     disk = None
     if medium_bytes(case, "disk", root) is not None:
@@ -171,7 +173,7 @@ def build_case_machine(case: dict[str, Any], root: Path = _PROJECT_ROOT) -> Core
         if "not found" in str(exc):
             raise MissingRom(str(exc)) from exc
         raise
-    result = create_machine(loaded.config)
+    result = create_machine(replace(loaded.config, media=()))
     if result.status != STATUS_OK or result.machine is None:
         raise MachineLoadError(result.error_text.decode("utf-8"))
     if tape is not None:
