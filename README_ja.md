@@ -862,7 +862,7 @@ python -m pytest -k "psg"
 
 2 つの CI ワークフローが、Python 3.10 で ruff と mypy を実行してから pytest を実行します。どちらも pytest の後に、PyPy 3.10 で golden テストケースをもう一度実行します。ブランチに新しい push があると、そのブランチでまだ実行中の CI は取り消されます。ダウンロードした C-BIOS と golden テスト用メディアは、SHA-256 の値をキーにしてキャッシュします。
 
-- **プライベートサーバ上の Gitea**：すべてのテストを実行するのは、この CI だけです。pytest は Python 3.10 で実行します。作者が自分の HB-10 と HB-F1XD 本体、HBI-J1 と FM-PAC カートリッジから吸い出した ROM を使います。レポート用のジョブが、複雑度 C 以上の関数（radon）と、使われていない可能性のあるコード（vulture）を一覧にします。このジョブで CI が失敗することはありません。nightly のワークフローが、Z80 の命令テスト（zexdoc、zexall、z80test）と SingleStepTests/z80 の全ケースを、PyPy で CPU コアだけに対して実行します（[tools/README_tools_ja.md](tools/README_tools_ja.md) を参照）。
+- **プライベートサーバ上の Gitea**：すべてのテストを実行するのは、この CI だけです。pytest は Python 3.10 で実行します。作者が自分の HB-10 と HB-F1XD 本体、HBI-J1 と FM-PAC カートリッジから吸い出した ROM を使います。レポート用のジョブが、複雑度 C 以上の関数（radon）と、使われていない可能性のあるコード（vulture）を一覧にします。このジョブで CI が失敗することはありません。main 以外のブランチでは、test ジョブが Python 3.12 でカバレッジを取りながら pytest を実行し、main から変えた行のカバレッジ（diff-cover）を報告します。このレポートでも CI が失敗することはありません。nightly のワークフローが、Z80 の命令テスト（zexdoc、zexall、z80test）と SingleStepTests/z80 の全ケースを、PyPy で CPU コアだけに対して実行します（[tools/README_tools_ja.md](tools/README_tools_ja.md) を参照）。
 - **GitHub**（`.github/workflows/tests.yaml`）：pytest は Python 3.10、3.12、3.13 で実行します。使うのは C-BIOS 0.29a と、[tools/README_tools_ja.md](tools/README_tools_ja.md) に挙げたオープンライセンスの golden テスト用メディアだけです。HB-10、HB-F1XD、FM-PAC の ROM はライセンス上アップロードできないため、それらを必要とするテストは GitHub ではスキップされます。テープとディスクの golden テストケースもこれに含まれます。
 
 ---
