@@ -855,10 +855,10 @@ python -m pytest -k "psg"
 
 ## Continuous integration
 
-Two CI workflows run ruff, mypy and pytest on Python 3.10.
+Two CI workflows run ruff and mypy on Python 3.10, then pytest. After pytest, both run the golden test cases again on PyPy 3.10. A new push to a branch cancels the run that is still in progress for that branch. The downloaded C-BIOS and golden test media are cached, keyed by their SHA-256 values.
 
-- **Gitea, on a private server**: this is the only CI that runs every test. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges.
-- **GitHub** (`.github/workflows/tests.yaml`): it uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
+- **Gitea, on a private server**: this is the only CI that runs every test. It runs pytest on Python 3.10. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges. A report job lists the functions of complexity C or worse (radon) and possibly unused code (vulture). It never fails the run. On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either. A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
+- **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
 
