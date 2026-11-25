@@ -489,9 +489,11 @@ def _assert_command_invariants(vdp: V9938) -> None:
     # BlockCommandsAreTimed: a CPU transfer is never on the CE countdown
     if vdp._cmd_active and vdp._cmd_code in (0xB, 0xF):
         assert vdp._cmd_remaining == 0
-        # TransferCursorInsideRectangle
+        # TransferCursorInsideRectangle: the cursor is inside the current
+        # line, and at least that line is left (_cmd_ny counts the lines
+        # left, taken from the live DY and NY at each line end).
         assert 0 <= vdp._cmd_x < vdp._cmd_nx
-        assert 0 <= vdp._cmd_y < vdp._cmd_ny
+        assert vdp._cmd_ny >= 1
         # CoordinateRegistersInRange, for the coordinates the engine retained
         assert 0 <= vdp._cmd_dx <= 511
         assert 0 <= vdp._cmd_dy <= 1023
@@ -950,3 +952,147 @@ def test_write_only_ports_read_as_ones() -> None:
 # GRAPHIC 6/7 planar VRAM interleave is not modelled, but the linear address
 # model is applied consistently across the command engine, the renderer and
 # port 0x98, so no software-visible behaviour differs.
+
+
+# ---------------------------------------------------------------------------
+# Command register write-back and live re-reads (openspec vdp-command-engine
+# "Commands write SY, DY and NY back" and "CPU transfers read the command
+# registers for every dot"; real SONY HB-F1XD, CMDREG.BAS 2026-11-25)
+# ---------------------------------------------------------------------------
+
+def _reg10(vdp: V9938, lo: int) -> int:
+    """R#32+lo / R#33+lo as a 10-bit value."""
+    return vdp.cmd_regs[lo] | ((vdp.cmd_regs[lo + 1] & 0x03) << 8)
+
+
+def _g4_dot(vdp: V9938, x: int, y: int) -> int:
+    byte = vdp.vram[(y * 128 + x // 2) & 0x1FFFF]
+    return byte >> 4 if x % 2 == 0 else byte & 0x0F
+
+
+def _g4_row(vdp: V9938, x: int, y: int, count: int) -> list[int]:
+    return [_g4_dot(vdp, x + i, y) for i in range(count)]
+
+
+_SY, _DX, _DY, _NX, _NY = 2, 4, 6, 8, 10
+
+
+def test_lmmv_moves_dy_and_clears_ny() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x8, dx=16, dy=20, nx=32, ny=10, clr=0xF)
+    assert _reg10(vdp, _DY) == 30
+    assert _reg10(vdp, _NY) == 0
+    assert _reg10(vdp, _DX) == 16
+    assert _reg10(vdp, _NX) == 32
+
+
+def test_repeated_lmmv_continues_below_the_first_one() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x8, dx=16, dy=20, nx=32, ny=10, clr=0xF)
+    vdp.tick(1_000_000)
+    _write_reg(vdp, 44, 7)
+    _write_reg(vdp, 46, 0x80)
+    # NY 0 = 1024 lines from DY 30, wrapping round VRAM.
+    assert [_g4_dot(vdp, 16, y) for y in (20, 29, 30, 39, 211)] == [7, 7, 7, 7, 7]
+
+
+def test_repeated_lmmm_continues_from_the_moved_sy_and_dy() -> None:
+    vdp = _make_vdp()
+    for y in range(100, 108):
+        for x in range(200, 208, 2):
+            vdp.vram[y * 128 + x // 2] = 0x33 if y < 104 else 0x55
+    _dispatch(vdp, 0x9, sx=200, sy=100, dx=64, dy=20, nx=8, ny=4)
+    assert (_reg10(vdp, _SY), _reg10(vdp, _DY), _reg10(vdp, _NY)) == (104, 24, 0)
+    vdp.tick(1_000_000)
+    _write_reg(vdp, 46, 0x90)
+    assert [_g4_dot(vdp, 64, y) for y in (20, 23, 24, 27)] == [3, 3, 5, 5]
+
+
+def test_upward_command_clipped_at_the_top() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xC, dx=0, dy=5, nx=4, ny=10, arg=_ARG_DIY, clr=0xFF)
+    assert _reg10(vdp, _DY) == 0x3FF
+    assert _reg10(vdp, _NY) == 4
+
+
+@pytest.mark.parametrize("cmd_code", [0xD, 0xE])
+def test_hmmm_and_ymmm_move_sy_and_dy(cmd_code: int) -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, cmd_code, sx=0, sy=50, dx=0, dy=10, nx=4, ny=4)
+    assert (_reg10(vdp, _SY), _reg10(vdp, _DY), _reg10(vdp, _NY)) == (54, 14, 0)
+
+
+def test_line_leaves_dy_at_its_last_y() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x7, dx=10, dy=10, nx=4, ny=4, clr=0xF)
+    assert [_g4_dot(vdp, 10 + i, 10 + i) for i in range(5)] == [0xF] * 5
+    assert _reg10(vdp, _DY) == 14
+    assert _reg10(vdp, _NY) == 4
+
+
+def test_lmcm_moves_sy_and_decrements_ny() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xA, sx=0, sy=40, nx=2, ny=2)
+    for _ in range(4):
+        _read_status(vdp, 7)
+    assert _reg10(vdp, _SY) == 42
+    assert _reg10(vdp, _NY) == 0
+
+
+def _lmmc_with_write(dy: int, reg: int, value: int, dots: int = 8) -> V9938:
+    """LMMC of dots 1..8 to (16, dy), NX 4, NY 2; `reg` = `value` after dot 2."""
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=16, dy=dy, nx=4, ny=2, clr=1)  # CLR 1 is dot 1
+    _write_data(vdp, 2)
+    _write_reg(vdp, reg, value)
+    for dot in range(3, dots + 1):
+        _write_data(vdp, dot)
+    return vdp
+
+
+def test_dx_written_during_lmmc_moves_the_next_line() -> None:
+    vdp = _lmmc_with_write(60, 36, 100)
+    assert _g4_row(vdp, 16, 60, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 61, 4) == [0, 0, 0, 0]
+    assert _g4_row(vdp, 100, 61, 4) == [5, 6, 7, 8]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_nx_written_during_lmmc_shortens_the_next_line() -> None:
+    vdp = _lmmc_with_write(70, 40, 2, dots=6)
+    assert _read_status(vdp, 2) & _CE == 0
+    _write_data(vdp, 7)
+    _write_data(vdp, 8)
+    assert _g4_row(vdp, 16, 70, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 71, 4) == [5, 6, 0, 0]
+
+
+def test_dy_written_during_lmmc_moves_the_next_dot() -> None:
+    vdp = _lmmc_with_write(90, 38, 100)
+    assert _g4_row(vdp, 16, 90, 4) == [1, 2, 0, 0]
+    assert _g4_row(vdp, 16, 91, 4) == [0, 0, 0, 0]
+    assert _g4_row(vdp, 16, 100, 4) == [0, 0, 3, 4]
+    assert _g4_row(vdp, 16, 101, 4) == [5, 6, 7, 8]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dy_written_during_hmmc_moves_the_next_byte() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xF, dx=0, dy=10, nx=4, ny=2, clr=0x11)  # CLR is byte 1
+    _write_reg(vdp, 38, 50)
+    for value in (0x22, 0x33, 0x44):
+        _write_data(vdp, value)
+    assert vdp.vram[10 * 128] == 0x11
+    assert vdp.vram[50 * 128 + 1] == 0x22
+    assert vdp.vram[51 * 128:51 * 128 + 2] == bytes([0x33, 0x44])
+    assert vdp.vram[10 * 128 + 1] == 0x00
+
+
+def test_sy_written_during_lmcm_moves_the_next_dot_read() -> None:
+    vdp = _make_vdp()
+    vdp.vram[20 * 128] = 0x50  # dot (0, 20) = 5
+    vdp.vram[30 * 128] = 0x09  # dot (1, 30) = 9
+    _dispatch(vdp, 0xA, sx=0, sy=20, nx=2, ny=1)
+    _write_reg(vdp, 34, 30)
+    assert _read_status(vdp, 7) == 5
+    assert _read_status(vdp, 7) == 9
