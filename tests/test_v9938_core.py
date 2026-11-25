@@ -636,6 +636,15 @@ def test_display_width_256_for_screen8() -> None:
     assert vdp.display_width == 256
 
 
+def test_display_width_256_with_m5_m4_and_m1() -> None:
+    """vdp-v9938 "display_width is 256 with M5, M4 and M1 set": the TEXT2
+    test excludes M5 (real HB-F1XD R0UNDEF.BAS)."""
+    vdp = V9938()
+    vdp.regs[0] = 0x0C  # M5+M4, no M3
+    vdp.regs[1] = 0x10  # M1
+    assert vdp.display_width == 256
+
+
 # ---------------------------------------------------------------------------
 # even_odd_enabled_of (R#9 EO)
 # ---------------------------------------------------------------------------
