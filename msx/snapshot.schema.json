@@ -2373,6 +2373,19 @@
         },
         "f_before_vblank": {
           "type": "boolean"
+        },
+        "scan_pending": {
+          "type": "boolean"
+        },
+        "scan_x": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "scan_y": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -2388,6 +2401,9 @@
         "first_byte",
         "palette",
         "palette_pending",
+        "scan_pending",
+        "scan_x",
+        "scan_y",
         "status1",
         "status2",
         "status8",
