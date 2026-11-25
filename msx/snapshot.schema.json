@@ -1997,11 +1997,21 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "motor_off_cycles_left": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "stop_flag": {
+          "type": "boolean"
         }
       },
       "required": [
         "drive_reg",
-        "side_reg"
+        "motor_off_cycles_left",
+        "side_reg",
+        "stop_flag"
       ],
       "additionalProperties": false
     },
