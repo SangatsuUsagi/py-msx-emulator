@@ -228,6 +228,9 @@ class _RenderStatus:
     # SONY HB-F1XD, SPR5S2-SPR5S4 2026-11-25), unlike the TMS9918A, which
     # stores the last sprite checked (msx/vdp/renderer.py).
     overflow_line: int = _NO_LINE
+    # The frame latched a collision position (cancels a pending S#5 scan
+    # position: V9938.commit_render_status).
+    collided: bool = False
 
 
 def render_frame(vdp: "V9938", skip_render: bool = False) -> bytearray:
@@ -244,7 +247,8 @@ def render_frame(vdp: "V9938", skip_render: bool = False) -> bytearray:
     caller (Machine.run_frame), not the renderer.
     """
     buf, st = _render(vdp, skip_render)
-    vdp.commit_render_status(st.status, st.collision_x, st.collision_y, st.status2)
+    vdp.commit_render_status(st.status, st.collision_x, st.collision_y, st.status2,
+                             st.collided)
     return buf
 
 
@@ -1331,6 +1335,7 @@ def _render_sprites(
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
+            st.collided = True
 
 
 class _SpriteRun(NamedTuple):
@@ -1626,6 +1631,7 @@ def _render_sprites_mode2(
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
+            st.collided = True
 
 
 def _sprite_row_pixels(

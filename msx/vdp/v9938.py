@@ -299,6 +299,17 @@ _S2_RESERVED = 0x0C  # bits 2,3 read as 1 on the V9938 (matches openMSX reset 0x
 _HR_START_TEXT: int = CYCLES_PER_LINE * (1368 - 404) // 1368  # 160
 _HR_START_GFX: int = CYCLES_PER_LINE * (1368 - 312) // 1368  # 176
 
+# The scan position an S#5 read takes (openspec vdp-sprites "An S#5 read
+# takes the scan position"): VDP ticks per T-state, the tick of dot 0 (the
+# 256 dots end at the graphics HR start, 1056 ticks) and ticks per dot. The
+# biases are those of a collision position (v9938_renderer
+# _COLLISION_X_OFFSET / _COLLISION_Y_OFFSET). The X is not measured.
+_SCAN_TICKS_PER_CYCLE: int = 1368 // CYCLES_PER_LINE  # 6
+_SCAN_DOT0_TICK: int = 32
+_SCAN_TICKS_PER_DOT: int = 4
+_SCAN_X_BIAS: int = 12
+_SCAN_Y_BIAS: int = 8
+
 
 class V9938CmdEngineState(TypedDict):
     """The command engine's progress beyond the command registers (R#32-R#46),
@@ -348,6 +359,9 @@ class V9938State(TypedDict):
     blink_state: bool
     blink_count: int
     f_before_vblank: bool
+    scan_pending: bool
+    scan_x: int
+    scan_y: int
 
 
 # The timed-command countdowns are i32 in a port; a saved value must fit.
@@ -428,6 +442,9 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "blink_state": _state_bool(state, label, "blink_state"),
         "blink_count": _state_int(state, label, "blink_count", 0, _BLINK_FRAMES_PER_UNIT * 15),
         "f_before_vblank": _state_bool(state, label, "f_before_vblank"),
+        "scan_pending": _state_bool(state, label, "scan_pending"),
+        "scan_x": _state_int(state, label, "scan_x", 0, 0x3FF),
+        "scan_y": _state_int(state, label, "scan_y", 0, 0x3FF),
     }
 
 
@@ -544,9 +561,16 @@ class V9938:
     blink_count: int = field(default=0, init=False, repr=False)
     # Sprite collision coordinates (S#3-S#6), already biased by +12 dots / +8
     # lines the way the hardware reports them. Written by the sprite renderer
-    # when it flags C, cleared by a read of S#5.
+    # when it flags C, and at a frame start by the scan position an S#5 read
+    # took (_scan_pending).
     collision_x: int = field(default=0, init=False, repr=False)
     collision_y: int = field(default=0, init=False, repr=False)
+    # The scan position the last S#5 read took, shown in S#3-S#6 from the
+    # next begin_scanline(0) unless a render latches a collision first (real
+    # SONY HB-F1XD, STATHI2/STATHI3 2026-11-25).
+    _scan_pending: bool = field(default=False, init=False, repr=False)
+    _scan_x: int = field(default=0, init=False, repr=False)
+    _scan_y: int = field(default=0, init=False, repr=False)
     # S#0 F as it was just before this frame's vblank set it. The frame is
     # rendered after begin_scanline(vblank_start_line), so the sprite pass
     # reads F from here: 5S is written only while F and 5S are clear.
@@ -750,6 +774,9 @@ class V9938:
             "blink_state": self.blink_state,
             "blink_count": self.blink_count,
             "f_before_vblank": self._f_before_vblank,
+            "scan_pending": self._scan_pending,
+            "scan_x": self._scan_x,
+            "scan_y": self._scan_y,
         }
 
     def restore_state(self, state: V9938State) -> None:
@@ -772,6 +799,9 @@ class V9938:
         self.blink_state = state["blink_state"]
         self.blink_count = state["blink_count"]
         self._f_before_vblank = state["f_before_vblank"]
+        self._scan_pending = state["scan_pending"]
+        self._scan_x = state["scan_x"]
+        self._scan_y = state["scan_y"]
         self._cmd_active = engine["active"]
         self._cmd_transfer = engine["transfer"]
         self._cmd_code = engine["code"]
@@ -831,14 +861,19 @@ class V9938:
         return (self._cmd_x, self._cmd_y, self._cmd_nx, self._cmd_ny, self._cmd_remaining)
 
     def commit_render_status(
-        self, status: int, collision_x: int, collision_y: int, status2: int
+        self, status: int, collision_x: int, collision_y: int, status2: int,
+        collided: bool,
     ) -> None:
         """Apply the status a frame render produced: S#0, the collision
-        coordinates (S#3-S#6) and S#2 (v9938_renderer.render_frame)."""
+        coordinates (S#3-S#6) and S#2 (v9938_renderer.render_frame). A
+        collision the render latched (collided) cancels a pending S#5 scan
+        position."""
         self.status = status
         self.collision_x = collision_x
         self.collision_y = collision_y
         self._status2 = status2
+        if collided:
+            self._scan_pending = False
 
     def render_preview(self) -> bytearray:
         """Render the current frame without changing emulated state: the
@@ -865,6 +900,9 @@ class V9938:
         self.blink_count = 0
         self.collision_x = 0
         self.collision_y = 0
+        self._scan_pending = False
+        self._scan_x = 0
+        self._scan_y = 0
         self._f_before_vblank = False
         self._cmd_remaining = 0
         self._cmd_active = False
@@ -893,11 +931,24 @@ class V9938:
             return _COST_SPRITES_OFF
         return _COST_SPRITES_ON
 
+    def _take_scan_position(self) -> None:
+        """Record the scan position for an S#5 read (pending until the next
+        frame start). Y is the line of the read, counted as the register write
+        log counts it (_log_line()); the X formula is not measured."""
+        dot = (self._line_cycle * _SCAN_TICKS_PER_CYCLE - _SCAN_DOT0_TICK) // _SCAN_TICKS_PER_DOT
+        self._scan_x = (dot + _SCAN_X_BIAS) & 0x3FF
+        self._scan_y = (self._log_line() + _SCAN_Y_BIAS) & 0x3FF
+        self._scan_pending = True
+
     def begin_scanline(self, line: int) -> None:
         if line == 0:
             self._frame_start_regs = self.regs[:]
             self._frame_start_palette = self.palette[:]
             self._reg_write_log.clear()
+            if self._scan_pending:
+                self.collision_x = self._scan_x
+                self.collision_y = self._scan_y
+                self._scan_pending = False
         self.display_line = line
         if not self._hscan_done:
             # The machine loop runs hscan only on a line that matched the
@@ -1190,10 +1241,11 @@ class V9938:
         if sel == 4:
             return ((self.collision_x >> 8) & 0x01) | 0xFE
         if sel == 5:
-            result = self.collision_y & 0xFF
-            self.collision_x = 0  # reading S#5 resets the coordinate pair
-            self.collision_y = 0
-            return result
+            # The read clears nothing; it takes the scan position, which
+            # S#3-S#6 show from the next frame start (real HB-F1XD STATHI2,
+            # STATHI3). openMSX zeroes the pair instead.
+            self._take_scan_position()
+            return self.collision_y & 0xFF
         if sel == 6:
             # S#6 = 1 1 1 1 1 1 EO Y8: bit 1 is the display field, the same EO
             # as S#2 bit 1. A real HB-F1XD reports it with R#8 LP clear
