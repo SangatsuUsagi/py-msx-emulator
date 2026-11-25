@@ -212,6 +212,10 @@ _S2_TR = 0x80  # transfer ready (CPU may send next byte)
 # Line-interrupt (horizontal scanline) bits
 _R0_IE1 = 0x10  # R#0 bit4: horizontal (line) interrupt enable
 _S1_FH = 0x01   # S#1 bit0: horizontal-scanline interrupt flag (line match)
+# S#1 bit 6 (LPS, light-pen switch input) reads 1 with no light pen or mouse
+# (real SONY HB-F1XD, STATHI.BAS 2026-11-25; openMSX reads 0). A read constant,
+# not stored in _status1.
+_S1_LPS = 0x40
 
 # ARG register (R#45) bit assignments
 _ARG_MAJ = 0x01  # LINE: major axis (0=X, 1=Y)
@@ -844,7 +848,7 @@ class V9938:
         handshake)."""
         return bytes((
             self.status & 0xFF,
-            self._status1 & 0xFF,
+            (self._status1 | _S1_LPS) & 0xFF,
             self._status2 & 0xFF,
             self.collision_x & 0xFF,
             ((self.collision_x >> 8) & 0x01) | 0xFE,
@@ -1218,7 +1222,7 @@ class V9938:
             self.update_irq()
             return result & 0xFF
         if sel == 1:
-            result = self._status1
+            result = self._status1 | _S1_LPS
             self._status1 &= ~_S1_FH  # reading S#1 clears FH
             self.update_irq()
             return result & 0xFF

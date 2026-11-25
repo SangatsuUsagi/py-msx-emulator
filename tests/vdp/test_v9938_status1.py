@@ -46,11 +46,31 @@ def test_s0_read_does_not_affect_s1_fh() -> None:
 
 
 def test_s1_vdp_id_bits_zero_when_fh_clear() -> None:
+    # vdp-interrupts "S#1 VDP ID bits read as zero": bit 6 (LPS) reads 1
+    # (real SONY HB-F1XD, STATHI.BAS 2026-11-25).
     vdp = make_vdp()
     vdp._status1 = 0x00
     vdp.regs[15] = 1
     result = vdp.read_port(0x99)
-    assert result == 0x00
+    assert result == 0x40
+
+
+def test_s1_bit_6_stays_1_after_a_read() -> None:
+    # vdp-interrupts "S#1 bit 6 stays 1 after a read".
+    vdp = make_vdp()
+    vdp._status1 = 0x01
+    vdp.regs[15] = 1
+    assert vdp.read_port(0x99) == 0x41
+    assert vdp.read_port(0x99) == 0x40
+    assert vdp._status1 == 0x00
+
+
+def test_s1_peek_matches_a_port_read() -> None:
+    vdp = make_vdp()
+    vdp._status1 = 0x01
+    assert vdp.peek_status_registers()[1] == 0x41
+    vdp.regs[15] = 1
+    assert vdp.read_port(0x99) == 0x41
 
 
 # ---------------------------------------------------------------------------
