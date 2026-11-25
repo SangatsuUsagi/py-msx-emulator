@@ -763,7 +763,7 @@ def test_reset_restores_registers_status_palette_and_address_state() -> None:
     power_on[21] = 0x3B                # colour-burst presets (V9938 data book)
     power_on[22] = 0x05
     assert vdp.regs == power_on
-    assert vdp.status == 0
+    assert vdp.status == 0x1F  # S#0 power-on value: sprite number 31
     assert vdp.palette == list(_MSX2_DEFAULT_PALETTE)
     assert vdp.addr == 0
     assert vdp.latch is None
