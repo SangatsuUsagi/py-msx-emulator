@@ -526,6 +526,9 @@ class V9938:
     _cmd_remaining: int = field(default=0, init=False, repr=False)
     _cmd_code: int = field(default=0, init=False, repr=False)
     _cmd_dx: int = field(default=0, init=False, repr=False)
+    # _cmd_dy and _cmd_sy: the Y origin when the command started. The
+    # transfers now take Y from the live DY/SY registers; these stay for the
+    # save state (cmd_engine sy/dy) and for inspection.
     _cmd_dy: int = field(default=0, init=False, repr=False)
     _cmd_sx: int = field(default=0, init=False, repr=False)  # LMCM source origin
     _cmd_sy: int = field(default=0, init=False, repr=False)
@@ -842,10 +845,10 @@ class V9938:
     def peek_status_registers(self) -> bytes:
         """S#0-S#9 for inspection (core API VDP query), changing nothing.
 
-        S#0 and S#2 are the stored values: S#2 without the live HR/VR and
-        reserved bits that a port read adds. S#1 and S#3-S#9 are what a port read returns,
-        without its side effects (FH, collision and BD clearing, LMCM
-        handshake)."""
+        S#0 is the stored value, as a port read returns it. S#2 is the stored
+        value, without the live HR/VR and reserved bits that a port read adds.
+        S#1 and S#3-S#9 are what a port read returns, without its side
+        effects (FH, collision and BD clearing, LMCM handshake)."""
         return bytes((
             self.status & 0xFF,
             (self._status1 | _S1_LPS) & 0xFF,
@@ -939,8 +942,13 @@ class V9938:
         """Record the scan position for an S#5 read (pending until the next
         frame start). Y is the line of the read, counted as the register write
         log counts it (_log_line()); the X formula is not measured."""
-        dot = (self._line_cycle * _SCAN_TICKS_PER_CYCLE - _SCAN_DOT0_TICK) // _SCAN_TICKS_PER_DOT
-        self._scan_x = (dot + _SCAN_X_BIAS) & 0x3FF
+        # The bias goes in before the divide, so the numerator is never
+        # negative and a truncating integer divide (Rust, C, Zig) gives the
+        # same X as Python's floor divide. 48 is a multiple of 4, so the
+        # result equals (cycle * 6 - 32) // 4 + 12.
+        ticks = (self._line_cycle * _SCAN_TICKS_PER_CYCLE - _SCAN_DOT0_TICK
+                 + _SCAN_X_BIAS * _SCAN_TICKS_PER_DOT)
+        self._scan_x = (ticks // _SCAN_TICKS_PER_DOT) & 0x3FF
         self._scan_y = (self._log_line() + _SCAN_Y_BIAS) & 0x3FF
         self._scan_pending = True
 
@@ -959,8 +967,7 @@ class V9938:
             # compare when the line started. A compare that R#0, R#19 or
             # R#23 made match later in the line matches here, at the line
             # end (openspec vdp-interrupts "Line interrupt match").
-            regs = self.regs
-            if (regs[0] & _R0_IE1) and line == ((regs[19] - regs[23]) & 0xFF):
+            if self._line_matches(line):
                 self._status1 |= _S1_FH
                 self.update_irq()
         self._line_cycle = 0  # new scanline: restart the horizontal-retrace timer
@@ -984,27 +991,50 @@ class V9938:
         both M3 and M4), T 176 in the others."""
         r0 = self.regs[0]
         r1 = self.regs[1]
-        if (r1 & 0x10) and not (r1 & 0x08) and not (r0 & 0x08) and (r0 & 0x06) != 0x06:
+        m1 = r1 & 0x10
+        m2 = r1 & 0x08
+        m3 = r0 & 0x02
+        m4 = r0 & 0x04
+        m5 = r0 & 0x08
+        if m1 and not m2 and not m5 and not (m3 and m4):
             return _HR_START_TEXT
         return _HR_START_GFX
+
+    def _line_matches(self, line: int) -> bool:
+        """True if `line` matches the line-interrupt compare with IE1 set.
+
+        R#19 is an 8-bit raster line that may target any line in the field
+        (0-255), border and vblank included; lines >= 256 never match.
+        Subtracting R#23 (vertical scroll) is intentional and matches openMSX
+        (VDP.cc scheduleHScan). FH is gated by IE1: openMSX raises
+        irqHorizontal only when IE1 is set (VDP::execHScan), so a split
+        program that parks the compare in the bottom border with IE1 clear
+        does not latch FH. regs are u8; the & 0xFF gives the 8-bit wrapping
+        difference (a port uses u8 wrapping_sub)."""
+        regs = self.regs
+        return bool(regs[0] & _R0_IE1) and line == ((regs[19] - regs[23]) & 0xFF)
+
+    def cycles_to_hscan(self, line: int) -> int:
+        """T-states from now to the line match of `line`, or -1 if none.
+
+        The machine runs a matching line in two parts, with hscan(line) at
+        the HR start between them (openspec vdp-interrupts); other lines run
+        in one part. Called once per line, when the line starts or resumes
+        after a break; _hscan_done keeps a resumed line from matching twice.
+        0 when the HR start has passed already."""
+        if self._hscan_done or not self._line_matches(line):
+            return -1
+        left = self.hr_start() - self._line_cycle
+        if left < 0:
+            return 0
+        return left
 
     def hscan(self, line: int) -> None:
         """The line match, called by the machine when the CPU reaches the HR
         start of `line` (before begin_scanline(line))."""
-        # Line interrupt: R#19 is an 8-bit raster line that may target any line
-        # in the field (0-255), including the border/vblank region — not only the
-        # active display. Lines >= 256 can never match the 8-bit compare.
-        # Subtracting R#23 (vertical scroll) is intentional and matches openMSX
-        # (VDP.cc scheduleHScan): the split line is compared as (R#19 - R#23) & 0xFF.
-        # FH (S#1 bit0) is gated by IE1: openMSX only raises irqHorizontal when
-        # IE1 is set (VDP::execHScan). A split program that parks the compare in
-        # the bottom border with IE1 cleared must NOT latch FH, or re-enabling
-        # IE1 in the vblank ISR fires a spurious interrupt.
-        # regs are u8 (0-255); the & 0xFF gives the 8-bit wrapping difference
-        # (regs[19] - regs[23] may go negative — a port uses u8 wrapping_sub).
+        # The compare and the IE1 gate: _line_matches.
         self._hscan_done = True
-        effective = (self.regs[19] - self.regs[23]) & 0xFF
-        if line == effective and (self.regs[0] & _R0_IE1):
+        if self._line_matches(line):
             self._status1 |= _S1_FH
             self.update_irq()
 
@@ -1358,7 +1388,12 @@ class V9938:
         return self.cmd_regs[lo] | ((self.cmd_regs[lo + 1] & 0x03) << 8)
 
     def _set_cmd_reg10(self, lo: int, value: int) -> None:
-        """Write a coordinate register pair back, 10 bits wide."""
+        """Write a coordinate register pair back, 10 bits wide.
+
+        PORT-NOTE: `value` may be negative (NY - lines, SY/DY moved up past 0,
+        a LINE that stops at y < 0), down to about -1024; it wraps modulo
+        1024. A port computes it in a signed type and truncates to 10 bits.
+        """
         value &= 0x3FF
         self.cmd_regs[lo] = value & 0xFF
         self.cmd_regs[lo + 1] = value >> 8
@@ -1385,7 +1420,8 @@ class V9938:
         """
         lines_left = _clip_ny(self._cmd_reg10(y_reg), self._cmd_reg10(_REG_NY),
                               self._cmd_ystep < 0)
-        self._write_back_lines(1, self._cmd_ystep, y_reg == _REG_SY, y_reg == _REG_DY)
+        self._write_back_lines(1, self._cmd_ystep,
+                               move_sy=y_reg == _REG_SY, move_dy=y_reg == _REG_DY)
         self._cmd_x = 0
         self._cmd_y += 1
         self._cmd_ny = lines_left - 1
@@ -1461,7 +1497,7 @@ class V9938:
         elif cmd == _CMD_LINE:
             # LINE leaves DY at the Y of its last step (openMSX executeLine
             # moves DY as it draws); NY keeps its value.
-            self._set_cmd_reg10(_REG_DY, self._draw_line(ops))
+            self._set_cmd_reg10(_REG_DY, self._draw_line(ops, non_bitmap=False))
         elif cmd == _CMD_LMCM:
             self._cmd_lmcm(ops)
         elif cmd == _CMD_LMMV:
@@ -1496,7 +1532,7 @@ class V9938:
         elif cmd == _CMD_LMMM:
             self._cmd_lmmm_non_bitmap(ops)
         elif cmd == _CMD_LINE:
-            self._set_cmd_reg10(_REG_DY, self._draw_line(ops, True))
+            self._set_cmd_reg10(_REG_DY, self._draw_line(ops, non_bitmap=True))
         elif cmd == _CMD_HMMM:
             self._cmd_byte_copy_non_bitmap(ops, _HMMM_COST16)
         elif cmd == _CMD_YMMM:
@@ -1523,18 +1559,21 @@ class V9938:
         self.vram[addr] = (old & 0x0F) | (result << 4)
 
     def _cmd_lmmv_non_bitmap(self, ops: _CmdOperands) -> None:
+        """LMMV outside GRAPHIC 4-7: one CLR dot per line (DX, NX ignored)."""
         dy = ops.dy
         ys = ops.ys
         lines = _clip_ny(dy, ops.ny, ops.diy)
         if not ops.dst_ext:
             for row in range(lines):
                 self._non_bitmap_dot_write(dy + row * ys, ops.clr, ops.log)
-        self._write_back_lines(lines, ys, False, True)
+        self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(1, lines, _LMMV_COST16)
 
     def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
+        """LMMM outside GRAPHIC 4-7: the SY line's dot to the DY line's dot,
+        one per line (SX, DX, NX ignored)."""
         sy = ops.sy
         dy = ops.dy
         ys = ops.ys
@@ -1543,14 +1582,15 @@ class V9938:
             for row in range(lines):
                 src = 0xF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)] >> 4
                 self._non_bitmap_dot_write(dy + row * ys, src, ops.log)
-        self._write_back_lines(lines, ys, True, True)
+        self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(1, lines, _LMMM_COST16)
 
     def _cmd_byte_copy_non_bitmap(self, ops: _CmdOperands,
                                   cost16: tuple[int, int, int]) -> None:
-        # HMMM and YMMM: the SY line's byte to the DY line's byte.
+        """HMMM and YMMM outside GRAPHIC 4-7: the SY line's byte to the DY
+        line's byte, one per line."""
         sy = ops.sy
         dy = ops.dy
         ys = ops.ys
@@ -1559,7 +1599,7 @@ class V9938:
             for row in range(lines):
                 src = 0xFF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)]
                 self.vram[_non_bitmap_line_addr(dy + row * ys)] = src
-        self._write_back_lines(lines, ys, True, True)
+        self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(1, lines, cost16)
@@ -1665,7 +1705,7 @@ class V9938:
                 yy = dy + row * ys
                 for col in range(actual_nx):
                     self._vram_pixel_write(dx + col * xs, yy, clr_px, log)
-        self._write_back_lines(actual_ny, ys, False, True)
+        self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMV_COST16)
@@ -1696,7 +1736,7 @@ class V9938:
                     src_pix = (px_mask if src_ext
                                else self._vram_pixel_read(sx + col * xs, syy))
                     self._vram_pixel_write(dx + col * xs, dyy, src_pix, log)
-        self._write_back_lines(actual_ny, ys, True, True)
+        self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMM_COST16)
@@ -1723,14 +1763,14 @@ class V9938:
                 yy = dy + row * ys
                 for c in range(byte_cols):
                     self.vram[self._vram_byte_addr_col(start_col + c * xs, yy)] = clr
-        self._write_back_lines(actual_ny, ys, False, True)
+        self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMV_COST16)
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
-        # Outside GRAPHIC 4-7: one CLR byte per line at (Y * 128) | 0xFF, so a
-        # pair of lines shares a byte. DX and NX are ignored.
+        """HMMV outside GRAPHIC 4-7: one CLR byte per line at
+        (Y * 128) | 0xFF, so a pair of lines shares a byte (DX, NX ignored)."""
         dy = ops.dy
         ys = ops.ys
         clr = ops.clr
@@ -1738,7 +1778,7 @@ class V9938:
         if not ops.dst_ext:
             for row in range(lines):
                 self.vram[_non_bitmap_line_addr(dy + row * ys)] = clr
-        self._write_back_lines(lines, ys, False, True)
+        self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(1, lines, _HMMV_COST16)
@@ -1768,7 +1808,7 @@ class V9938:
                     src = self._vram_byte_addr_col(src_col + c * xs, syy)
                     dst = self._vram_byte_addr_col(dst_col + c * xs, dyy)
                     self.vram[dst] = 0xFF if src_ext else self.vram[src]
-        self._write_back_lines(actual_ny, ys, True, True)
+        self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMM_COST16)
@@ -1797,7 +1837,7 @@ class V9938:
                     col = start_col + c * xs
                     self.vram[self._vram_byte_addr_col(col, dyy)] = \
                         self.vram[self._vram_byte_addr_col(col, syy)]
-        self._write_back_lines(actual_ny, ys, True, True)
+        self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _YMMM_COST16)
@@ -1845,7 +1885,7 @@ class V9938:
             self._tr_delay = 0
             self._status2 |= _S2_TR
 
-    def _draw_line(self, ops: _CmdOperands, non_bitmap: bool = False) -> int:
+    def _draw_line(self, ops: _CmdOperands, non_bitmap: bool) -> int:
         """Bresenham line from (dx, dy), following openMSX executeLine.
 
         NX is always the major (long) side and NY the minor; MAJ (ARG bit 0)
@@ -1872,12 +1912,11 @@ class V9938:
         y = dy
         steps = 0  # openMSX ANX
         while True:
-            if dst_ext:
-                pass
-            elif non_bitmap:
-                self._non_bitmap_dot_write(y, colour, log)
-            else:
-                self._vram_pixel_write(x, y, colour, log)
+            if not dst_ext:
+                if non_bitmap:
+                    self._non_bitmap_dot_write(y, colour, log)
+                else:
+                    self._vram_pixel_write(x, y, colour, log)
             if not maj_y:
                 # X is the major axis: the end test happens before Y advances,
                 # and the X-edge test uses an AND against the line width.
