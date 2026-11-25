@@ -154,6 +154,9 @@ def _clip_ny_pair(sy: int, dy: int, ny: int, diy: bool) -> int:
     return min(count, min(sy, dy) + 1) if diy else count
 
 
+# S#0 at power-on and reset: F, 5S and C clear, sprite number 31.
+_S0_POWER_ON = 0x1F
+
 # Low-byte index in cmd_regs of each 9/10-bit coordinate register pair.
 _REG_SX = 0  # R#32/R#33
 _REG_SY = 2  # R#34/R#35
@@ -470,7 +473,10 @@ class V9938:
 
     vram: bytearray = field(default_factory=lambda: bytearray(_VRAM_SIZE))
     regs: list[int] = field(default_factory=_power_on_regs)
-    status: int = 0
+    # S#0 starts with the sprite number at 31: a real SONY HB-F1XD reads 31
+    # until a line overflows (SPR5S2/SPR5S3, 2026-11-25; the value before
+    # the BIOS runs is not measured). openMSX starts at 0.
+    status: int = _S0_POWER_ON
     palette: list[int] = field(default_factory=lambda: list(_MSX2_DEFAULT_PALETTE))
     # The machine's trace buffer (msx/trace.py), wired at build time; port
     # 0x99 and 0x9B bytes are recorded while TRACE_VDP is on.
@@ -834,7 +840,7 @@ class V9938:
     def reset(self) -> None:
         """Restore power-on register/status/command-engine state (VRAM retained)."""
         self.regs = _power_on_regs()
-        self.status = 0
+        self.status = _S0_POWER_ON
         self.palette = list(_MSX2_DEFAULT_PALETTE)
         self.cmd_regs = [0] * 15
         self._status1 = 0
@@ -1105,8 +1111,8 @@ class V9938:
         sel = self.regs[15]
         if sel == 0:
             # S#0: bit7=F (frame flag), bit6=5S, bit5=C, bits4-0 = the 5th/9th
-            # sprite number while 5S is set, else the last sprite the scan
-            # checked (v9938_renderer). Returned as stored.
+            # sprite number of the last 5S latch, kept while 5S is clear
+            # (v9938_renderer). Returned as stored.
             result = self.status & 0xFF
             self.status &= ~0xE0  # clear F, 5S and C flags together
             self.update_irq()
