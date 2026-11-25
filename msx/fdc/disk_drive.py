@@ -77,7 +77,7 @@ class DiskDrive:
         self.image = image
         self.track = 0          # physical head position
         self.side = 0           # selected side (0 or 1)
-        # Set at power-on and on every mount/swap; consumed by a status read.
+        # Set at power-on and on every mount/swap; no connection style reads it.
         # openMSX's DiskChanger starts with an eject, which sets its flag.
         self.disk_changed = True
 

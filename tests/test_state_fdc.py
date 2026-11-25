@@ -9,6 +9,7 @@ import pytest
 from host.machine_config import build_machine_from_spec
 from host.state_files import save_state
 from msx.boundary import RgbFrame
+from msx.clock import CPU_CLOCK_HZ
 from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.disk_image import DskDiskImage
 from msx.fdc.interface import REG_DRIVE, FloppyDiskState
@@ -128,6 +129,28 @@ def test_wd2793_restore_reselects_no_drive(tmp_path: Path, saves_dir: Path) -> N
     load_state_file(machine)
 
     assert ctrl.drive is None
+
+
+def test_sony_motor_off_delay_roundtrips(tmp_path: Path, saves_dir: Path) -> None:
+    """machine-state "The Sony/Philips motor-off delay round-trips"."""
+    _make_roms(tmp_path)
+    dsk = tmp_path / "game.dsk"
+    _make_disk(dsk)
+    machine = build_machine_from_spec(_wd2793_spec(tmp_path), fdd1=dsk)
+    assert machine.fdc is not None
+    machine.fdc.write_mem(REG_DRIVE, 0x80)
+    machine.fdc.write_mem(REG_DRIVE, 0x00)
+    machine.clock.cycle += CPU_CLOCK_HZ  # 1 s into the 1.96 s delay
+
+    save_state(machine, _RGB_MSX2, "test")
+    machine.fdc.write_mem(REG_DRIVE, 0x80)  # changes the state the load replaces
+
+    load_state_file(machine)
+
+    assert machine.fdc.read_mem(REG_DRIVE) & 0x80
+    machine.clock.cycle += CPU_CLOCK_HZ * 11 // 10
+    value = machine.fdc.read_mem(REG_DRIVE)
+    assert value & 0x80 == 0 and value & 0x04 == 0
 
 
 def test_tc8566af_roundtrip(tmp_path: Path, saves_dir: Path) -> None:

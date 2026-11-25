@@ -627,9 +627,9 @@ def test_f6_mounts_the_next_image(tmp_path: Path) -> None:
 def test_f6_goes_through_floppy_disk_swap(tmp_path: Path) -> None:
     h = _disk_harness(tmp_path, ["a.dsk", "b.dsk"])
     assert h.machine.fdc is not None
-    h.machine.fdc.read_mem(0x7FFD)  # clear the power-on state
+    h.machine.fdc.drives[0].disk_changed = False
     h.keydown(_FakeSDL.SDLK_F6)
-    assert h.machine.fdc.read_mem(0x7FFD) & 0x04 == 0  # disk-change reported
+    assert h.machine.fdc.drives[0].disk_changed  # FloppyDisk.swap() ran
 
 
 def test_f6_wraps_to_the_first_image(tmp_path: Path) -> None:

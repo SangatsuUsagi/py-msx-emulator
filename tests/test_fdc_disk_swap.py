@@ -106,9 +106,9 @@ def test_swap_on_selected_drive_still_aborts(tmp_path: Path) -> None:
 def test_swap_sets_disk_change(tmp_path: Path) -> None:
     iface = _iface()
     iface.mount(dsk_image(_blank(tmp_path / "a.dsk")), 0)
-    iface.read_mem(0x7FFD)  # clear any initial state
+    iface.drives[0].disk_changed = False
     iface.swap(0, dsk_image(_blank(tmp_path / "b.dsk")))
-    assert iface.read_mem(0x7FFD) & 0x04 == 0  # reports changed after swap
+    assert iface.drives[0].disk_changed
 
 
 def test_eject_empties_drive(tmp_path: Path) -> None:
