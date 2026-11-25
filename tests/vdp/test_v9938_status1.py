@@ -157,15 +157,47 @@ def test_s2_hr_clear_early_in_scanline() -> None:
     assert not (vdp.read_port(0x99) & 0x20)
 
 
-def test_s2_hr_threshold_derives_from_cycles_per_line() -> None:
-    # 1024 of the 1368 VDP clocks per line are active display; with 228
-    # T-states per line HR rises at T-state 170.
+def test_s2_hr_in_a_text_mode() -> None:
+    # vdp-v9938 "HR in a text mode": HR is 404 of 1368 VDP ticks, so with
+    # 228 T-states per line it rises at T-state 160.
     vdp = make_vdp()
+    vdp.regs[1] |= 0x10  # M1: TEXT1
     vdp.regs[15] = 2
-    vdp._line_cycle = 169
+    vdp._line_cycle = 159
     assert not (vdp.read_port(0x99) & 0x20)
-    vdp._line_cycle = 170
+    vdp._line_cycle = 160
     assert vdp.read_port(0x99) & 0x20
+
+
+def test_s2_hr_in_a_graphics_mode() -> None:
+    # vdp-v9938 "HR in a graphics mode": 312 of 1368 ticks, from T-state 176.
+    vdp = make_vdp()
+    vdp.regs[0] |= 0x06  # M4 + M3: GRAPHIC4
+    vdp.regs[15] = 2
+    vdp._line_cycle = 175
+    assert not (vdp.read_port(0x99) & 0x20)
+    vdp._line_cycle = 176
+    assert vdp.read_port(0x99) & 0x20
+
+
+def test_hr_start_per_mode() -> None:
+    # TEXT1, TEXT1Q (M1 + M3) and TEXT2 (M1 + M4) are text modes; M1 + M2 and
+    # M1 + M5 are not.
+    vdp = make_vdp()
+    cases = [
+        (0x00, 0x00, 176),  # GRAPHIC1
+        (0x00, 0x10, 160),  # TEXT1
+        (0x02, 0x10, 160),  # TEXT1Q
+        (0x04, 0x10, 160),  # TEXT2
+        (0x06, 0x10, 176),  # M1 + M3 + M4
+        (0x08, 0x10, 176),  # M1 + M5
+        (0x00, 0x18, 176),  # M1 + M2
+        (0x0E, 0x00, 176),  # GRAPHIC7
+    ]
+    for r0, m1m2, want in cases:
+        vdp.regs[0] = r0
+        vdp.regs[1] = 0x40 | m1m2
+        assert vdp.hr_start() == want, (r0, m1m2)
 
 
 def test_s2_hr_advances_with_tick_and_resets_each_line() -> None:

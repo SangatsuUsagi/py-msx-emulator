@@ -1,4 +1,4 @@
-"""Tests for V9938 begin_scanline() and line-interrupt match."""
+"""Tests for V9938 begin_scanline() and the line-interrupt match (hscan())."""
 from msx.vdp._v9938_defs import _RegChange
 from msx.vdp.v9938 import V9938
 
@@ -42,7 +42,7 @@ def test_fh_set_on_r19_match() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     assert vdp._status1 & 0x01
 
 
@@ -50,7 +50,7 @@ def test_fh_not_set_on_mismatch() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(9)
+    vdp.hscan(9)
     assert not (vdp._status1 & 0x01)
 
 
@@ -58,7 +58,7 @@ def test_r23_shifts_effective_irq_line() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 15
     vdp.regs[23] = 5
-    vdp.begin_scanline(10)  # effective = (15-5)&0xFF = 10
+    vdp.hscan(10)  # effective = (15-5)&0xFF = 10
     assert vdp._status1 & 0x01
 
 
@@ -66,8 +66,9 @@ def test_fh_persists_until_s1_read() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     vdp.begin_scanline(11)
+    vdp.hscan(11)
     assert vdp._status1 & 0x01
 
 
@@ -77,8 +78,30 @@ def test_fh_set_outside_active_display() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 200
     vdp.regs[23] = 0
-    vdp.begin_scanline(200)
+    vdp.hscan(200)
     assert vdp._status1 & 0x01
+
+
+def test_begin_scanline_sets_fh_when_hscan_did_not_run() -> None:
+    # vdp-interrupts: a compare that matched only later in the line (the
+    # machine did not split the line) matches at the line end.
+    vdp = make_vdp_ie1()
+    vdp.regs[19] = 10
+    vdp.regs[23] = 0
+    vdp.begin_scanline(10)
+    assert vdp._status1 & 0x01
+
+
+def test_begin_scanline_does_not_match_again_after_hscan() -> None:
+    vdp = make_vdp_ie1()
+    vdp.regs[19] = 10
+    vdp.regs[23] = 0
+    vdp.hscan(10)
+    assert vdp._status1 & 0x01
+    vdp.regs[15] = 1
+    vdp.read_port(0x99)  # S#1 read clears FH
+    vdp.begin_scanline(10)
+    assert not (vdp._status1 & 0x01)
 
 
 def test_fh_not_set_above_8bit_line_range() -> None:
@@ -86,7 +109,7 @@ def test_fh_not_set_above_8bit_line_range() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 0
     vdp.regs[23] = 0
-    vdp.begin_scanline(256)
+    vdp.hscan(256)
     assert not (vdp._status1 & 0x01)
 
 
@@ -99,7 +122,7 @@ def test_irq_asserted_when_ie1_set_and_line_match() -> None:
     vdp.regs[0] |= 0x10  # IE1
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     assert vdp.irq_pending()
 
 
@@ -108,7 +131,7 @@ def test_irq_not_asserted_when_ie1_clear() -> None:
     # IE1 clear (regs[0] & 0x10 == 0)
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     assert not vdp.irq_pending()
 
 
@@ -121,7 +144,7 @@ def test_fh_not_set_when_ie1_clear() -> None:
     # IE1 clear
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     assert not (vdp._status1 & 0x01)
 
 
@@ -131,7 +154,7 @@ def test_ie1_falling_edge_clears_fh() -> None:
     vdp = make_vdp_ie1()
     vdp.regs[19] = 10
     vdp.regs[23] = 0
-    vdp.begin_scanline(10)
+    vdp.hscan(10)
     assert vdp._status1 & 0x01
     # Write R#0 with IE1 cleared (control-port two-byte sequence: data, then
     # register-select with bit7 set).
@@ -151,7 +174,7 @@ def test_parked_compare_with_ie1_clear_does_not_fire_on_reenable() -> None:
     vdp.write_port(0x99, vdp.regs[0] & ~0x10)  # R#0 data: IE1 clear
     vdp.write_port(0x99, 0x80 | 0)             # select R#0
     vdp.regs[19] = 214                         # parked target (bottom border)
-    vdp.begin_scanline(214)                    # raster crosses parked line
+    vdp.hscan(214)                             # raster crosses parked line
     assert not (vdp._status1 & 0x01)           # FH must NOT latch (IE1 clear)
     assert not vdp.irq_pending()
     # Vblank ISR re-enables IE1 at a line that no longer matches the compare.
