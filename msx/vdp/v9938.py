@@ -154,6 +154,15 @@ def _clip_ny_pair(sy: int, dy: int, ny: int, diy: bool) -> int:
     return min(count, min(sy, dy) + 1) if diy else count
 
 
+# Low-byte index in cmd_regs of each 9/10-bit coordinate register pair.
+_REG_SX = 0  # R#32/R#33
+_REG_SY = 2  # R#34/R#35
+_REG_DX = 4  # R#36/R#37
+_REG_DY = 6  # R#38/R#39
+_REG_NX = 8  # R#40/R#41
+_REG_NY = 10  # R#42/R#43
+
+
 # V9938 power-on default palette (the MSX2 standard palette), 9-bit packed as
 # (R<<6)|(G<<3)|B. These are the real hardware reset values — matching openMSX's
 # V9938_PALETTE (V9938 data book p.6) — NOT the TMS9918A approximations, so MSX2
@@ -1224,6 +1233,44 @@ class V9938:
         """
         return units * ny * cost16[self._line_kind] // 16
 
+    def _cmd_reg10(self, lo: int) -> int:
+        """A coordinate register pair (R#32-R#43) as a 10-bit value."""
+        return self.cmd_regs[lo] | ((self.cmd_regs[lo + 1] & 0x03) << 8)
+
+    def _set_cmd_reg10(self, lo: int, value: int) -> None:
+        """Write a coordinate register pair back, 10 bits wide."""
+        value &= 0x3FF
+        self.cmd_regs[lo] = value & 0xFF
+        self.cmd_regs[lo + 1] = value >> 8
+
+    def _write_back_lines(self, lines: int, ys: int, move_sy: bool, move_dy: bool) -> None:
+        """Write back what `lines` finished lines leave in the registers.
+
+        Each line moves SY and/or DY one line in the DIY direction and
+        decrements NY (real SONY HB-F1XD, CMDREG.BAS 2026-11-25; openMSX
+        moves the same registers). SX, DX and NX are not written back.
+        """
+        if move_sy:
+            self._set_cmd_reg10(_REG_SY, self._cmd_reg10(_REG_SY) + lines * ys)
+        if move_dy:
+            self._set_cmd_reg10(_REG_DY, self._cmd_reg10(_REG_DY) + lines * ys)
+        self._set_cmd_reg10(_REG_NY, self._cmd_reg10(_REG_NY) - lines)
+
+    def _end_transfer_line(self, y_reg: int) -> bool:
+        """Finish one line of a CPU transfer (LMMC/HMMC: DY, LMCM: SY).
+
+        The lines left come from the current Y register and NY, so a write
+        made during the transfer counts. Moves Y and NY on, and returns True
+        when this was the last line.
+        """
+        lines_left = _clip_ny(self._cmd_reg10(y_reg), self._cmd_reg10(_REG_NY),
+                              self._cmd_ystep < 0)
+        self._write_back_lines(1, self._cmd_ystep, y_reg == _REG_SY, y_reg == _REG_DY)
+        self._cmd_x = 0
+        self._cmd_y += 1
+        self._cmd_ny = lines_left - 1
+        return lines_left == 1
+
     def _dispatch_command(self) -> None:
         """Execute or start the command written to R46 (cmd_regs[14]).
 
@@ -1296,7 +1343,9 @@ class V9938:
         elif cmd == _CMD_SRCH:
             self._cmd_srch(ops)
         elif cmd == _CMD_LINE:
-            self._draw_line(ops)
+            # LINE leaves DY at the Y of its last step (openMSX executeLine
+            # moves DY as it draws); NY keeps its value.
+            self._set_cmd_reg10(_REG_DY, self._draw_line(ops))
         elif cmd == _CMD_LMCM:
             self._cmd_lmcm(ops)
         elif cmd == _CMD_LMMV:
@@ -1375,8 +1424,6 @@ class V9938:
         xs = ops.xs
         ys = ops.ys
         sw = ops.sw
-        src_ext = ops.src_ext
-        px_mask = ops.px_mask
         self._cmd_sx = sx
         self._cmd_sy = sy
         self._cmd_nx = _clip_nx_dot(sx, nx, dix, sw)
@@ -1389,11 +1436,9 @@ class V9938:
         self._cmd_remaining = 0
         self._status2 |= _S2_CE | _S2_TR
         # The first dot is fetched at once (openMSX startLmcm sets its
-        # transfer flag); every S#7 read takes one and stages the next. An MXS
-        # source reads as the all-ones dot value, as in _cmd_point.
-        self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(sx, sy)) & px_mask
-        if self._cmd_nx == 1 and self._cmd_ny == 1:
-            self._complete_command()  # one-dot LMCM: the first dot is also the last
+        # transfer flag); every S#7 read takes one and stages the next. A
+        # one-dot LMCM completes here: its first dot is also its last.
+        self._fetch_lmcm_dot()
 
     def _cmd_lmmv(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1417,6 +1462,7 @@ class V9938:
                 yy = dy + row * ys
                 for col in range(actual_nx):
                     self._vram_pixel_write(dx + col * xs, yy, clr_px, log)
+        self._write_back_lines(actual_ny, ys, False, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMV_COST16)
@@ -1447,6 +1493,7 @@ class V9938:
                     src_pix = (px_mask if src_ext
                                else self._vram_pixel_read(sx + col * xs, syy))
                     self._vram_pixel_write(dx + col * xs, dyy, src_pix, log)
+        self._write_back_lines(actual_ny, ys, True, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMM_COST16)
@@ -1473,6 +1520,7 @@ class V9938:
                 yy = dy + row * ys
                 for c in range(byte_cols):
                     self.vram[self._vram_byte_addr_col(start_col + c * xs, yy)] = clr
+        self._write_back_lines(actual_ny, ys, False, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMV_COST16)
@@ -1489,6 +1537,7 @@ class V9938:
                 y = dy + row * ys
                 addr = ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
                 self.vram[addr] = clr
+        self._write_back_lines(lines, ys, False, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(1, lines, _HMMV_COST16)
@@ -1518,6 +1567,7 @@ class V9938:
                     src = self._vram_byte_addr_col(src_col + c * xs, syy)
                     dst = self._vram_byte_addr_col(dst_col + c * xs, dyy)
                     self.vram[dst] = 0xFF if src_ext else self.vram[src]
+        self._write_back_lines(actual_ny, ys, True, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMM_COST16)
@@ -1546,6 +1596,7 @@ class V9938:
                     col = start_col + c * xs
                     self.vram[self._vram_byte_addr_col(col, dyy)] = \
                         self.vram[self._vram_byte_addr_col(col, syy)]
+        self._write_back_lines(actual_ny, ys, True, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _YMMM_COST16)
@@ -1593,13 +1644,14 @@ class V9938:
             self._tr_delay = 0
             self._status2 |= _S2_TR
 
-    def _draw_line(self, ops: _CmdOperands) -> None:
+    def _draw_line(self, ops: _CmdOperands) -> int:
         """Bresenham line from (dx, dy), following openMSX executeLine.
 
         NX is always the major (long) side and NY the minor; MAJ (ARG bit 0)
         only chooses which screen axis the major side runs along. The line
         covers NX + 1 dots and terminates early when X crosses the line width
-        or an upward DIY walks Y above the top border.
+        or an upward DIY walks Y above the top border. Returns the Y of the
+        last step, which the caller writes back to DY.
         """
         dx = ops.dx
         dy = ops.dy
@@ -1627,18 +1679,18 @@ class V9938:
                 done = steps == nx or bool(x & sw)
                 steps += 1
                 if done:
-                    return
+                    return y
                 if err < ny:
                     err += nx
                     y += ys
                     if ys < 0 and y < 0:  # above the top border: stop
-                        return
+                        return y
                 err = (err - ny) & 0x3FF
             else:
                 # Y is the major axis: Y advances before the end test.
                 y += ys
                 if ys < 0 and y < 0:
-                    return
+                    return y
                 if err < ny:
                     err += nx
                     x += xs
@@ -1646,7 +1698,7 @@ class V9938:
                 done = steps == nx or bool(x & sw)
                 steps += 1
                 if done:
-                    return
+                    return y
 
     def _cmd_data_write(self, value: int) -> None:
         """Consume one CPU transfer byte (an R#44 write) for an active HMMC/LMMC."""
@@ -1657,8 +1709,10 @@ class V9938:
         # TR=0 while VDP processes; tick() re-asserts TR after _TR_REASSERT_CYCLES
         self._status2 &= ~_S2_TR
         self._tr_delay = _TR_REASSERT_CYCLES
+        # Y is the current DY, so a DY write during the transfer moves the
+        # next dot at once (real SONY HB-F1XD, CMDREG.BAS 2026-11-25).
         px = self._cmd_dx + self._cmd_x * self._cmd_xstep
-        py = self._cmd_dy + self._cmd_y * self._cmd_ystep
+        py = self._cmd_reg10(_REG_DY)
         dst_ext = bool(self.cmd_regs[13] & _ARG_MXD)
         if self._cmd_code == _CMD_LMMC:
             # LMMC: CPU sends one byte per pixel; color in lower bpp bits.
@@ -1672,41 +1726,63 @@ class V9938:
                 self.vram[self._vram_byte_addr(px, py)] = value
             self._cmd_x += self._cmd_ppb
         if self._cmd_x >= self._cmd_nx:
-            self._cmd_x = 0
-            self._cmd_y += 1
-            if self._cmd_y >= self._cmd_ny:
+            if self._end_transfer_line(_REG_DY):
                 self._tr_delay = 0
                 self._complete_command()
                 # The completing byte leaves TR set: confirmed on a real SONY
                 # HB-F1XD (2026-10-07: a 2-byte HMMC reads TR/CE 80 after its
                 # last byte, 00 after an idle R#44 write); openMSX agrees.
                 self._status2 |= _S2_TR
+                return
+            # The next line starts at the current DX and runs the current NX
+            # (real SONY HB-F1XD, CMDREG.BAS 2026-11-25).
+            dx = self._cmd_reg10(_REG_DX) & 0x1FF
+            nx = self._cmd_reg10(_REG_NX)
+            dix = self._cmd_xstep < 0
+            self._cmd_dx = dx
+            if self._cmd_code == _CMD_HMMC:
+                self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
+                                             self._cmd_bpl) * self._cmd_ppb
+            else:
+                self._cmd_nx = _clip_nx_dot(dx, nx, dix, self._cmd_bpl * self._cmd_ppb)
 
     def _advance_lmcm(self) -> None:
         """Take the staged LMCM dot and fetch the next one.
 
-        Driven by the CPU reading S#7: one dot per read,
-        walking the source rectangle in the DIX/DIY directions.
+        Driven by the CPU reading S#7: one dot per read, walking the source
+        rectangle in the DIX/DIY directions.
         """
-        # The command ends when its last dot is staged (below), so the cursor
-        # never steps past the rectangle while the command is active.
-        self._cmd_x += 1
-        if self._cmd_x >= self._cmd_nx:
-            self._cmd_x = 0
-            self._cmd_y += 1
+        self._fetch_lmcm_dot()
+
+    def _fetch_lmcm_dot(self) -> None:
+        """Stage the dot at the LMCM cursor in CLR and move the cursor on.
+
+        Y is the current SY, so an SY write during the transfer moves the
+        next dot; a new line starts at the current SX and runs the current
+        NX (openMSX executeLmcm). An MXS source reads as the all-ones dot
+        value, as in _cmd_point.
+
+        LMCM completes once its last dot is staged; TR stays 1, and the S#7
+        read that then takes the dot runs with no command active, so it
+        clears TR. Confirmed on a real SONY HB-F1XD (2026-10-07: TR/CE 81
+        after the start, then 81 81 80 00 over the four reads of a four-dot
+        LMCM); openMSX executeLmcm agrees.
+        """
         x = self._cmd_sx + self._cmd_x * self._cmd_xstep
-        y = self._cmd_sy + self._cmd_y * self._cmd_ystep
+        y = self._cmd_reg10(_REG_SY)
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
         self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(x, y)) & dot_mask
-        if self._cmd_x == self._cmd_nx - 1 and self._cmd_y == self._cmd_ny - 1:
-            # LMCM completes once its last dot is staged; TR stays 1, and the
-            # S#7 read that then takes the dot runs with no command active, so
-            # it clears TR. Confirmed on a real SONY HB-F1XD
-            # (2026-10-07: TR/CE 81 after the
-            # start, then 81 81 80 00 over the four reads of a four-dot LMCM);
-            # openMSX executeLmcm agrees.
+        self._cmd_x += 1
+        if self._cmd_x < self._cmd_nx:
+            return
+        if self._end_transfer_line(_REG_SY):
             self._complete_command()
+            return
+        sx = self._cmd_reg10(_REG_SX) & 0x1FF
+        self._cmd_sx = sx
+        self._cmd_nx = _clip_nx_dot(sx, self._cmd_reg10(_REG_NX), self._cmd_xstep < 0,
+                                    self._cmd_bpl * self._cmd_ppb)
 
     def _complete_command(self) -> None:
         """End the running command: CE clears, TR keeps its value.
