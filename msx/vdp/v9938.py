@@ -281,11 +281,14 @@ _S2_HR = 0x20  # horizontal retrace (set during horizontal blanking)
 _S2_VR = 0x40  # vertical retrace (set during vertical blanking)
 _S2_RESERVED = 0x0C  # bits 2,3 read as 1 on the V9938 (matches openMSX reset 0x0C)
 
-# Horizontal-retrace timing. The active display occupies 1024 of the 1368 VDP
-# clocks of a line (openMSX ratio), so HR reads as 1 for the remainder of the
-# line (the blanking/retrace tail). Sub-line accurate to the extent the
-# scanline-stepped CPU advances _line_cycle via tick().
-_HBLANK_START: int = CYCLES_PER_LINE * 1024 // 1368  # 170
+# Horizontal-retrace timing: the line cycle (T-states since begin_scanline) at
+# which HR rises. HR then reads 1 until the line ends. The line match (FH,
+# hscan) happens at the same point. HR lasts 404 of the 1368 VDP ticks of a
+# line in the text modes and 312 in the others (openMSX getHR; real SONY
+# HB-F1XD HRSYNC/HRSYNC2 2026-11-25: about 68 T in SCREEN 0, FH at about the
+# HR rise; the graphics-mode length is not measured).
+_HR_START_TEXT: int = CYCLES_PER_LINE * (1368 - 404) // 1368  # 160
+_HR_START_GFX: int = CYCLES_PER_LINE * (1368 - 312) // 1368  # 176
 
 
 class V9938CmdEngineState(TypedDict):
@@ -541,6 +544,8 @@ class V9938:
     _f_before_vblank: bool = field(default=False, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
+    # True once hscan() ran for the current line; cleared by begin_scanline.
+    _hscan_done: bool = field(default=False, init=False, repr=False)
     _line_kind: int = field(default=_COST_BLANK, init=False, repr=False)  # _COST_* of this line
     # Precomputed interrupt-request line state. A plain attribute (not a
     # @property) so the per-instruction `cpu.int_pending = vdp.irq` read in the
@@ -867,6 +872,7 @@ class V9938:
         self.irq = False
         self.display_line = 0
         self._line_cycle = 0
+        self._hscan_done = False
         self._line_kind = self._kind_of_line(0)
 
     def _kind_of_line(self, line: int) -> int:
@@ -884,7 +890,17 @@ class V9938:
             self._frame_start_palette = self.palette[:]
             self._reg_write_log.clear()
         self.display_line = line
+        if not self._hscan_done:
+            # The machine loop runs hscan only on a line that matched the
+            # compare when the line started. A compare that R#0, R#19 or
+            # R#23 made match later in the line matches here, at the line
+            # end (openspec vdp-interrupts "Line interrupt match").
+            regs = self.regs
+            if (regs[0] & _R0_IE1) and line == ((regs[19] - regs[23]) & 0xFF):
+                self._status1 |= _S1_FH
+                self.update_irq()
         self._line_cycle = 0  # new scanline: restart the horizontal-retrace timer
+        self._hscan_done = False
         kind = self._kind_of_line(line)
         if kind != self._line_kind:
             if self._cmd_remaining > 0:
@@ -897,6 +913,20 @@ class V9938:
             self._f_before_vblank = bool(self.status & 0x80)
             self.status |= 0x80  # VBlank F
             self.update_irq()
+
+    def hr_start(self) -> int:
+        """Line cycle at which HR rises and the line match happens: T 160 in
+        the text modes (TEXT1, TEXT1Q, TEXT2: M1 set, M2 and M5 clear, not
+        both M3 and M4), T 176 in the others."""
+        r0 = self.regs[0]
+        r1 = self.regs[1]
+        if (r1 & 0x10) and not (r1 & 0x08) and not (r0 & 0x08) and (r0 & 0x06) != 0x06:
+            return _HR_START_TEXT
+        return _HR_START_GFX
+
+    def hscan(self, line: int) -> None:
+        """The line match, called by the machine when the CPU reaches the HR
+        start of `line` (before begin_scanline(line))."""
         # Line interrupt: R#19 is an 8-bit raster line that may target any line
         # in the field (0-255), including the border/vblank region — not only the
         # active display. Lines >= 256 can never match the 8-bit compare.
@@ -908,6 +938,7 @@ class V9938:
         # IE1 in the vblank ISR fires a spurious interrupt.
         # regs are u8 (0-255); the & 0xFF gives the 8-bit wrapping difference
         # (regs[19] - regs[23] may go negative — a port uses u8 wrapping_sub).
+        self._hscan_done = True
         effective = (self.regs[19] - self.regs[23]) & 0xFF
         if line == effective and (self.regs[0] & _R0_IE1):
             self._status1 |= _S1_FH
@@ -1000,10 +1031,19 @@ class V9938:
                 idx = self.regs[16] & 0x0F
                 rgb = (r << 6) | (g << 3) | b
                 self.palette[idx] = rgb
-                self._reg_write_log.append(_PaletteChange(self.display_line, idx, rgb))
+                self._reg_write_log.append(_PaletteChange(self._log_line(), idx, rgb))
                 self.regs[16] = (idx + 1) & 0x0F
         else:
             self._write_indirect_register(value)
+
+    def _log_line(self) -> int:
+        """The line a display register or palette write is logged for: the
+        next line once HR has started, since this line's display has ended
+        (openMSX: a write after the right border starts takes effect on the
+        next line)."""
+        if self._line_cycle >= self.hr_start():
+            return self.display_line + 1
+        return self.display_line
 
     def _write_control_port(self, value: int) -> None:
         """Port 1: two-byte latch, register write or VRAM address setup."""
@@ -1048,7 +1088,7 @@ class V9938:
             if reg <= 1 and trace is not None and trace.kinds & TRACE_DEBUG:
                 trace.record(TRACE_EVENT_VDP_MODE_REG, reg, value)
             if reg in _DISPLAY_REGS:
-                self._reg_write_log.append(_RegChange(self.display_line, reg, value))
+                self._reg_write_log.append(_RegChange(self._log_line(), reg, value))
             if reg <= 1:  # R#0 (IE1) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
             elif reg == 13:
@@ -1127,7 +1167,7 @@ class V9938:
             # which software polls to time mid-screen register changes; bits
             # 2,3 always read as 1.
             s2 = self._status2 | _S2_RESERVED
-            if self._line_cycle >= _HBLANK_START:
+            if self._line_cycle >= self.hr_start():
                 s2 |= _S2_HR
             if not (0 <= self.display_line < self.display_height):
                 s2 |= _S2_VR
