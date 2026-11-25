@@ -1203,20 +1203,13 @@ class Machine:
         line_cycles = 0
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            # V9938: a line that matches the line-interrupt compare runs in
-            # two parts, with the match (hscan) at the HR start between them
-            # (openspec vdp-interrupts). Other lines run in one part, so the
-            # common case costs no more than before. _hscan_done keeps a break
-            # resumed after that point from matching twice.
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
             seg_end = line_end
-            hscan_due = False
-            if vdp9938 is not None and not vdp9938._hscan_done:
-                r = vdp9938.regs
-                if line == ((r[19] - r[23]) & 0xFF) and (r[0] & 0x10):
-                    hscan_due = True
-                    hr_point = total + vdp9938.hr_start() - vdp9938._line_cycle
-                    if hr_point < line_end:
-                        seg_end = hr_point
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
             while True:
                 while total < seg_end:
                     pc = cpu.registers.PC
@@ -1295,20 +1288,13 @@ class Machine:
             for line in range(first_line, end_line):
                 line_end = (line + 1) * cpf // lpf
                 line_cycles = 0
-                # V9938: a line that matches the line-interrupt compare runs in
-                # two parts, with the match (hscan) at the HR start between them
-                # (openspec vdp-interrupts). Other lines run in one part, so the
-                # common case costs no more than before. _hscan_done keeps a break
-                # resumed after that point from matching twice.
+                # V9938: a line that matches the line-interrupt compare runs in two
+                # parts, with hscan at the HR start between them (cycles_to_hscan).
                 seg_end = line_end
-                hscan_due = False
-                if vdp9938 is not None and not vdp9938._hscan_done:
-                    r = vdp9938.regs
-                    if line == ((r[19] - r[23]) & 0xFF) and (r[0] & 0x10):
-                        hscan_due = True
-                        hr_point = total + vdp9938.hr_start() - vdp9938._line_cycle
-                        if hr_point < line_end:
-                            seg_end = hr_point
+                to_hscan = vdp9938.cycles_to_hscan(line)
+                hscan_due = to_hscan >= 0
+                if hscan_due and total + to_hscan < line_end:
+                    seg_end = total + to_hscan
                 while True:
                     while total < seg_end:
                         cpu.int_pending = vdp9938.irq
@@ -1374,7 +1360,7 @@ class Machine:
                             vdp9938.tick(n)
                         else:
                             vdp9938._line_cycle += n
-                    if not hscan_due or vdp9938 is None:
+                    if not hscan_due:
                         break
                     hscan_due = False
                     vdp9938.hscan(line)
@@ -1426,20 +1412,13 @@ class Machine:
         vdp = self.vdp
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            # V9938: a line that matches the line-interrupt compare runs in
-            # two parts, with the match (hscan) at the HR start between them
-            # (openspec vdp-interrupts). Other lines run in one part, so the
-            # common case costs no more than before. _hscan_done keeps a break
-            # resumed after that point from matching twice.
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
             seg_end = line_end
-            hscan_due = False
-            if vdp9938 is not None and not vdp9938._hscan_done:
-                r = vdp9938.regs
-                if line == ((r[19] - r[23]) & 0xFF) and (r[0] & 0x10):
-                    hscan_due = True
-                    hr_point = total + vdp9938.hr_start() - vdp9938._line_cycle
-                    if hr_point < line_end:
-                        seg_end = hr_point
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
             while True:
                 while total < seg_end:
                     cpu.int_pending = vdp.irq
@@ -1490,20 +1469,13 @@ class Machine:
         vdp = self.vdp
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            # V9938: a line that matches the line-interrupt compare runs in
-            # two parts, with the match (hscan) at the HR start between them
-            # (openspec vdp-interrupts). Other lines run in one part, so the
-            # common case costs no more than before. _hscan_done keeps a break
-            # resumed after that point from matching twice.
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
             seg_end = line_end
-            hscan_due = False
-            if vdp9938 is not None and not vdp9938._hscan_done:
-                r = vdp9938.regs
-                if line == ((r[19] - r[23]) & 0xFF) and (r[0] & 0x10):
-                    hscan_due = True
-                    hr_point = total + vdp9938.hr_start() - vdp9938._line_cycle
-                    if hr_point < line_end:
-                        seg_end = hr_point
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
             while True:
                 while total < seg_end:
                     pc = cpu.registers.PC

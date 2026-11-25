@@ -226,7 +226,7 @@ class _RenderStatus:
     # passes: S#0 bits 4:0 take the overflowing sprite on that line. They
     # change only then: the V9938 keeps the number while 5S is clear (real
     # SONY HB-F1XD, SPR5S2-SPR5S4 2026-11-25), unlike the TMS9918A, which
-    # stores the last sprite checked (msx/vdp/renderer.py).
+    # stores the index where the scan stopped (msx/vdp/renderer.py).
     overflow_line: int = _NO_LINE
     # The frame latched a collision position (cancels a pending S#5 scan
     # position: V9938.commit_render_status).

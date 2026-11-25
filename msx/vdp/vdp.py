@@ -457,7 +457,8 @@ class VDP:
             return result
         if port == 0x99:
             # The stored value, bits 4:0 included: the 5th-sprite number
-            # while 5S is set, else the last sprite the scan checked (see
+            # while 5S is set, else the index where the sprite scan stopped
+            # (the terminator, or 32, limited to 31; see
             # renderer._render_sprites; real SONY HB-10, SPR5S.BAS).
             result = self.status
             # Clear VBlank (bit 7), 5th-sprite flag (bit 6) and coincidence
