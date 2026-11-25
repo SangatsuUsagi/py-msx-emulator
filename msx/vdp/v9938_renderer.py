@@ -1689,6 +1689,17 @@ def _display_page_bits(vdp: "V9938", regs: list[int], mask: int) -> int:
     return bits
 
 
+def _bitmap_line_mask(regs: list[int]) -> int:
+    """Mask for the scrolled line number in GRAPHIC4-7.
+
+    R#2 bits 4:0 mask line bits 7:3; line bits 2:0 are never masked, and the
+    result stays within 0-255. A clear R#2 bit repeats display rows (real
+    HB-F1XD R2MASK.BAS in GRAPHIC 4; openMSX: name mask (R#2 << 10) | 0x3FF,
+    shifted right by 7, ANDed with the scrolled line).
+    """
+    return ((regs[2] & 0x1F) << 3) | 0x07
+
+
 # ---------------------------------------------------------------------------
 # SCREEN 5 (Graphic 4) — 4-bpp bitmap, two palette indices per byte
 # ---------------------------------------------------------------------------
@@ -1707,12 +1718,13 @@ def _render_g4(
     tp = bool(regs[8] & 0x20)  # R#8 bit5: 1=col0 solid, 0=col0 transparent→backdrop
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     # C-level expansion: two translate tables (hi/lo nibble) + strided slice assignment.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 128) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * 128) & 0x1FFFF
         bx = y * _W
         row = bytes(vram[row_base : row_base + 128])
         buf[bx : bx + _W : 2] = row.translate(lut_hi)
@@ -1737,13 +1749,14 @@ def _render_g5(
     tp = bool(regs[8] & 0x20)
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     w = 512
     # C-level expansion: four translate tables (bit-pairs 7:6, 5:4, 3:2, 1:0) + stride-4.
     p0, p1, p2, p3 = _g5_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 128) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * 128) & 0x1FFFF
         bx = y * w
         row = bytes(vram[row_base : row_base + 128])
         buf[bx : bx + w : 4] = row.translate(p0)
@@ -1770,13 +1783,14 @@ def _render_g6(
     tp = bool(regs[8] & 0x20)
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     w = 512
     # Same hi/lo translate approach as G4 but 256 VRAM bytes → 512 output pixels.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 256) & 0x1FFFF  # 256 bytes/line
+        row_base = (base + ((y + vscroll) & line_mask) * 256) & 0x1FFFF  # 256 bytes/line
         bx = y * w
         row = bytes(vram[row_base : row_base + 256])
         buf[bx : bx + w : 2] = row.translate(lut_hi)
@@ -1821,10 +1835,11 @@ def _render_g7(
     """SCREEN 8: 8-bpp GRB332, one raw byte per pixel (palette not used)."""
     base = _display_page_bits(vdp, regs, 0x20) << 11  # G7: R#2 bit 5 = A16 (64 KB pages)
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * _W) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * _W) & 0x1FFFF
         bx = y * _W
         buf[bx : bx + _W] = vram[row_base : row_base + _W]  # whole row, one C-level copy
 
