@@ -932,7 +932,9 @@ class V9938:
 
         R#44 (CLR) is the CPU's data path into a running HMMC/LMMC: every write
         stages a dot, and the engine consumes it at once while a transfer is
-        active (openMSX setCmdReg case 0x0C). With no command running the same
+        active (openMSX setCmdReg case 0x0C). During an LMCM the write makes
+        the engine fetch its next dot over the value written (real SONY
+        HB-F1XD, CMDLATCH.BAS 2026-11-25). With no command running the same
         write clears TR instead. R#46 (CMR) dispatches.
         """
         if index == 46:
@@ -945,6 +947,8 @@ class V9938:
             if self._cmd_active:
                 if self._cmd_code in (_CMD_HMMC, _CMD_LMMC):
                     self._cmd_data_write(value)
+                elif self._cmd_code == _CMD_LMCM:
+                    self._advance_lmcm()
             else:
                 self._status2 &= ~_S2_TR
 
@@ -1144,17 +1148,22 @@ class V9938:
             return ((self.collision_y >> 8) & 0x01) | (self._status2 & _S2_EO) | 0xFC
         if sel == 7:
             # S#7 reads back the colour register, which holds the POINT
-            # result or the dot an LMCM has staged. The read doubles as the
-            # LMCM handshake: taking the dot lets the engine fetch the next
-            # one. With no command running it clears TR instead (openMSX
-            # VDP.cc readStatusReg case 7 → VDPCmdEngine::resetColor; V9938
-            # data book LMCM note 1: "TR must be reset before the command is
-            # executed. Read Status Register #7 ...").
+            # result or the dot an LMCM has staged. The read then sets the
+            # transfer latch, as an R#44 write does (real SONY HB-F1XD,
+            # CMDLATCH.BAS 2026-11-25; openMSX VDPCmdEngine::resetColor):
+            # an LMCM fetches its next dot, an LMMC/HMMC takes CLR as its
+            # next dot, and any other command leaves the latch set for a
+            # later LMMC/HMMC. With no command running the read also clears
+            # TR (V9938 data book LMCM note 1: "TR must be reset before the
+            # command is executed. Read Status Register #7 ...").
             result = self.cmd_regs[12]
-            if self._cmd_active and self._cmd_code == _CMD_LMCM:
-                self._advance_lmcm()
-            elif not self._cmd_active:
+            self._cmd_transfer = True
+            if not self._cmd_active:
                 self._status2 &= ~_S2_TR
+            elif self._cmd_code == _CMD_LMCM:
+                self._advance_lmcm()
+            elif self._cmd_code in (_CMD_HMMC, _CMD_LMMC):
+                self._cmd_data_write(result)
             return result
         if sel == 8:
             return self._status8
@@ -1437,8 +1446,9 @@ class V9938:
         self._status2 |= _S2_CE | _S2_TR
         # The first dot is fetched at once (openMSX startLmcm sets its
         # transfer flag); every S#7 read takes one and stages the next. A
-        # one-dot LMCM completes here: its first dot is also its last.
-        self._fetch_lmcm_dot()
+        # one-dot LMCM completes here: its first dot is also its last. The
+        # fetch consumes the transfer latch, so it is empty afterwards.
+        self._advance_lmcm()
 
     def _cmd_lmmv(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1749,9 +1759,11 @@ class V9938:
     def _advance_lmcm(self) -> None:
         """Take the staged LMCM dot and fetch the next one.
 
-        Driven by the CPU reading S#7: one dot per read, walking the source
-        rectangle in the DIX/DIY directions.
+        Driven by the transfer latch, set by an S#7 read or an R#44 write:
+        one dot each time, walking the source rectangle in the DIX/DIY
+        directions. The fetch consumes the latch (openMSX executeLmcm).
         """
+        self._cmd_transfer = False
         self._fetch_lmcm_dot()
 
     def _fetch_lmcm_dot(self) -> None:

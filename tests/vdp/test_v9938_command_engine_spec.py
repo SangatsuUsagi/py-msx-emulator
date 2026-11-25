@@ -1096,3 +1096,104 @@ def test_sy_written_during_lmcm_moves_the_next_dot_read() -> None:
     _write_reg(vdp, 34, 30)
     assert _read_status(vdp, 7) == 5
     assert _read_status(vdp, 7) == 9
+
+
+# ---------------------------------------------------------------------------
+# The transfer latch (openspec vdp-command-engine "S#7 reads and R#44 writes
+# set the transfer latch"; real SONY HB-F1XD, CMDLATCH.BAS 2026-11-25)
+# ---------------------------------------------------------------------------
+
+_TR = 0x80
+
+
+def _dispatch_without_clr(vdp: V9938, cmd_code: int, dx: int, dy: int,
+                          nx: int, ny: int) -> None:
+    """Load R#32-R#43, then R#45 = 0 and R#46: R#44 is not written."""
+    _write_reg(vdp, 17, 32)
+    for val in (0, 0, 0, 0, dx & 0xFF, dx >> 8, dy & 0xFF, dy >> 8,
+                nx & 0xFF, nx >> 8, ny & 0xFF, ny >> 8):
+        vdp.write_port(0x9B, val)
+    _write_reg(vdp, 17, 45)
+    vdp.write_port(0x9B, 0)
+    vdp.write_port(0x9B, (cmd_code & 0xF) << 4)
+
+
+def _empty_latch(vdp: V9938) -> None:
+    """A one-dot LMMC with CLR 9 at (255, 150) consumes the latch."""
+    _dispatch(vdp, 0xB, dx=255, dy=150, nx=1, ny=1, clr=9)
+    assert vdp._cmd_transfer is False
+
+
+def test_s7_read_before_an_lmmc_makes_clr_the_first_dot() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _read_status(vdp, 7)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=121, nx=4, ny=1)
+    for dot in (1, 2, 3, 4):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 16, 121, 4) == [9, 1, 2, 3]
+
+
+def test_s7_read_during_an_lmmc_makes_clr_the_next_dot() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=122, nx=4, ny=1)
+    _write_data(vdp, 1)
+    _write_data(vdp, 2)
+    _read_status(vdp, 7)
+    _write_data(vdp, 3)
+    _write_data(vdp, 4)
+    assert _g4_row(vdp, 16, 122, 4) == [1, 2, 2, 3]
+
+
+def test_lmmc_without_an_s7_read_takes_the_written_dots() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=120, nx=4, ny=1)
+    for dot in (1, 2, 3, 4):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 16, 120, 4) == [1, 2, 3, 4]
+
+
+def test_s7_read_during_an_hmmc_makes_clr_the_next_byte() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xF, dx=0, dy=10, nx=4, ny=1)
+    _write_data(vdp, 0x12)
+    _read_status(vdp, 7)
+    assert vdp.vram[10 * 128:10 * 128 + 2] == bytes([0x12, 0x12])
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_r44_write_during_an_lmcm_is_replaced_by_the_next_dot() -> None:
+    vdp = _make_vdp()
+    vdp.vram[130 * 128] = 0x12
+    vdp.vram[130 * 128 + 1] = 0x34
+    _dispatch(vdp, 0xA, sx=0, sy=130, nx=4, ny=1)
+    reads = [_read_status(vdp, 7)]
+    _write_reg(vdp, 44, 0x0E)
+    reads += [_read_status(vdp, 7) for _ in range(3)]
+    assert reads == [1, 3, 4, 4]
+
+
+def test_an_lmcm_dispatch_empties_the_latch() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xA, sx=0, sy=0, nx=4, ny=1, clr=5)  # R#44 written first
+    assert vdp._cmd_transfer is False
+
+
+def test_s7_read_during_a_timed_command_only_sets_the_latch() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)  # CLR 9, latch empty
+    _dispatch_without_clr(vdp, 0x8, dx=0, dy=0, nx=64, ny=64)  # LMMV
+    status = _read_status(vdp, 2)
+    assert status & _CE
+    vram = bytes(vdp.vram)
+    _read_status(vdp, 7)
+    assert _read_status(vdp, 2) & (_TR | _CE) == status & (_TR | _CE)
+    assert bytes(vdp.vram) == vram
+    vdp.tick(10_000_000)
+    assert _read_status(vdp, 2) & _CE == 0
+    _dispatch_without_clr(vdp, 0xB, dx=100, dy=100, nx=2, ny=1)
+    _write_data(vdp, 1)
+    assert _g4_row(vdp, 100, 100, 2) == [9, 1]
