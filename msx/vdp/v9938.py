@@ -824,10 +824,10 @@ class V9938:
 
     @property
     def framebuffer_format(self) -> FramebufferFormat:
-        """SCREEN 8 (G7, M4+M5) stores direct GRB332 pixels; all other modes
-        store 4-bit palette indices."""
+        """SCREEN 8 (G7, M5+M4+M3) stores direct GRB332 pixels; all other
+        modes, M5+M4 without M3 included, store 4-bit palette indices."""
         r0 = self.regs[0]
-        is_g7 = bool((r0 >> 2) & 1) and bool((r0 >> 3) & 1)
+        is_g7 = (r0 & 0x0E) == 0x0E
         return FramebufferFormat.GRB332 if is_g7 else FramebufferFormat.PALETTE_INDEX4
 
     @property

@@ -29,14 +29,14 @@ def display_height_of(regs: list[int]) -> int:
 def display_width_of(regs: list[int]) -> int:
     """256 normally; 512 for the wide bitmap modes SCREEN 6 (G5) and
     SCREEN 7 (G6) (M5 set, M4 clear; SCREEN 8/G7, M5+M4, is 256), and for
-    TEXT2 (M1 and M4 set, M3 clear)."""
+    TEXT2 (M1 and M4 set, M3 and M5 clear; M5+M4+M1 without M3 is 256)."""
     r0 = regs[0]
     r1 = regs[1]
     m1 = (r1 >> 4) & 1
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
-    is_text2 = bool(m4 and m1 and not m3)
+    is_text2 = bool(m4 and m1 and not m3 and not m5)
     return 512 if ((m5 and not m4) or is_text2) else 256
 
 

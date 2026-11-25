@@ -327,7 +327,8 @@ def _r18_row_offsets(vdp: "V9938", h: int) -> tuple[list[int], int]:
 def _border_pattern(regs: list[int]) -> bytes:
     """Border fill pattern for the mode in `regs`, repeated from dot 0.
 
-    SCREEN 8 (G7) uses the raw R#7 byte as a direct GRB332 colour. SCREEN 6
+    SCREEN 8 (G7, M5+M4+M3) uses the raw R#7 byte as a direct GRB332
+    colour; M5+M4 without M3 is not G7 (openMSX getBorderColors). SCREEN 6
     (G5) alternates two palette indices, R#7 bits 3:2 at even dots and bits
     1:0 at odd dots (openMSX getBorderColors; V9938 data book GRAPHIC 5
     "Hardware tiling function"). Every other mode uses the low
@@ -338,9 +339,9 @@ def _border_pattern(regs: list[int]) -> bytes:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
-    if m5 and m4:
+    if m5 and m4 and m3:
         return bytes((regs[7],))
-    if m5 and not m3:
+    if m5 and not m4 and not m3:
         return bytes(((regs[7] >> 2) & 0x03, regs[7] & 0x03))
     return bytes((regs[7] & 0x0F,))
 
@@ -708,8 +709,13 @@ def _render_pass_range(
 
     # Background plane only — sprites are dispatched separately (see _render_sprites_for_mode).
     if m5:
-        if m4:
+        if m4 and m3:
             _render_g7(vdp, regs, buf, h, y_start, y_end)
+        elif m4:
+            # M5+M4 without M3 (R#0 = 0x0C): palette colour 15 over the whole
+            # display area, no bitmap read (real HB-F1XD R0UNDEF.BAS; openMSX
+            # renderBogus). The sprite pass draws nothing for it.
+            buf[y_start * w : y_end * w] = b"\x0f" * ((y_end - y_start) * w)
         elif m3:
             _render_g6(vdp, regs, buf, h, y_start, y_end)
         else:
@@ -861,7 +867,9 @@ def _render_sprites_for_mode(
     m5 = (r0 >> 3) & 1
     h = display_height_of(regs)
 
-    if m5:
+    if m5 and m4 and not m3:
+        pass  # M5+M4 without M3: no sprite plane (real HB-F1XD R0UNDEF.BAS)
+    elif m5:
         if m4:
             _render_sprites_mode2(
                 vdp,
