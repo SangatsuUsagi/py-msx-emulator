@@ -265,6 +265,15 @@ def _cost16_of(cmd: int) -> tuple[int, int, int]:
 _NON_BITMAP_LINE_BYTES: int = 128
 _NON_BITMAP_LINE_OFFSET: int = 0xFF
 
+
+def _non_bitmap_line_addr(y: int) -> int:
+    """The VRAM byte that command line y selects outside GRAPHIC 4-7.
+
+    A real SONY HB-F1XD (CMDSCAN2-5) uses (Y * 128) | 0xFF, so lines Y and
+    Y + 1 (Y even) share a byte, and Y runs to 1023.
+    """
+    return ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
+
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
 # tracked so a mid-frame display-adjust change (per-region dot scroll, e.g. a
@@ -1375,20 +1384,16 @@ class V9938:
         self._tr_delay = 0
         self._status2 &= ~_S2_CE  # completion leaves TR alone (openMSX commandDone)
 
-        # Commands are only defined in the bitmap modes; anywhere else the
-        # dispatch finishes immediately without touching VRAM, except HMMV
-        # (a real HB-F1XD writes one byte per line). Codes 1-3 are reserved
+        # Commands are only defined in the bitmap modes (Handbook Sec. 6.2).
+        # Anywhere else a real HB-F1XD still writes one byte or dot per line
+        # for some commands (_dispatch_non_bitmap). Codes 1-3 are reserved
         # and behave as STOP, as does STOP itself.
         if cmd == _CMD_ABRT or cmd < _CMD_POINT:
             self._cmd_code = _CMD_ABRT
             self._cmd_remaining = 0
             return
         if not _is_command_mode(self.regs[0]):
-            if cmd == _CMD_HMMV:
-                self._cmd_hmmv_non_bitmap(ops)
-                return
-            self._cmd_code = _CMD_ABRT
-            self._cmd_remaining = 0
+            self._dispatch_non_bitmap(cmd, ops)
             return
 
         if cmd == _CMD_POINT:
@@ -1416,6 +1421,92 @@ class V9938:
         else:
             # HMMC (0xF) or LMMC (0xB): CPU-feed transfer.
             self._cmd_cpu_feed(cmd, ops)
+
+    def _dispatch_non_bitmap(self, cmd: int, ops: _CmdOperands) -> None:
+        """Run a command outside GRAPHIC 4-7.
+
+        A real SONY HB-F1XD (CMDSCAN2-5) writes VRAM for HMMV, PSET, LMMV,
+        LMMM, LINE, HMMM and YMMM there, one byte or dot per line at
+        _non_bitmap_line_addr(Y); DX, SX and NX have no effect. POINT, SRCH,
+        LMCM, LMMC and HMMC were not measured and end at once, as in openMSX.
+        """
+        if cmd == _CMD_HMMV:
+            self._cmd_hmmv_non_bitmap(ops)
+        elif cmd == _CMD_PSET:
+            if not ops.dst_ext:
+                self._non_bitmap_dot_write(ops.dy, ops.clr, ops.log)
+        elif cmd == _CMD_LMMV:
+            self._cmd_lmmv_non_bitmap(ops)
+        elif cmd == _CMD_LMMM:
+            self._cmd_lmmm_non_bitmap(ops)
+        elif cmd == _CMD_LINE:
+            self._set_cmd_reg10(_REG_DY, self._draw_line(ops, True))
+        elif cmd == _CMD_HMMM:
+            self._cmd_byte_copy_non_bitmap(ops, _HMMM_COST16)
+        elif cmd == _CMD_YMMM:
+            self._cmd_byte_copy_non_bitmap(ops, _YMMM_COST16)
+        else:
+            self._cmd_code = _CMD_ABRT
+            self._cmd_remaining = 0
+
+    def _non_bitmap_dot_write(self, y: int, colour: int, log: int) -> None:
+        """Write one dot of line y outside GRAPHIC 4-7.
+
+        The dot is bits 7-4 of the line's byte and the source dot is
+        (colour & 3) << 2 (real HB-F1XD CMDSCAN4/CMDSCAN5); LOG then applies
+        at 4-bit width, and a T operation skips a source dot of 0.
+        """
+        if (log & 0x7) > 4:  # undefined logical operation: no write
+            return
+        src = (colour & 0x03) << 2
+        if (log & 0x8) and src == 0:
+            return
+        addr = _non_bitmap_line_addr(y)
+        old = self.vram[addr]
+        result = _apply_log(src, old >> 4, log & 0x7, 0xF) & 0xF
+        self.vram[addr] = (old & 0x0F) | (result << 4)
+
+    def _cmd_lmmv_non_bitmap(self, ops: _CmdOperands) -> None:
+        dy = ops.dy
+        ys = ops.ys
+        lines = _clip_ny(dy, ops.ny, ops.diy)
+        if not ops.dst_ext:
+            for row in range(lines):
+                self._non_bitmap_dot_write(dy + row * ys, ops.clr, ops.log)
+        self._write_back_lines(lines, ys, False, True)
+        self._cmd_active = True
+        self._status2 |= _S2_CE
+        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMV_COST16)
+
+    def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
+        sy = ops.sy
+        dy = ops.dy
+        ys = ops.ys
+        lines = _clip_ny_pair(sy, dy, ops.ny, ops.diy)
+        if not ops.dst_ext:
+            for row in range(lines):
+                src = 0xF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)] >> 4
+                self._non_bitmap_dot_write(dy + row * ys, src, ops.log)
+        self._write_back_lines(lines, ys, True, True)
+        self._cmd_active = True
+        self._status2 |= _S2_CE
+        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMM_COST16)
+
+    def _cmd_byte_copy_non_bitmap(self, ops: _CmdOperands,
+                                  cost16: tuple[int, int, int]) -> None:
+        # HMMM and YMMM: the SY line's byte to the DY line's byte.
+        sy = ops.sy
+        dy = ops.dy
+        ys = ops.ys
+        lines = _clip_ny_pair(sy, dy, ops.ny, ops.diy)
+        if not ops.dst_ext:
+            for row in range(lines):
+                src = 0xFF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)]
+                self.vram[_non_bitmap_line_addr(dy + row * ys)] = src
+        self._write_back_lines(lines, ys, True, True)
+        self._cmd_active = True
+        self._status2 |= _S2_CE
+        self._cmd_remaining = self._cmd_cycles(1, lines, cost16)
 
     def _cmd_point(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1590,9 +1681,7 @@ class V9938:
         lines = _clip_ny(dy, ops.ny, ops.diy)
         if not ops.dst_ext:
             for row in range(lines):
-                y = dy + row * ys
-                addr = ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
-                self.vram[addr] = clr
+                self.vram[_non_bitmap_line_addr(dy + row * ys)] = clr
         self._write_back_lines(lines, ys, False, True)
         self._cmd_active = True
         self._status2 |= _S2_CE
@@ -1700,14 +1789,15 @@ class V9938:
             self._tr_delay = 0
             self._status2 |= _S2_TR
 
-    def _draw_line(self, ops: _CmdOperands) -> int:
+    def _draw_line(self, ops: _CmdOperands, non_bitmap: bool = False) -> int:
         """Bresenham line from (dx, dy), following openMSX executeLine.
 
         NX is always the major (long) side and NY the minor; MAJ (ARG bit 0)
         only chooses which screen axis the major side runs along. The line
         covers NX + 1 dots and terminates early when X crosses the line width
         or an upward DIY walks Y above the top border. Returns the Y of the
-        last step, which the caller writes back to DY.
+        last step, which the caller writes back to DY. With non_bitmap
+        (outside GRAPHIC 4-7) each step writes _non_bitmap_dot_write at its Y.
         """
         dx = ops.dx
         dy = ops.dy
@@ -1726,7 +1816,11 @@ class V9938:
         y = dy
         steps = 0  # openMSX ANX
         while True:
-            if not dst_ext:
+            if dst_ext:
+                pass
+            elif non_bitmap:
+                self._non_bitmap_dot_write(y, colour, log)
+            else:
                 self._vram_pixel_write(x, y, colour, log)
             if not maj_y:
                 # X is the major axis: the end test happens before Y advances,

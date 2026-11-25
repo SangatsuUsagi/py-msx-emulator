@@ -706,10 +706,19 @@ def test_nx_is_ten_bits() -> None:
 # ---------------------------------------------------------------------------
 
 def test_commands_do_nothing_outside_the_bitmap_modes() -> None:
+    # vdp-command-engine "Dispatch in TEXT1": LMMC is not measured outside
+    # GRAPHIC 4-7 and ends at once.
     vdp = _make_vdp(r0=0x00, r1=0x70)  # TEXT1
-    vdp.vram[0] = 0xAB
-    _dispatch(vdp, cmd_code=0xD, sx=0, sy=0, dx=0, dy=4, nx=8, ny=2)  # HMMM
-    assert not any(vdp.vram[1:])
+    _dispatch(vdp, cmd_code=0xB, dx=0, dy=4, nx=8, ny=2, clr=0xFF)  # LMMC
+    assert not any(vdp.vram)
+    assert vdp._status2 & _CE == 0
+
+
+@pytest.mark.parametrize("cmd_code", [0x4, 0x6, 0xA, 0xB, 0xF])
+def test_unmeasured_commands_end_at_once_outside_the_bitmap_modes(cmd_code: int) -> None:
+    vdp = _make_vdp(r0=0x00, r1=0x60)  # GRAPHIC 1
+    _dispatch(vdp, cmd_code=cmd_code, dy=0, nx=8, ny=2, clr=0xFF)
+    assert not any(vdp.vram)
     assert vdp._status2 & _CE == 0
 
 
@@ -770,11 +779,101 @@ def test_hmmv_outside_in_text2_does_the_same() -> None:
     assert _written(vdp) == {0x000FF: 0xA5, 0x001FF: 0xA5}
 
 
-def test_lmmv_outside_still_writes_nothing() -> None:
+def test_hmmv_outside_dy_256_starts_in_the_second_bank() -> None:
+    vdp = _hmmv_outside(dy=256, nx=16, ny=1)
+    assert _written(vdp) == {0x080FF: 0xA5}
+
+
+# ---------------------------------------------------------------------------
+# Dot and byte commands outside the bitmap modes (real SONY HB-F1XD,
+# CMDSCAN4/CMDSCAN5)
+# ---------------------------------------------------------------------------
+
+_LMMV = 0x8
+_LOG_AND, _LOG_OR, _LOG_XOR, _LOG_NOT, _LOG_TIMP = 1, 2, 3, 4, 8
+
+
+def _outside(cmd_code: int, old: int = 0, **kwargs: int) -> V9938:
     vdp = _make_vdp(r0=_GRAPHIC1[0], r1=_GRAPHIC1[1])
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=1, ny=1, clr=0xFF)
+    vdp.vram[0x000FF] = old
+    _dispatch(vdp, cmd_code=cmd_code, **kwargs)
+    return vdp
+
+
+@pytest.mark.parametrize(("clr", "expected"), [(0x01, 0x40), (0x03, 0xC0), (0x0F, 0xC0)])
+def test_lmmv_outside_writes_the_shaped_colour_in_bits_7_4(clr: int, expected: int) -> None:
+    vdp = _outside(_LMMV, dy=0, ny=1, clr=clr)
+    assert _written(vdp) == {0x000FF: expected}
+
+
+def test_lmmv_outside_keeps_bits_3_0() -> None:
+    vdp = _outside(_LMMV, old=0x0F, dy=0, ny=1, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xCF}
+
+
+def test_lmmv_outside_clr_0_clears_bits_7_4() -> None:
+    vdp = _outside(_LMMV, old=0xFF, dy=0, ny=1, clr=0x00)
+    assert _written(vdp) == {0x000FF: 0x0F}
+
+
+@pytest.mark.parametrize(("log", "clr", "old", "expected"), [
+    (_LOG_XOR, 0xFF, 0xFF, 0x3F),
+    (_LOG_AND, 0x01, 0xFF, 0x4F),
+    (_LOG_OR, 0x01, 0x30, 0x70),
+    (_LOG_NOT, 0x00, 0x00, 0xF0),
+    (_LOG_TIMP, 0x00, 0xFF, 0xFF),
+])
+def test_lmmv_outside_logical_operations(log: int, clr: int, old: int, expected: int) -> None:
+    vdp = _outside(_LMMV, old=old, dy=0, ny=1, clr=clr, log=log)
+    assert vdp.vram[0x000FF] == expected
+
+
+def test_lmmv_outside_source_dot_0_is_transparent() -> None:
+    vdp = _outside(_LMMV, old=0xFF, dy=0, ny=1, clr=0x04, log=_LOG_TIMP)
+    assert _written(vdp) == {0x000FF: 0xFF}
+
+
+def test_lmmv_outside_writes_once_per_line() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=2, clr=0xFF, log=_LOG_XOR)
     assert _written(vdp) == {}
-    assert vdp._status2 & _CE == 0
+
+
+@pytest.mark.parametrize("dx", [0, 1, 300])
+def test_lmmv_outside_four_lines_and_dx(dx: int) -> None:
+    vdp = _outside(_LMMV, dx=dx, dy=0, ny=4, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xC0, 0x001FF: 0xC0}
+
+
+def test_lmmv_outside_with_ny_0_covers_1024_lines() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=0, clr=0xFF)
+    assert _written(vdp) == {(block << 8) | 0xFF: 0xC0 for block in range(512)}
+
+
+def test_pset_outside_writes_one_dot() -> None:
+    vdp = _outside(0x5, dx=5, dy=2, clr=0xFF)
+    assert _written(vdp) == {0x001FF: 0xC0}
+
+
+def test_lmmm_outside_copies_a_dot() -> None:
+    vdp = _outside(0x9, old=0xFF, sx=0, sy=0, dx=0, dy=2, nx=1, ny=1)
+    assert _written(vdp) == {0x000FF: 0xFF, 0x001FF: 0xC0}
+
+
+@pytest.mark.parametrize("cmd_code", [0xD, 0xE])  # HMMM, YMMM
+def test_byte_copies_outside_copy_one_byte(cmd_code: int) -> None:
+    vdp = _outside(cmd_code, old=0xA5, sy=0, dx=0, dy=2, nx=1, ny=1)
+    assert _written(vdp) == {0x000FF: 0xA5, 0x001FF: 0xA5}
+
+
+def test_line_outside_writes_one_dot_per_step() -> None:
+    vdp = _outside(0x7, dx=0, dy=0, nx=4, ny=4, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xC0, 0x001FF: 0xC0, 0x002FF: 0xC0}
+
+
+def test_lmmv_outside_ce_time() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=4, clr=0xFF)
+    assert vdp._status2 & _CE
+    assert vdp._cmd_remaining == 4 * _LMMV_COST16[vdp._line_kind] // 16
 
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
