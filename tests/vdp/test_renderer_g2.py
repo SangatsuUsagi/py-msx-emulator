@@ -162,3 +162,54 @@ def test_g2_band_masks_match_the_per_pixel_formula(
                 want = fg if (pat >> (7 - px)) & 1 else bg
                 got = buf[y * 256 + col * 8 + px]
                 assert got == want, (y, col * 8 + px)
+
+
+@pytest.mark.parametrize("vscroll", [0, 5, 0x47, 0xC3])
+@pytest.mark.parametrize("tp", [False, True])
+def test_v9938_g2_scroll_and_bands_match_the_per_pixel_formula(
+    vscroll: int, tp: bool
+) -> None:
+    # V9938 GRAPHIC 2 drawn in three bands, as a frame split by mid-frame
+    # register writes is, with an R#23 vertical scroll and the TP bit. Each
+    # band must match the table addressing written out pixel by pixel. The
+    # renderer computes the addresses once per tile row, so a scroll that
+    # starts a band in the middle of a tile row checks that the row is
+    # recomputed. Bases above 16 KB use R#4 bits 5:2 and R#10.
+    from msx.vdp.v9938 import V9938
+    from msx.vdp.v9938_renderer import _render_g2
+
+    rng = random.Random(vscroll * 2 + tp)
+    vdp = V9938()
+    for i in range(0x20000):
+        vdp.vram[i] = rng.randrange(256)
+    regs = [0] * 48
+    regs[2] = 0x26       # name table at 0x9800
+    regs[3] = 0xBF       # colour table: R#3 bit 7, mask bits 6:0 = 0x3F
+    regs[4] = 0x0E       # pattern base 0x0E & 0x3C = 0x0C -> 0x6000; mask 0b10
+    regs[10] = 0x05      # colour base A16-A14 = 0b101
+    regs[7] = 0x0C       # backdrop = colour 12
+    regs[8] = 0x20 if tp else 0x00
+    regs[23] = vscroll
+    name_base = 0x26 << 10
+    pat_base = (0x0E & 0x3C) << 11
+    col_base = (0x05 << 14) | (0x80 << 6)
+    pat_mask = (0x02 << 11) | 0x7FF
+    col_mask = (0x3F << 6) | 0x3F
+    colour0 = 0 if tp else 0x0C
+    buf = bytearray(256 * 192)
+    for y_start, y_end in ((0, 61), (61, 130), (130, 192)):
+        _render_g2(vdp, regs, buf, y_start, y_end)
+    for y in range(192):
+        vline = (y + vscroll) & 0xFF
+        row, line = vline // 8, vline % 8
+        for col in range(32):
+            tile = vdp.vram[name_base + row * 32 + col]
+            offset = (row // 8) * 0x800 + tile * 8 + line
+            pat = vdp.vram[pat_base | (offset & pat_mask)]
+            cb = vdp.vram[col_base | (offset & col_mask)]
+            fg = (cb >> 4) or colour0
+            bg = (cb & 0x0F) or colour0
+            for px in range(8):
+                want = fg if (pat >> (7 - px)) & 1 else bg
+                got = buf[y * 256 + col * 8 + px]
+                assert got == want, (y, col * 8 + px)

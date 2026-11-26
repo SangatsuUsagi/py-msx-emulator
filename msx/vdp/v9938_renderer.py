@@ -21,6 +21,7 @@ from msx.vdp._v9938_defs import (
     display_width_of,
     even_odd_enabled_of,
 )
+from msx.vdp.renderer import _CB_ROWS
 from msx.vdp.vdp import FramebufferFormat, _channel_tables_indexed
 
 if TYPE_CHECKING:
@@ -1016,27 +1017,38 @@ def _render_g2(
     pat_mask = ((regs[4] & 0x03) << 11) | 0x7FF
     col_mask = ((regs[3] & 0x7F) << 6) | 0x3F
     vscroll = regs[23]
-    colour0 = _colour0(regs)
+    # Colour code 0 becomes _colour0 (the backdrop, or palette 0 with TP=1).
+    cb_rows = _CB_ROWS[_colour0(regs)]
     ye = y_end if y_end is not None else _TILE_H
+    vram = vdp.vram
+    w = _W
 
+    # The table addresses depend on the tile row only, so they are computed
+    # once per row for its 32 tiles. The pattern and colour masks keep the
+    # low 3 bits and tile * 8 clears them, so (off + py) & mask equals
+    # (off & mask) + py. The masked offset is at most 0x1FFF and each base is
+    # 8 KB-aligned (at most 0x1E000), so the sum needs no 0x1FFFF wrap.
+    pat_addr = [0] * 32
+    col_addr = [0] * 32
+    parts = [b""] * 32
+    join = b"".join
+    cached_row = -1
     for scan in range(y_start, ye):
         vline = (scan + vscroll) & 0xFF
         row = vline >> 3
+        if row != cached_row:
+            cached_row = row
+            band_offset = (row >> 3) * 0x800
+            name_row = name_base + row * 32
+            for col in range(32):
+                off = band_offset + vram[(name_row + col) & 0x1FFFF] * 8
+                pat_addr[col] = pat_base + (off & pat_mask)
+                col_addr[col] = col_base + (off & col_mask)
         py = vline & 0x07
-        band_offset = (row >> 3) * 0x800
-        name_row = name_base + row * 32
-        scan_w = scan * _W
         for col in range(32):
-            tile = vdp.vram[(name_row + col) & 0x1FFFF]
-            off = band_offset + tile * 8 + py
-            pat = vdp.vram[(pat_base + (off & pat_mask)) & 0x1FFFF]
-            cb = vdp.vram[(col_base + (off & col_mask)) & 0x1FFFF]
-            hi_nib = (cb >> 4) & 0x0F  # inline _color() to avoid a per-pixel call
-            fg = hi_nib if hi_nib else colour0
-            lo_nib = cb & 0x0F
-            bg = lo_nib if lo_nib else colour0
-            bx = col * 8
-            buf[scan_w + bx : scan_w + bx + 8] = _ROW_BYTES[pat][fg][bg]
+            parts[col] = cb_rows[vram[col_addr[col] + py]][vram[pat_addr[col] + py]]
+        scan_w = scan * w
+        buf[scan_w : scan_w + w] = join(parts)
 
 
 # ---------------------------------------------------------------------------
