@@ -2,6 +2,30 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.11.5** (2026-11-26): Z80, VDP, PSG and Sony FDC fixes from runs on a real HB-10 and HB-F1XD, and save-state format 26.
+  - Z80, as the NEC, Sharp and Zilog chips in the HB-10 and HB-F1XD give, and as the Zilog manual gives for the NMOS Z80:
+    - A repeating LDIR, LDDR, CPIR or CPDR sets MEMPTR to the address of its ED prefix + 1.
+    - A maskable interrupt accepted directly after LD A,I or LD A,R clears P/V.
+    - OUTI, OUTD, OTIR and OTDR put B after its decrement on A8-A15.
+    - NMI acceptance clears IFF1 only and keeps IFF2.
+  - PSG: on `hb_10` and `hb_10_64k`, register 14 bits 4 and 5 (pins 6 and 7) are ANDed with the register 15 outputs, as on the HB-F1XD.
+  - Sprite status S#0: 5S and its sprite number are written only while F and 5S are both clear. While 5S is clear, the TMS9918A keeps the last sprite checked in bits 4:0, and the V9938 reads 31.
+  - V9938, from runs on a real HB-F1XD:
+    - In GRAPHIC 4-7, R#2 bits 4:0 mask the displayed line.
+    - Block commands write SY, DY and NY back. LMMC, HMMC and LMCM read DX, DY and NX again during the transfer.
+    - An S#7 read and an R#44 write set the transfer latch.
+    - S#2 HR has a length for each mode, and the line interrupt (FH) starts at the HR start.
+    - PSET, LMMV, LMMM, LINE, HMMM and YMMM write VRAM outside GRAPHIC 4-7.
+    - An S#5 read keeps S#3-S#6 and takes the scan position.
+    - R#0 with M5 and M4 set and M3 clear shows palette colour 15.
+    - S#1 bit 6 (LPS) reads 1.
+  - Sony FDC (0x7FFD): bit 7 reads 1 for about 1.96 s after a motor-off write, and bit 2 is a stop flag, not a disk-change flag. Disk BASIC still sees a swapped disk.
+  - Tools: the golden cases ignore the saved SRAM images in `saves/sram`.
+  - CI: a nightly CPU conformance run on Gitea (zexdoc, zexall, z80test, SingleStepTests), Python 3.10, 3.12 and 3.13 on GitHub, and result mails.
+  - Golden: `msx2-disk-breakout` audio and video changed from frame 1100 (Sony FDC motor-off delay).
+  - **Breaking:** the save-state format version is 26. It adds the LD A,I/R interrupt latch, the V9938 sprite and S#5 state, and the Sony FDC delay and stop flag. Save states from v2.11.4 and earlier cannot be loaded.
+  - No change to the MachineConfig format or the C ABI.
+  - Docs: the README, the debugger reference and the technical implementation guide are reviewed against the code. The README benchmark results are for v2.11.5.
 - **v2.11.4** (2026-11-15): Continuous integration on Gitea and GitHub.
   - Gitea Actions on a private server runs ruff, mypy and the full test suite on every push and pull request. The runner fetches C-BIOS 0.29a and the open-licensed golden test media, and copies the owned machine ROMs from a read-only mount.
   - GitHub Actions (`.github/workflows/tests.yaml`) runs the same checks with the redistributable ROMs and media only. The tests that need the HB-10, HB-F1XD or FM-PAC ROMs skip there.
