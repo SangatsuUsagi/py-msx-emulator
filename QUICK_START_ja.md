@@ -41,6 +41,8 @@ pip install -r requirements.txt
 
 対応プラットフォームは macOS と Linux（Ubuntu）です。Windows では動作を確認していません。Windows で使う場合は、システムの SDL2 ライブラリの代わりに `pysdl2-dll` をインストールしてください。
 
+PyPy 3.10 には Pillow の wheel がないため、pip は Pillow をソースからビルドします。このビルドには jpeg と zlib のヘッダが必要です。Ubuntu や Debian では、`pip install -r requirements.txt` の前に `sudo apt install libjpeg-dev zlib1g-dev` でインストールしてください。
+
 ---
 
 ## BIOS のセットアップ

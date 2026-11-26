@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar, Generic, Protocol, TypedDict, TypeVar
 
-from msx.clock import CoreClock
+from msx.clock import CPU_CLOCK_HZ, CoreClock
 from msx.fdc.disk_drive import DiskDrive, DiskDriveState
 from msx.fdc.disk_image import DskDiskImage
 from msx.fdc.tc8566af import TC8566AF, TC8566AFState
@@ -27,6 +27,7 @@ from msx.fdc.wd2793 import WD2793, WD2793State
 from msx.snapshot_schema import (
     SchemaError,
     SnapshotMismatchError,
+    check_bool,
     check_int,
     check_list,
     check_object,
@@ -85,6 +86,9 @@ class SonyPhilipsConnectionState(TypedDict):
 
     side_reg: int
     drive_reg: int
+    # CPU cycles left of the motor-off delay (0: no delay running).
+    motor_off_cycles_left: int
+    stop_flag: bool
 
 
 class TC8566AFConnectionState(TypedDict):
@@ -133,12 +137,19 @@ REG_UNCONNECTED: int = 0x3FFE     # not wired to anything; reads open bus
 REG_CONTROL_STATUS: int = 0x3FFF  # active-low INTRQ (bit 6) / DRQ (bit 7)
 
 # Sony/Philips side and drive register read values (real SONY HB-F1XD):
-# 0x3FFD keeps bits 7 and 1-0 of the written byte, bits 5-3 read 1 and
-# bit 6 reads 0; 0x3FFC keeps bit 0, bits 7-6 read 1 and bits 5-1 read as
-# 0x3FFD. Bit 2 of both is the disk-change flag (see _read_reg).
-SONY_DRIVE_KEPT_BITS: int = 0x83
+# 0x3FFD keeps bits 1-0 of the written byte, bits 5-3 read 1 and bit 6
+# reads 0; bits 7 and 2 follow the motor-off delay and the stop flag (see
+# _drive_read_value). 0x3FFC keeps bit 0, bits 7-6 read 1 and bits 5-1
+# read as 0x3FFD.
+SONY_DRIVE_KEPT_BITS: int = 0x03
 SONY_DRIVE_ONE_BITS: int = 0x38
 SONY_SIDE_ONE_BITS: int = 0xC0
+SONY_MOTOR_BIT: int = 0x80
+SONY_STOP_BIT: int = 0x04
+SONY_DRIVE_NONE: int = 0x03     # bits 1-0 = 11: no drive selected
+# Bit 7 of a 0x3FFD read stays 1 this long after a write clears it (real
+# HB-F1XD, DSKCHG5: 17 and 18 reads about 0.115 s apart, so about 1.96 s).
+SONY_MOTOR_OFF_DELAY_CYCLES: int = CPU_CLOCK_HZ * 1960 // 1000
 
 
 class FloppyDiskState(Generic[S]):
@@ -184,10 +195,10 @@ class FloppyDiskState(Generic[S]):
 
         Aborts any in-progress controller command (when the swapped drive is
         the controller's), so no buffer keeps referencing the previous disk,
-        then mounts the new image (or None to eject) and asserts the drive's
-        disk-change signal so Disk BASIC re-reads the new medium. Returns the
-        outgoing image when it holds unpersisted writes, for the host to write
-        back; None otherwise.
+        then mounts the new image (or None to eject) and sets the drive's
+        disk_changed, which no register reads. Returns the outgoing image when
+        it holds unpersisted writes, for the host to write back; None
+        otherwise.
         """
         target = self.drives[drive]
         outgoing = target.image
@@ -455,22 +466,57 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # The concrete controller, kept so register accesses need no
         # narrowing from the base class's FdcController type.
         self._wd = controller
+        self._clock = CoreClock()
         self.side_reg = 0
         self.drive_reg = 0
+        # Motor-off delay: bit 7 reads 1 until _motor_off_until.
+        self._motor_stopping = False
+        self._motor_off_until = 0
+        # Bit 2 reads 0 while set.
+        self._stop_flag = False
+
+    def attach_clock(self, clock: CoreClock) -> None:
+        super().attach_clock(clock)
+        self._clock = clock
 
     def _snapshot_connection_style(self) -> SonyPhilipsConnectionState:
-        return {"side_reg": self.side_reg, "drive_reg": self.drive_reg}
+        # Pure: a delay that has ended shows as the flag, not as cycles left.
+        left = 0
+        flag = self._stop_flag
+        if self._motor_delay_ended():
+            flag = True
+        elif self._motor_stopping:
+            # Subtract only after the compare: with an unsigned cycle count
+            # (a port) the difference must not go below 0.
+            left = self._motor_off_until - self._clock.cycle
+        return {
+            "side_reg": self.side_reg,
+            "drive_reg": self.drive_reg,
+            "motor_off_cycles_left": left,
+            "stop_flag": flag,
+        }
 
     def _parse_connection_style(self, obj: object, label: str) -> SonyPhilipsConnectionState:
         fields = check_object(obj, label, _SONY_PHILIPS_CONNECTION_KEYS)
         return {
             "side_reg": check_int(fields["side_reg"], f"{label}.side_reg", 0, 0xFF),
             "drive_reg": check_int(fields["drive_reg"], f"{label}.drive_reg", 0, 0xFF),
+            "motor_off_cycles_left": check_int(
+                fields["motor_off_cycles_left"],
+                f"{label}.motor_off_cycles_left",
+                0,
+                SONY_MOTOR_OFF_DELAY_CYCLES,
+            ),
+            "stop_flag": check_bool(fields["stop_flag"], f"{label}.stop_flag"),
         }
 
     def _apply_connection_style(self, state: SonyPhilipsConnectionState) -> None:
         self.side_reg = state["side_reg"]
         self.drive_reg = state["drive_reg"]
+        left = state["motor_off_cycles_left"]
+        self._motor_stopping = left > 0
+        self._motor_off_until = self._clock.cycle + left
+        self._stop_flag = state["stop_flag"]
         self._select_drive(self.drive_reg)
 
     @property
@@ -486,6 +532,8 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._wd.reset()
         self.write_mem(REG_SIDE, 0x00)
         self.write_mem(REG_DRIVE, 0x00)
+        self._motor_stopping = False
+        self._stop_flag = False
 
     def read_mem(self, addr: int) -> int:
         reg = addr & 0x3FFF
@@ -509,18 +557,14 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         if reg == REG_DATA:
             return self._wd.get_data()
         if reg == REG_SIDE:
-            # Shows the disk-change flag in bit 2 but does not clear it.
+            self._catch_up_motor()
             return SONY_SIDE_ONE_BITS | (self._drive_read_value() & 0x3E) | (self.side_reg & 0x01)
         if reg == REG_DRIVE:
-            # bit 2 = 0 iff the disk changed since the last 0x3FFD read. The read
-            # is consuming (openMSX PhilipsFDC / diskChanged): it reports the
-            # change once, then reverts to "not changed" so the DISK ROM re-reads
-            # a swapped-in disk once instead of looping.
-            res = self._drive_read_value()
-            drive = self._wd.drive
-            if drive is not None and drive.disk_changed:
-                drive.disk_changed = False  # consume
-            return res
+            # A swap does not show here (real HB-F1XD; openMSX reports a
+            # consumed disk-change flag in bit 2 instead). The disk ROM's
+            # DSKCHG re-reads the FAT when bit 2 is 0.
+            self._catch_up_motor()
+            return self._drive_read_value()
         if reg == REG_UNCONNECTED:
             return 0xFF  # not connected
         # REG_CONTROL_STATUS: active low (bit 6 = !INTRQ, bit 7 = !DRQ).
@@ -531,16 +575,44 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             value &= ~0x80
         return value
 
-    def _disk_change_pending(self) -> bool:
-        drive = self._wd.drive
-        return drive is not None and drive.disk_changed
+    def _motor_delay_ended(self) -> bool:
+        """The motor-off delay was running and its time has come."""
+        return self._motor_stopping and self._clock.cycle >= self._motor_off_until
+
+    def _catch_up_motor(self) -> None:
+        # The motor-off delay ends: bit 7 falls and the stop flag is set.
+        if self._motor_delay_ended():
+            self._motor_stopping = False
+            self._stop_flag = True
 
     def _drive_read_value(self) -> int:
-        # 0x3FFD as read, without clearing the disk-change flag.
+        # 0x3FFD as read, after _catch_up_motor (a rule fitted to a real
+        # HB-F1XD, DSKCHG4/DSKCHG5): bit 7 = written bit 7 or the delay
+        # running, bit 2 = 1 with no drive selected (bits 1-0 = 11), else
+        # NOT written bit 2 AND NOT the stop flag.
         res = (self.drive_reg & SONY_DRIVE_KEPT_BITS) | SONY_DRIVE_ONE_BITS
-        if not self._disk_change_pending():
-            res |= 0x04  # not changed
+        if (self.drive_reg & SONY_MOTOR_BIT) or self._motor_stopping:
+            res |= SONY_MOTOR_BIT
+        no_drive = (self.drive_reg & SONY_DRIVE_NONE) == SONY_DRIVE_NONE
+        if no_drive or not ((self.drive_reg & SONY_STOP_BIT) or self._stop_flag):
+            res |= SONY_STOP_BIT
         return res
+
+    def _write_drive_latch(self, value: int) -> None:
+        # The read-back state a 0x3FFD write leaves: the write clears the
+        # stop flag unless no drive was selected before it (real HB-F1XD:
+        # FDCLATCH W03 then W80 reads BC, DSKCHG5 3F left by DOS then W00
+        # reads 38); a write that clears bit 7 after it was set starts the
+        # motor-off delay, and a write that sets bit 7 ends it.
+        self._catch_up_motor()
+        from_none = (self.drive_reg & SONY_DRIVE_NONE) == SONY_DRIVE_NONE
+        if value & SONY_MOTOR_BIT:
+            self._motor_stopping = False
+        elif self.drive_reg & SONY_MOTOR_BIT:
+            self._motor_stopping = True
+            self._motor_off_until = self._clock.cycle + SONY_MOTOR_OFF_DELAY_CYCLES
+        if not from_none:
+            self._stop_flag = False
 
     def _write_reg(self, reg: int, value: int) -> None:
         if reg == REG_STATUS_CMD:
@@ -560,6 +632,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         elif reg == REG_DRIVE:
             # bits 1:0 -> drive (00/10 = A, 01 = B, 11 = none); bit 7 -> motor.
             self._wd.catch_up()  # due steps go to the old drive
+            self._write_drive_latch(value)
             self.drive_reg = value
             self._select_drive(value)
         # REG_UNCONNECTED / REG_CONTROL_STATUS: no writable control bits.

@@ -141,7 +141,12 @@ if TYPE_CHECKING:
 #   and the TC8566AF pcn.
 # Version 25: rtc.reset removed -- the RESET register is write-only and acts
 #   at once, so it holds no state. rtc.uncounted_cycles is bounded to 2^48.
-CURRENT_FORMAT_VERSION: int = 25
+# Version 26: v9938.f_before_vblank added -- S#0 F as it was before the
+#   frame's vblank, which gates 5S (vdp-sprites "5S and the overflow number
+#   are set only while F and 5S are clear"). cpu.ld_a_ir_pending added --
+#   set by LD A,I / LD A,R until the next instruction starts (cpu-z80
+#   "LD A,I and LD A,R read P/V 0 when an interrupt is accepted after them").
+CURRENT_FORMAT_VERSION: int = 26
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
@@ -212,6 +217,7 @@ class CpuSnapshot:
     im: int
     q: int  # Z80.q / q_next: the SCF/CCF flag latch (see msx/cpu/z80.py)
     q_next: int
+    ld_a_ir_pending: bool  # LD A,I / LD A,R ran last (clears P/V on an interrupt)
 
 
 @dataclass
@@ -592,6 +598,7 @@ def _snapshot_from_machine(machine: "Machine") -> MachineSnapshot:
             im=machine.cpu.im,
             q=machine.cpu.q,
             q_next=machine.cpu.q_next,
+            ld_a_ir_pending=machine.cpu.ld_a_ir_pending,
         ),
         memory=MemorySnapshot(
             ram=bytearray(memory.ram),
@@ -714,6 +721,7 @@ def _parse_cpu(value: object) -> CpuSnapshot:
         im=check_int(obj["im"], "cpu.im", 0, 2),
         q=_byte(obj["q"], "cpu.q"),
         q_next=_byte(obj["q_next"], "cpu.q_next"),
+        ld_a_ir_pending=check_bool(obj["ld_a_ir_pending"], "cpu.ld_a_ir_pending"),
     )
 
 
@@ -1138,6 +1146,7 @@ def _apply_cpu(machine: "Machine", cpu: CpuSnapshot) -> None:
     machine.cpu.im = cpu.im
     machine.cpu.q = cpu.q
     machine.cpu.q_next = cpu.q_next
+    machine.cpu.ld_a_ir_pending = cpu.ld_a_ir_pending
 
 
 def _apply_memory_and_slots(

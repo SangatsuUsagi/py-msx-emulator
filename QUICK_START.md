@@ -41,6 +41,8 @@ pip install -r requirements.txt
 
 The supported platforms are macOS and Linux (Ubuntu). Windows is untested. If you try Windows, install `pysdl2-dll` in place of the system SDL2 library.
 
+On PyPy 3.10, pip builds Pillow from source, because Pillow has no PyPy 3.10 wheel. The build needs the jpeg and zlib headers. On Ubuntu or Debian, install them with `sudo apt install libjpeg-dev zlib1g-dev` before `pip install -r requirements.txt`.
+
 ---
 
 ## BIOS setup

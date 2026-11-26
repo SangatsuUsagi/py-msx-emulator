@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 25
+      "const": 26
     },
     "machine_type": {
       "enum": [
@@ -357,6 +357,9 @@
           "minimum": 0,
           "maximum": 2
         },
+        "ld_a_ir_pending": {
+          "type": "boolean"
+        },
         "q": {
           "type": "integer",
           "minimum": 0,
@@ -375,6 +378,7 @@
         "iff2",
         "im",
         "int_pending",
+        "ld_a_ir_pending",
         "nmi_pending",
         "q",
         "q_next",
@@ -1993,11 +1997,21 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "motor_off_cycles_left": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "stop_flag": {
+          "type": "boolean"
         }
       },
       "required": [
         "drive_reg",
-        "side_reg"
+        "motor_off_cycles_left",
+        "side_reg",
+        "stop_flag"
       ],
       "additionalProperties": false
     },
@@ -2366,6 +2380,22 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "f_before_vblank": {
+          "type": "boolean"
+        },
+        "scan_pending": {
+          "type": "boolean"
+        },
+        "scan_x": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "scan_y": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -2377,9 +2407,13 @@
         "collision_x",
         "collision_y",
         "control_pending",
+        "f_before_vblank",
         "first_byte",
         "palette",
         "palette_pending",
+        "scan_pending",
+        "scan_x",
+        "scan_y",
         "status1",
         "status2",
         "status8",

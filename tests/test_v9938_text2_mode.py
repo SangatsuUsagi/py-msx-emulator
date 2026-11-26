@@ -177,4 +177,4 @@ def test_text2_reports_no_sprite_overflow_or_collision_status() -> None:
 
     render_frame(vdp)
 
-    assert vdp.status == 0  # untouched entirely: 5S, C and the overflow index all stay clear
+    assert vdp.status == 0x1F  # untouched: 5S and C clear, the number keeps its power-on 31

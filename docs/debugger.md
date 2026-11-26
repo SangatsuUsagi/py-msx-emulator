@@ -1,10 +1,12 @@
 # Debugger Reference
 
-The emulator includes an interactive debug REPL that you can open at any point during a run. It gives Z80 and VDP inspection, breakpoints, watchpoints, step execution, and tracing.
+The emulator includes an interactive debug REPL (a prompt that reads and runs one command at a time) that you can open at any point during a run. It gives Z80 and VDP inspection, breakpoints, watchpoints, step execution, and tracing.
 
 The **⚙V9938** mark shows a command or an output form that needs an MSX2 / V9938 machine. On MSX1 / TMS9918A, `rp` prints an error message and does not raise an exception, and `v` and `rv` show the TMS9918A form.
 
 Source: `host/debugger/prompt.py` (REPL), `msx/vdp/v9938.py` / `msx/vdp/v9938_renderer.py` (VDP), `host/trace.py` (VDP and mapper trace text).
+
+If you are new to the debugger, read [Entering the debugger](#entering-the-debugger) and the [Worked example](#worked-example) first. Use the command reference to look up a command when you need it.
 
 ---
 
@@ -12,7 +14,7 @@ Source: `host/debugger/prompt.py` (REPL), `msx/vdp/v9938.py` / `msx/vdp/v9938_re
 
 ### Ctrl+C
 
-Press **Ctrl+C** in the terminal that runs the emulator (or in the SDL window). In the terminal, the emulation stops before the next part of the frame, at most about one frame later. In the SDL window, it stops between frames. The debugger disassembles the current PC and shows the REPL prompt:
+Press **Ctrl+C** in the terminal that runs the emulator (or in the SDL window). In the terminal, the emulation stops before the next segment of the frame, at most about one frame later. A frame runs as two segments: the lines up to the start of vertical blanking (VBlank, the period between two frames when the display draws nothing), then the VBlank lines. In the SDL window, it stops between frames. The debugger disassembles the current PC and shows the REPL prompt:
 
 ```
 Debugger entered. Type 'c' to resume, 'q' to exit.
@@ -20,7 +22,9 @@ Debugger entered. Type 'c' to resume, 'q' to exit.
 (msx-dbg cyc=720430 frm=12)
 ```
 
-`cyc` is the cumulative Z80 T-state count. `frm` is the number of completed frames. The window shows the last rendered frame. If you press Ctrl+C in the SDL window, type the REPL commands in the terminal that started the emulator. The window does not update until you type `c`.
+`cyc` is the cumulative Z80 T-state count (a T-state is one Z80 clock cycle). `frm` is the number of completed frames.
+
+The window shows the last rendered frame. If you press Ctrl+C in the SDL window, type the REPL commands in the terminal that started the emulator. The window does not update until you type `c`.
 
 Type `c` to resume the emulation, or `q` to exit. A frame that stopped at a break or at Ctrl+C continues from where it stopped, so its VBlank and its remaining scanlines still run. If you press Ctrl+C again at the REPL prompt, the emulator exits immediately (`sys.exit(0)`). It does not cancel the input or return to the prompt.
 
@@ -28,7 +32,11 @@ With `--rpc`, Ctrl+C in the terminal also opens the REPL, and the RPC pause stat
 
 ### Line editing and history
 
-The `readline` module is available in stock CPython and PyPy on macOS and Linux. Where it is available, the prompt gives the usual line editing and Tab completion of all command names. It also keeps a command history across runs, in `~/.msx_dbg_history_cpython` on CPython and in `~/.msx_dbg_history_pypy` on PyPy. The two interpreters write the file in different formats, so each one has its own file. The history holds the last 500 entries. The debugger reads it when the REPL opens and writes it when emulation resumes. Stock Windows CPython has no `readline`. The REPL still works there, but without editing, completion, or history.
+Where the `readline` module is available, the prompt gives the usual line editing, Tab completion of all command names, and a command history that persists across runs. Stock CPython and PyPy on macOS and Linux include `readline`.
+
+The history holds the last 500 entries, in `~/.msx_dbg_history_cpython` on CPython and in `~/.msx_dbg_history_pypy` on PyPy. The two interpreters write the file in different formats, so each one has its own file. The debugger reads the history when the REPL opens and writes it when emulation resumes.
+
+Stock Windows CPython has no `readline`. The REPL still works there, but without editing, completion, or history.
 
 ### Breakpoints and watchpoints at launch
 
@@ -48,9 +56,9 @@ At startup, the emulator writes the active breakpoints and watchpoints to stdout
 
 ## Command reference
 
-**`h`**, **`?`**: print the one-line command summary. The debugger also shows this summary automatically after an unrecognized command.
+Put double quotes around a path that contains a space, for example `fdd1 "MY DISK 1.dsk"` or `ld "saves/states/my checkpoint.state"`, because the debugger splits command arguments on whitespace. This applies to every command that takes a filename (`fdd1`/`fdd2`, `ld`, `sv`, `dvf`). If a quote has no closing quote, the debugger reports `Parse error` and does not change the emulator state.
 
-The debugger splits command arguments on whitespace. Put double quotes around a path that contains a space, for example `fdd1 "MY DISK 1.dsk"` or `ld "saves/states/my checkpoint.state"`. This applies to every command that takes a filename (`fdd1`/`fdd2`, `ld`, `sv`, `dvf`). If a quote has no closing quote, the debugger reports `Parse error` and does not change the emulator state.
+**`h`**, **`?`**: print the one-line command summary. The debugger also shows this summary automatically after an unrecognized command.
 
 ### Execution flow
 
@@ -58,7 +66,7 @@ The debugger splits command arguments on whitespace. Put double quotes around a 
 
 **`q`**: exit the emulator (the process exits with code 0).
 
-**`reset`**: full power-on reset of the CPU, PSG, VDP, PPI, the primary/secondary slot registers, every cartridge mapper, and, when present, the SCC, FM-PAC, FDC, Kanji ROM, printer port, and RAM mapper. The memory and VRAM contents stay the same. Emulation then resumes immediately, as with `c`, because there is nothing to examine at the PC before the reset.
+**`reset`**: full power-on reset of the CPU, PSG, VDP, PPI, the primary/secondary slot registers, every cartridge mapper, and, when present, the SCC, FM-PAC, FDC, Kanji ROM, printer port, and RAM mapper. The memory and VRAM (the video memory of the VDP) contents stay the same. Emulation then resumes immediately, as with `c`, because there is nothing to examine at the PC before the reset.
 
 **`s [N]`**: step `N` Z80 instructions (decimal, default 1). After the step, the debugger prints a compact register summary and the next instruction:
 
@@ -73,7 +81,7 @@ Each step is one instruction of the stopped frame, so the prompt's `cyc` rises b
 
 **`gf N`**: resume emulation and run until the frame counter (the `frm=` value in the prompt) reaches the decimal frame number `N`. This is a one-shot check. The core checks it once at the end of each frame, also a frame that is not rendered, not per instruction. So it does not make execution slower, as an active `ba`/`g` breakpoint does. `N` must be greater than the current frame count. If it is not, `gf` prints an error and does not resume.
 
-**`so`**: step out. Resume until SP goes above its value at the time of the `so` command (i.e. the current routine returns). See _Known limitations_ for edge cases.
+**`so`**: step out. Resume until SP goes above its value at the time of the `so` command (i.e. the current routine returns). See [Known limitations](#known-limitations) for edge cases.
 
 ---
 
@@ -87,11 +95,11 @@ Each step is one instruction of the stopped frame, so the prompt's `cyc` rises b
 
 #### Crash-signature auto-break
 
-**`bh`**: toggle break-on-HALT-with-interrupts-disabled. The debugger breaks at the moment the CPU executes `HALT` while `iff1 == 0`. This is the signature of a dead hang: no interrupt can ever wake this HALT. The break fires once per rising edge. If you resume while the condition is still true, it does not fire again.
+**`bh`**: toggle break-on-HALT-with-interrupts-disabled. The debugger breaks at the moment the CPU executes `HALT` (which waits for an interrupt) while `iff1`, the interrupt enable flag, is 0. This is the signature of a dead hang: no interrupt can ever wake this HALT. The break fires once per rising edge. If you resume while the condition is still true, it does not fire again.
 
 **`bs [LOW HIGH | off]`**: break when SP goes out of valid RAM.
 
-- `bs` (no arguments): enable, with a range that the debugger calculates from the RAM configuration of the machine. MSX1 flat RAM in slot 3 gives a top-of-memory window. RAM in slot 0 (as on the `hb_10`) gives the page that holds it. MSX2 mapper RAM gives the full address space.
+- `bs` (no arguments): enable, with a range that the debugger calculates from the RAM configuration of the machine. MSX1 flat RAM in slot 3 gives a top-of-memory window. RAM in slot 0 (as on the `hb_10`) gives the page that holds it. An MSX2 RAM mapper gives the full address space.
 - `bs LOW HIGH`: enable, with an explicit inclusive hex range. If LOW is above HIGH, the debugger swaps them.
 - `bs off`: disable.
 
@@ -162,7 +170,7 @@ AF=5A00  BC=0010  DE=0000  HL=C100  IX=F380  IY=FC40  SP=F3E0  PC=C010
 
 ### VDP state
 
-**`v`**: VDP status summary.
+**`v`**: VDP status summary. In this document, R#n is VDP control register n, and S#n is VDP status register n.
 
 On V9938 (⚙V9938):
 
@@ -235,7 +243,7 @@ A register write through port 0x9B (indirect register access) ends with `;port 9
 
 **`td`**: disable VDP register tracing. If the trace is already off, `td` prints a message.
 
-**`ce`**: enable the cartridge mapper bank-switch tracer. It writes one line for each bank-register write that changes the bank of a window:
+**`ce`**: enable the cartridge mapper bank-switch tracer. A cartridge mapper splits a large ROM into banks of 8 KB or 16 KB, and switches them into fixed address ranges of the CPU, the windows of the mapper. The tracer writes one line for each bank-register write that changes the bank of a window:
 
 ```
 CY=0000025000 FR=000005 PC=5B2A MAP_BANK win=1 03h->05h addr=6001h
@@ -248,6 +256,8 @@ CY=0000025000 FR=000005 PC=5B2A MAP_BANK win=1 03h->05h addr=6001h
 ---
 
 ### Slot inspector
+
+The MSX divides its 64 KB address space into four 16 KB pages (P0-P3). For each page, it selects the slot that the CPU sees: a ROM, a RAM, or a cartridge connector.
 
 **`sl`**: active slot table. It shows one row per page (P0-P3), with the address range, primary slot, secondary slot, content, and bank/segment:
 
@@ -262,7 +272,7 @@ CY=0000025000 FR=000005 PC=5B2A MAP_BANK win=1 03h->05h addr=6001h
 Values in the Bank column:
 
 - RAM mapper pages: `seg=N`
-- Cartridge mapper pages: what each window of the page maps, that is, what a read through the window gets. A 16 KB window shows `bank N @XXXXX-YYYYY` (ASCII16, R-Type, FM-PAC), and an 8 KB window shows `wW=bN@XXXXX` (ASCII8, Konami, SCC, Game Master 2, Halnote). N is the page the window maps, which can differ from the value the guest wrote when that value is beyond the ROM.
+- Cartridge mapper pages: what each window of the page maps, that is, what a read through the window gets. A 16 KB window shows `bank N @XXXXX-YYYYY` (the ASCII16, R-Type and FM-PAC mapper types), and an 8 KB window shows `wW=bN@XXXXX` (the ASCII8, Konami, SCC, Game Master 2 and Halnote mapper types). N is the bank the window maps. It can differ from the value that the guest (the MSX software in the emulator) wrote, when that value is beyond the ROM.
 - A window that maps SRAM: `SRAM@XXXX`, the offset in the SRAM, in place of the bank (`bank SRAM@0000`, `w3=SRAM@1000`). Halnote's SRAM at page 0 shows `SRAM@0000-3FFF`, and its sub-mapper adds `sub=…` to page 1.
 - A window past the end of the ROM, which reads 0xFF: `open`.
 - Flat ROM, BIOS, plain RAM: `-`
@@ -299,7 +309,7 @@ When one page of a non-expanded slot holds something other than the slot's own c
 **`fdd1 [FILE|-]`**, **`fdd2 [FILE|-]`**: show, swap, or eject the disk in floppy drive A / B. These commands work on machines with a floppy interface, e.g. `hb_f1xd` and `fs_a1f`.
 
 - With no argument, the command prints the current mount (path or `empty`).
-- A path mounts that `*.dsk` file. The path can be relative to the cwd or absolute, and the command expands `~`. At the next `c` (continue), the controller sees the new disk through the disk-change line. Both connection styles share the swap path, so the behavior is the same on WD2793 and TC8566AF machines.
+- A path mounts that `*.dsk` file. The path can be relative to the cwd or absolute, and the command expands `~`. No register tells the guest about the swap, so the DISK ROM of the guest finds the new disk only when it reads the disk again after the next `c` (continue). The floppy interfaces of WD2793 and TC8566AF machines share the swap path, so the behavior is the same on both.
 - `-` ejects the current disk.
 
 For errors (missing file, unreadable image, no such drive), the command reports the error and does not change the current disk. On a machine with no floppy interface, the command prints `this machine has no floppy interface`.
@@ -327,7 +337,9 @@ fdd1: ejected
 - `eject` removes the tape. `rewind` sets the position to 0.
 - `seek SECONDS` sets the position in seconds. `seek #N` sets it to the start of block N.
 
-The motor is not a command: only the guest starts and stops it (for example `CLOAD` or `BLOAD"CAS:"`). For errors (missing or invalid file, a position outside the tape, no tape, no cassette port), the command reports the error and does not change the tape. On a machine with no cassette port, `tape load` prints `this machine has no cassette port`.
+The motor is not a command: only the guest starts and stops it (for example `CLOAD` or `BLOAD"CAS:"`).
+
+For errors (missing or invalid file, a position outside the tape, no tape, no cassette port), the command reports the error and does not change the tape. On a machine with no cassette port, `tape load` prints `this machine has no cassette port`.
 
 ```
 (msx-dbg cyc=720000 frm=12) tape load game.cas
@@ -485,8 +497,8 @@ AF=0100  BC=0010  DE=0000  HL=C100  IX=F380  IY=FC40  SP=F3E0  PC=C080
 
 ## Known limitations
 
-**Deferred renderer.** The CPU runs a full frame, and VDP commands write into VRAM instantly. The renderer then runs once per frame, at the start of vertical blanking. On the V9938, it draws mid-frame register and palette changes in bands, at the line where each change took effect (the TMS9918A applies the last register values to the whole frame). VRAM writes have no such record. So the emulator does not faithfully reproduce VRAM updates that follow the raster within a frame (beam-raced blits, double-buffered title screens). This limit comes from the basic architecture, and a renderer fix cannot remove it.
+**Deferred renderer.** The emulator does not faithfully reproduce VRAM updates that follow the raster (the line that the display is drawing) within a frame, such as beam-raced blits and double-buffered title screens. The CPU runs a full frame, and VDP commands write into VRAM instantly. The renderer then runs once per frame, at the start of vertical blanking. On the V9938, it draws mid-frame register and palette changes in bands, at the line where each change took effect (the TMS9918A applies the last register values to the whole frame). VRAM writes have no such record. This limit comes from the basic architecture, and a renderer fix cannot remove it.
 
-**Command timing.** The block commands HMMV, HMMM, YMMM, LMMV and LMMM keep the S#2 CE bit set for a time that depends on the kind of each raster line: a blank line, an active line with sprites off, or an active line with sprites on. The times are fitted to SCREEN 5 timings on a real SONY HB-F1XD, and every measured case is within 2 jiffies. LINE, SRCH, PSET and POINT end at once. There is no cycle-accurate model of the VDP's VRAM access slots, so other modes and other machines can differ from hardware.
+**Command timing.** The command times can differ from hardware in modes other than SCREEN 5 and on other machines. The block commands HMMV, HMMM, YMMM, LMMV and LMMM keep the S#2 CE bit set for a time that depends on the kind of each scanline: a blank line, an active line with sprites off, or an active line with sprites on. The times are fitted to SCREEN 5 timings on a real SONY HB-F1XD, and every measured case is within 2 jiffies (1 jiffy is 1/60 s). LINE, SRCH, PSET and POINT end at once. There is no cycle-accurate model of the VDP's VRAM access slots.
 
 **`so` and `bs` are SP heuristics.** `so` breaks when SP first goes above its value at the time of the command. A routine that switches stacks, pops more than it pushed, or runs again before it returns can make `so` fire early or late. For a precise stop, use `g ADDR`. `bs` compares SP with a static address range. It does not take into account slot switching that correctly remaps a page to RAM.

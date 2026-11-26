@@ -787,11 +787,11 @@ def test_eo_page_toggle_applies_per_band_with_frame_wide_parity() -> None:
     vdp = V9938()
     _set_screen5(vdp)
     vdp.regs[9] = 0x04  # EO
-    vdp.regs[2] = 0x20  # band 1 (rows 0-96): page 1 -> base 0x8000
+    vdp.regs[2] = 0x3F  # band 1 (rows 0-96): page 1 -> base 0x8000 (bits 4:0 set, no line mask)
 
     vdp.begin_scanline(0)
-    vdp._reg_write_log.append(_RegChange(96, 2, 0x60))  # band 2: page 3 -> base 0x18000
-    vdp.regs[2] = 0x60  # live regs hold the post-change value
+    vdp._reg_write_log.append(_RegChange(96, 2, 0x7F))  # band 2: page 3 -> base 0x18000
+    vdp.regs[2] = 0x7F  # live regs hold the post-change value
 
     row100_offset = 100 * 128  # G4: 128 bytes/row (256 4-bit pixels)
 
@@ -811,3 +811,99 @@ def test_eo_page_toggle_applies_per_band_with_frame_wide_parity() -> None:
     buf_odd = _active(vdp)
     assert buf_odd[0] == 0x01           # band 1, row 0: page 1 as R#2 selects
     assert buf_odd[100 * 256] == 0x04   # band 2, row 100: page 3 as R#2 selects
+
+
+# ---------------------------------------------------------------------------
+# R#2 bits 4:0 mask the bitmap display line (GRAPHIC 4-7)
+# Real HB-F1XD R2MASK.BAS (GRAPHIC 4, 2026-11-25); openMSX for GRAPHIC 5-7.
+# ---------------------------------------------------------------------------
+
+def test_g4_line_formula_masks_scrolled_row_with_r2() -> None:
+    """vram_row = ((y + R#23) & 0xFF) & (((R#2 & 0x1F) << 3) | 0x07)."""
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[2] = 0x1D      # line bit 4 masked
+    vdp.regs[23] = 4
+    # Screen line 20: (20 + 4) & 0xEF = 8.
+    vdp.vram[8 * 128] = 0x60
+    vdp.vram[24 * 128] = 0xF0  # decoy: the unmasked row
+    buf = _active(vdp)
+    assert buf[20 * 256] == 6
+
+
+def test_r2_bits_all_set_show_every_line() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[2] = 0x1F
+    vdp.vram[100 * 128] = 0x50
+    buf = _active(vdp)
+    assert buf[100 * 256] == 5
+
+
+def test_r2_0x1e_repeats_each_8_line_band_pair() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[2] = 0x1E
+    vdp.vram[0 * 128] = 0x10
+    vdp.vram[7 * 128] = 0x70
+    vdp.vram[8 * 128] = 0xE0   # decoy: masked out
+    vdp.vram[15 * 128] = 0xF0  # decoy: masked out
+    vdp.vram[16 * 128] = 0x20
+    vdp.vram[23 * 128] = 0x30
+    buf = _active(vdp)
+    assert buf[8 * 256] == 1    # screen 8-15 show VRAM 0-7
+    assert buf[15 * 256] == 7
+    assert buf[16 * 256] == 2   # screen 16-23 show VRAM 16-23
+    assert buf[23 * 256] == 3
+
+
+def test_r2_0x0f_folds_the_screen_at_line_128() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[2] = 0x0F
+    vdp.vram[2 * 128] = 0x30
+    vdp.vram[130 * 128] = 0xE0  # decoy
+    buf = _active(vdp)
+    assert buf[130 * 256] == 3
+
+
+def test_r2_line_mask_applies_after_vertical_scroll() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[2] = 0x1E
+    vdp.regs[23] = 8
+    vdp.vram[0] = 0x40
+    vdp.vram[8 * 128] = 0xF0  # decoy: the scrolled, unmasked row
+    buf = _active(vdp)
+    assert buf[0] == 4
+
+
+def test_r2_line_mask_keeps_the_page_in_g7() -> None:
+    vdp = V9938()
+    _set_screen8(vdp)
+    vdp.regs[2] = 0x37  # page 1 (bit 5), bit 3 clear: line bit 6 masked
+    vdp.vram[0x10000 + 6 * 256] = 0x42
+    vdp.vram[0x10000 + 70 * 256] = 0xFF  # decoy: the unmasked row
+    vdp.vram[6 * 256] = 0x11             # decoy: page 0
+    buf = _active(vdp)
+    assert buf[70 * 256] == 0x42
+
+
+def test_r2_line_mask_applies_in_g5() -> None:
+    vdp = V9938()
+    _set_screen6(vdp)
+    vdp.regs[2] = 0x1E
+    vdp.vram[1 * 128] = 0x40   # pixel 0 = 1
+    vdp.vram[9 * 128] = 0xC0   # decoy: pixel 0 = 3
+    buf = _active(vdp)
+    assert buf[9 * 512] == 1
+
+
+def test_r2_line_mask_applies_in_g6() -> None:
+    vdp = V9938()
+    _set_screen7(vdp)
+    vdp.regs[2] = 0x1E
+    vdp.vram[1 * 256] = 0x50
+    vdp.vram[9 * 256] = 0xA0   # decoy
+    buf = _active(vdp)
+    assert buf[9 * 512] == 5

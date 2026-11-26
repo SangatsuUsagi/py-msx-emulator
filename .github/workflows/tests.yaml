@@ -8,6 +8,11 @@ on:
     branches: ["**"]
   pull_request:
 
+# A new push to a ref cancels the run still in progress for it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -16,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m ruff check .
 
@@ -26,12 +33,18 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
       # scripts/ is not in the GitHub repository.
       - run: python -m mypy msx host frontend tools
 
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
     env:
       SDL_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
@@ -39,20 +52,36 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
       - name: Install libSDL2
         run: |
           sudo apt-get update
           sudo apt-get install -y libsdl2-2.0-0
       - run: python -m pip install -r requirements-dev.txt
+      # The downloads below, keyed by their SHA-256 values, so a run does not
+      # depend on the download sites. A file goes into the cache only after
+      # its check.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/msx-ci-downloads
+          key: downloads-c585a2f4-57a3be2f-74d74d87-359115f0-5bd3d15a
       # C-BIOS (BSD license) is the only redistributable system ROM.
       - name: Fetch C-BIOS 0.29a
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cbios.zip" \
-            "https://sourceforge.net/projects/cbios/files/cbios/0.29/cbios-0.29a.zip/download"
-          echo "c585a2f4a10b397e460a95043d59ac79cf4442fbb45a6e14a1e27ef9febaed73  $RUNNER_TEMP/cbios.zip" \
+          D="$HOME/.cache/msx-ci-downloads"
+          mkdir -p "$D"
+          if [ ! -f "$D/cbios-0.29a.zip" ]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/cbios.zip" \
+              "https://sourceforge.net/projects/cbios/files/cbios/0.29/cbios-0.29a.zip/download"
+            echo "c585a2f4a10b397e460a95043d59ac79cf4442fbb45a6e14a1e27ef9febaed73  $RUNNER_TEMP/cbios.zip" \
+              | sha256sum -c -
+            mv "$RUNNER_TEMP/cbios.zip" "$D/cbios-0.29a.zip"
+          fi
+          echo "c585a2f4a10b397e460a95043d59ac79cf4442fbb45a6e14a1e27ef9febaed73  $D/cbios-0.29a.zip" \
             | sha256sum -c -
-          python -m zipfile -e "$RUNNER_TEMP/cbios.zip" "$RUNNER_TEMP/cbios"
+          python -m zipfile -e "$D/cbios-0.29a.zip" "$RUNNER_TEMP/cbios"
           mkdir -p roms/cbios
           cp "$RUNNER_TEMP"/cbios/cbios-0.29a/roms/*.rom roms/cbios/
       # Open-licensed golden test media, as tools/README_tools.md describes.
@@ -60,16 +89,22 @@ jobs:
       # skip here.
       - name: Fetch golden test media
         run: |
-          mkdir -p tests/media
-          cd tests/media
-          curl -fsSL --retry 3 -O \
-            https://github.com/h1romas4/noborunoca/releases/download/v1.0.2/noborunoca.rom
-          curl -fsSL --retry 3 -O \
-            https://github.com/jhonnaker1/commodore-uno/releases/download/v1.0.5/uno-msx2.rom
+          D="$HOME/.cache/msx-ci-downloads"
+          mkdir -p "$D" tests/media
           BASE=https://raw.githubusercontent.com/martin-rizzo/MSX-10Liners/0d7d72ca0fc2184b612e068e93837b27556f4ed7/05_FREEBALL
-          curl -fsSL --retry 3 -O "$BASE/FREEBALL.DSK"
-          curl -fsSL --retry 3 -O "$BASE/FREEBALL.BAS"
-          cd ../..
+          while read -r sum name url; do
+            if [ ! -f "$D/$name" ]; then
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name" "$url"
+              echo "$sum  $RUNNER_TEMP/$name" | sha256sum -c -
+              mv "$RUNNER_TEMP/$name" "$D/$name"
+            fi
+            cp "$D/$name" tests/media/
+          done <<EOF
+          57a3be2fe5c3190daa3e69cf23cd262cdc8af98c60993ea941d43c815cbb25f6 noborunoca.rom https://github.com/h1romas4/noborunoca/releases/download/v1.0.2/noborunoca.rom
+          74d74d8720e623a7b8aadce8e0b0c9094f8a2162339a8e7c677c7732f673ddb8 uno-msx2.rom https://github.com/jhonnaker1/commodore-uno/releases/download/v1.0.5/uno-msx2.rom
+          359115f0bf475a172d7815d53a23ee447bd2f4c38e0ebc0b93116566642bdbcf FREEBALL.DSK $BASE/FREEBALL.DSK
+          5bd3d15aeecc034f8d911bab166e138c8b3e085e1ae8c4dadbd32657cb2933ef FREEBALL.BAS $BASE/FREEBALL.BAS
+          EOF
           python tools/bas2wav.py tests/media/FREEBALL.BAS "$RUNNER_TEMP/FREEBALL.wav"
           python tools/wav2cas.py "$RUNNER_TEMP/FREEBALL.wav" tests/media/FREEBALL.cas
           sha256sum -c - <<'EOF'
@@ -80,3 +115,22 @@ jobs:
           6fb1112f51e6013538c9686fda7811ab11563c43f76d4084dbfd591a20a6d20d  tests/media/FREEBALL.cas
           EOF
       - run: python -m pytest -n auto -rs --durations=15
+      # The golden cases again on PyPy, with the runtime dependencies only,
+      # once per run.
+      - name: Set up PyPy 3.10
+        if: matrix.python-version == '3.10'
+        uses: actions/setup-python@v7
+        with:
+          python-version: pypy3.10
+          cache: pip
+          cache-dependency-path: requirements.txt
+      # Pillow has no PyPy 3.10 wheel (Pillow 13 needs Python 3.11), so pip
+      # builds Pillow 12 from source, which needs the jpeg and zlib headers.
+      - name: Install the runtime dependencies on PyPy
+        if: matrix.python-version == '3.10'
+        run: |
+          sudo apt-get install -y libjpeg-dev zlib1g-dev
+          python -m pip install -r requirements.txt
+      - name: Golden cases on PyPy
+        if: matrix.python-version == '3.10'
+        run: python tools/golden_state.py

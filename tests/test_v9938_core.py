@@ -347,17 +347,16 @@ def test_port_99_17bit_address_via_r14() -> None:
 def test_status_read_returns_current_status() -> None:
     vdp = V9938()
     vdp.status = 0xA5
-    # The returned byte keeps the current F/5S/C bits and OR-s the idle
-    # last-sprite number (0x1F) into bits 4-0 (the stored bits are cleared
-    # by the read; see test_status_read_clears_f_5s_and_c).
-    assert vdp.read_port(0x99) == 0xBF  # (0xA5 & 0xE0) | 0x1F
+    # The returned byte is the stored S#0, bits 4-0 included (the F/5S/C
+    # bits are cleared by the read; see test_status_read_clears_f_5s_and_c).
+    assert vdp.read_port(0x99) == 0xA5
 
 
 def test_status_read_clears_f_flag() -> None:
     vdp = V9938()
     vdp.status = 0x80
     result = vdp.read_port(0x99)
-    assert result == 0x9F  # F set + idle last-sprite number (0x1F)
+    assert result == 0x80  # F set, stored bits 4-0 (0)
     assert vdp.status & 0x80 == 0
 
 
@@ -368,16 +367,6 @@ def test_status_read_clears_f_5s_and_c() -> None:
     vdp.status = 0xFF
     vdp.read_port(0x99)
     assert vdp.status == 0x1F  # F, 5S and C cleared; low sprite-number bits kept
-
-
-def test_status_s0_reports_idle_sprite_number() -> None:
-    # Real V9938 S#0 bits 4-0 hold the 5th/last sprite number; the idle value is
-    # 31 (0x1F). MSX2 C-BIOS cartridge boot reads S#0 and feeds it into its
-    # cartridge-scan loop counter, so reporting 0 there stalls boot (e.g.
-    # a Konami SCC MegaROM title hangs on "Init ROM Slot").
-    vdp = V9938()
-    vdp.status = 0x00
-    assert vdp.read_port(0x99) & 0x1F == 0x1F
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +636,15 @@ def test_display_width_256_for_screen8() -> None:
     assert vdp.display_width == 256
 
 
+def test_display_width_256_with_m5_m4_and_m1() -> None:
+    """vdp-v9938 "display_width is 256 with M5, M4 and M1 set": the TEXT2
+    test excludes M5 (real HB-F1XD R0UNDEF.BAS)."""
+    vdp = V9938()
+    vdp.regs[0] = 0x0C  # M5+M4, no M3
+    vdp.regs[1] = 0x10  # M1
+    assert vdp.display_width == 256
+
+
 # ---------------------------------------------------------------------------
 # even_odd_enabled_of (R#9 EO)
 # ---------------------------------------------------------------------------
@@ -774,7 +772,7 @@ def test_reset_restores_registers_status_palette_and_address_state() -> None:
     power_on[21] = 0x3B                # colour-burst presets (V9938 data book)
     power_on[22] = 0x05
     assert vdp.regs == power_on
-    assert vdp.status == 0
+    assert vdp.status == 0x1F  # S#0 power-on value: sprite number 31
     assert vdp.palette == list(_MSX2_DEFAULT_PALETTE)
     assert vdp.addr == 0
     assert vdp.latch is None

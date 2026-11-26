@@ -489,9 +489,11 @@ def _assert_command_invariants(vdp: V9938) -> None:
     # BlockCommandsAreTimed: a CPU transfer is never on the CE countdown
     if vdp._cmd_active and vdp._cmd_code in (0xB, 0xF):
         assert vdp._cmd_remaining == 0
-        # TransferCursorInsideRectangle
+        # TransferCursorInsideRectangle: the cursor is inside the current
+        # line, and at least that line is left (_cmd_ny counts the lines
+        # left, taken from the live DY and NY at each line end).
         assert 0 <= vdp._cmd_x < vdp._cmd_nx
-        assert 0 <= vdp._cmd_y < vdp._cmd_ny
+        assert vdp._cmd_ny >= 1
         # CoordinateRegistersInRange, for the coordinates the engine retained
         assert 0 <= vdp._cmd_dx <= 511
         assert 0 <= vdp._cmd_dy <= 1023
@@ -704,10 +706,19 @@ def test_nx_is_ten_bits() -> None:
 # ---------------------------------------------------------------------------
 
 def test_commands_do_nothing_outside_the_bitmap_modes() -> None:
+    # vdp-command-engine "Dispatch in TEXT1": LMMC is not measured outside
+    # GRAPHIC 4-7 and ends at once.
     vdp = _make_vdp(r0=0x00, r1=0x70)  # TEXT1
-    vdp.vram[0] = 0xAB
-    _dispatch(vdp, cmd_code=0xD, sx=0, sy=0, dx=0, dy=4, nx=8, ny=2)  # HMMM
-    assert not any(vdp.vram[1:])
+    _dispatch(vdp, cmd_code=0xB, dx=0, dy=4, nx=8, ny=2, clr=0xFF)  # LMMC
+    assert not any(vdp.vram)
+    assert vdp._status2 & _CE == 0
+
+
+@pytest.mark.parametrize("cmd_code", [0x4, 0x6, 0xA, 0xB, 0xF])
+def test_unmeasured_commands_end_at_once_outside_the_bitmap_modes(cmd_code: int) -> None:
+    vdp = _make_vdp(r0=0x00, r1=0x60)  # GRAPHIC 1
+    _dispatch(vdp, cmd_code=cmd_code, dy=0, nx=8, ny=2, clr=0xFF)
+    assert not any(vdp.vram)
     assert vdp._status2 & _CE == 0
 
 
@@ -768,11 +779,101 @@ def test_hmmv_outside_in_text2_does_the_same() -> None:
     assert _written(vdp) == {0x000FF: 0xA5, 0x001FF: 0xA5}
 
 
-def test_lmmv_outside_still_writes_nothing() -> None:
+def test_hmmv_outside_dy_256_starts_in_the_second_bank() -> None:
+    vdp = _hmmv_outside(dy=256, nx=16, ny=1)
+    assert _written(vdp) == {0x080FF: 0xA5}
+
+
+# ---------------------------------------------------------------------------
+# Dot and byte commands outside the bitmap modes (real SONY HB-F1XD,
+# CMDSCAN4/CMDSCAN5)
+# ---------------------------------------------------------------------------
+
+_LMMV = 0x8
+_LOG_AND, _LOG_OR, _LOG_XOR, _LOG_NOT, _LOG_TIMP = 1, 2, 3, 4, 8
+
+
+def _outside(cmd_code: int, old: int = 0, **kwargs: int) -> V9938:
     vdp = _make_vdp(r0=_GRAPHIC1[0], r1=_GRAPHIC1[1])
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=1, ny=1, clr=0xFF)
+    vdp.vram[0x000FF] = old
+    _dispatch(vdp, cmd_code=cmd_code, **kwargs)
+    return vdp
+
+
+@pytest.mark.parametrize(("clr", "expected"), [(0x01, 0x40), (0x03, 0xC0), (0x0F, 0xC0)])
+def test_lmmv_outside_writes_the_shaped_colour_in_bits_7_4(clr: int, expected: int) -> None:
+    vdp = _outside(_LMMV, dy=0, ny=1, clr=clr)
+    assert _written(vdp) == {0x000FF: expected}
+
+
+def test_lmmv_outside_keeps_bits_3_0() -> None:
+    vdp = _outside(_LMMV, old=0x0F, dy=0, ny=1, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xCF}
+
+
+def test_lmmv_outside_clr_0_clears_bits_7_4() -> None:
+    vdp = _outside(_LMMV, old=0xFF, dy=0, ny=1, clr=0x00)
+    assert _written(vdp) == {0x000FF: 0x0F}
+
+
+@pytest.mark.parametrize(("log", "clr", "old", "expected"), [
+    (_LOG_XOR, 0xFF, 0xFF, 0x3F),
+    (_LOG_AND, 0x01, 0xFF, 0x4F),
+    (_LOG_OR, 0x01, 0x30, 0x70),
+    (_LOG_NOT, 0x00, 0x00, 0xF0),
+    (_LOG_TIMP, 0x00, 0xFF, 0xFF),
+])
+def test_lmmv_outside_logical_operations(log: int, clr: int, old: int, expected: int) -> None:
+    vdp = _outside(_LMMV, old=old, dy=0, ny=1, clr=clr, log=log)
+    assert vdp.vram[0x000FF] == expected
+
+
+def test_lmmv_outside_source_dot_0_is_transparent() -> None:
+    vdp = _outside(_LMMV, old=0xFF, dy=0, ny=1, clr=0x04, log=_LOG_TIMP)
+    assert _written(vdp) == {0x000FF: 0xFF}
+
+
+def test_lmmv_outside_writes_once_per_line() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=2, clr=0xFF, log=_LOG_XOR)
     assert _written(vdp) == {}
-    assert vdp._status2 & _CE == 0
+
+
+@pytest.mark.parametrize("dx", [0, 1, 300])
+def test_lmmv_outside_four_lines_and_dx(dx: int) -> None:
+    vdp = _outside(_LMMV, dx=dx, dy=0, ny=4, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xC0, 0x001FF: 0xC0}
+
+
+def test_lmmv_outside_with_ny_0_covers_1024_lines() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=0, clr=0xFF)
+    assert _written(vdp) == {(block << 8) | 0xFF: 0xC0 for block in range(512)}
+
+
+def test_pset_outside_writes_one_dot() -> None:
+    vdp = _outside(0x5, dx=5, dy=2, clr=0xFF)
+    assert _written(vdp) == {0x001FF: 0xC0}
+
+
+def test_lmmm_outside_copies_a_dot() -> None:
+    vdp = _outside(0x9, old=0xFF, sx=0, sy=0, dx=0, dy=2, nx=1, ny=1)
+    assert _written(vdp) == {0x000FF: 0xFF, 0x001FF: 0xC0}
+
+
+@pytest.mark.parametrize("cmd_code", [0xD, 0xE])  # HMMM, YMMM
+def test_byte_copies_outside_copy_one_byte(cmd_code: int) -> None:
+    vdp = _outside(cmd_code, old=0xA5, sy=0, dx=0, dy=2, nx=1, ny=1)
+    assert _written(vdp) == {0x000FF: 0xA5, 0x001FF: 0xA5}
+
+
+def test_line_outside_writes_one_dot_per_step() -> None:
+    vdp = _outside(0x7, dx=0, dy=0, nx=4, ny=4, clr=0xFF)
+    assert _written(vdp) == {0x000FF: 0xC0, 0x001FF: 0xC0, 0x002FF: 0xC0}
+
+
+def test_lmmv_outside_ce_time() -> None:
+    vdp = _outside(_LMMV, dy=0, ny=4, clr=0xFF)
+    assert vdp._status2 & _CE
+    assert vdp._cmd_remaining == 4 * _LMMV_COST16[vdp._line_kind] // 16
 
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
@@ -950,3 +1051,248 @@ def test_write_only_ports_read_as_ones() -> None:
 # GRAPHIC 6/7 planar VRAM interleave is not modelled, but the linear address
 # model is applied consistently across the command engine, the renderer and
 # port 0x98, so no software-visible behaviour differs.
+
+
+# ---------------------------------------------------------------------------
+# Command register write-back and live re-reads (openspec vdp-command-engine
+# "Commands write SY, DY and NY back" and "CPU transfers read the command
+# registers for every dot"; real SONY HB-F1XD, CMDREG.BAS 2026-11-25)
+# ---------------------------------------------------------------------------
+
+def _reg10(vdp: V9938, lo: int) -> int:
+    """R#32+lo / R#33+lo as a 10-bit value."""
+    return vdp.cmd_regs[lo] | ((vdp.cmd_regs[lo + 1] & 0x03) << 8)
+
+
+def _g4_dot(vdp: V9938, x: int, y: int) -> int:
+    byte = vdp.vram[(y * 128 + x // 2) & 0x1FFFF]
+    return byte >> 4 if x % 2 == 0 else byte & 0x0F
+
+
+def _g4_row(vdp: V9938, x: int, y: int, count: int) -> list[int]:
+    return [_g4_dot(vdp, x + i, y) for i in range(count)]
+
+
+_SY, _DX, _DY, _NX, _NY = 2, 4, 6, 8, 10
+
+
+def test_lmmv_moves_dy_and_clears_ny() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x8, dx=16, dy=20, nx=32, ny=10, clr=0xF)
+    assert _reg10(vdp, _DY) == 30
+    assert _reg10(vdp, _NY) == 0
+    assert _reg10(vdp, _DX) == 16
+    assert _reg10(vdp, _NX) == 32
+
+
+def test_repeated_lmmv_continues_below_the_first_one() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x8, dx=16, dy=20, nx=32, ny=10, clr=0xF)
+    vdp.tick(1_000_000)
+    _write_reg(vdp, 44, 7)
+    _write_reg(vdp, 46, 0x80)
+    # NY 0 = 1024 lines from DY 30, wrapping round VRAM.
+    assert [_g4_dot(vdp, 16, y) for y in (20, 29, 30, 39, 211)] == [7, 7, 7, 7, 7]
+
+
+def test_repeated_lmmm_continues_from_the_moved_sy_and_dy() -> None:
+    vdp = _make_vdp()
+    for y in range(100, 108):
+        for x in range(200, 208, 2):
+            vdp.vram[y * 128 + x // 2] = 0x33 if y < 104 else 0x55
+    _dispatch(vdp, 0x9, sx=200, sy=100, dx=64, dy=20, nx=8, ny=4)
+    assert (_reg10(vdp, _SY), _reg10(vdp, _DY), _reg10(vdp, _NY)) == (104, 24, 0)
+    vdp.tick(1_000_000)
+    _write_reg(vdp, 46, 0x90)
+    assert [_g4_dot(vdp, 64, y) for y in (20, 23, 24, 27)] == [3, 3, 5, 5]
+
+
+def test_upward_command_clipped_at_the_top() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xC, dx=0, dy=5, nx=4, ny=10, arg=_ARG_DIY, clr=0xFF)
+    assert _reg10(vdp, _DY) == 0x3FF
+    assert _reg10(vdp, _NY) == 4
+
+
+@pytest.mark.parametrize("cmd_code", [0xD, 0xE])
+def test_hmmm_and_ymmm_move_sy_and_dy(cmd_code: int) -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, cmd_code, sx=0, sy=50, dx=0, dy=10, nx=4, ny=4)
+    assert (_reg10(vdp, _SY), _reg10(vdp, _DY), _reg10(vdp, _NY)) == (54, 14, 0)
+
+
+def test_line_leaves_dy_at_its_last_y() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0x7, dx=10, dy=10, nx=4, ny=4, clr=0xF)
+    assert [_g4_dot(vdp, 10 + i, 10 + i) for i in range(5)] == [0xF] * 5
+    assert _reg10(vdp, _DY) == 14
+    assert _reg10(vdp, _NY) == 4
+
+
+def test_lmcm_moves_sy_and_decrements_ny() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xA, sx=0, sy=40, nx=2, ny=2)
+    for _ in range(4):
+        _read_status(vdp, 7)
+    assert _reg10(vdp, _SY) == 42
+    assert _reg10(vdp, _NY) == 0
+
+
+def _lmmc_with_write(dy: int, reg: int, value: int, dots: int = 8) -> V9938:
+    """LMMC of dots 1..8 to (16, dy), NX 4, NY 2; `reg` = `value` after dot 2."""
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=16, dy=dy, nx=4, ny=2, clr=1)  # CLR 1 is dot 1
+    _write_data(vdp, 2)
+    _write_reg(vdp, reg, value)
+    for dot in range(3, dots + 1):
+        _write_data(vdp, dot)
+    return vdp
+
+
+def test_dx_written_during_lmmc_moves_the_next_line() -> None:
+    vdp = _lmmc_with_write(60, 36, 100)
+    assert _g4_row(vdp, 16, 60, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 61, 4) == [0, 0, 0, 0]
+    assert _g4_row(vdp, 100, 61, 4) == [5, 6, 7, 8]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_nx_written_during_lmmc_shortens_the_next_line() -> None:
+    vdp = _lmmc_with_write(70, 40, 2, dots=6)
+    assert _read_status(vdp, 2) & _CE == 0
+    _write_data(vdp, 7)
+    _write_data(vdp, 8)
+    assert _g4_row(vdp, 16, 70, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 71, 4) == [5, 6, 0, 0]
+
+
+def test_dy_written_during_lmmc_moves_the_next_dot() -> None:
+    vdp = _lmmc_with_write(90, 38, 100)
+    assert _g4_row(vdp, 16, 90, 4) == [1, 2, 0, 0]
+    assert _g4_row(vdp, 16, 91, 4) == [0, 0, 0, 0]
+    assert _g4_row(vdp, 16, 100, 4) == [0, 0, 3, 4]
+    assert _g4_row(vdp, 16, 101, 4) == [5, 6, 7, 8]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dy_written_during_hmmc_moves_the_next_byte() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xF, dx=0, dy=10, nx=4, ny=2, clr=0x11)  # CLR is byte 1
+    _write_reg(vdp, 38, 50)
+    for value in (0x22, 0x33, 0x44):
+        _write_data(vdp, value)
+    assert vdp.vram[10 * 128] == 0x11
+    assert vdp.vram[50 * 128 + 1] == 0x22
+    assert vdp.vram[51 * 128:51 * 128 + 2] == bytes([0x33, 0x44])
+    assert vdp.vram[10 * 128 + 1] == 0x00
+
+
+def test_sy_written_during_lmcm_moves_the_next_dot_read() -> None:
+    vdp = _make_vdp()
+    vdp.vram[20 * 128] = 0x50  # dot (0, 20) = 5
+    vdp.vram[30 * 128] = 0x09  # dot (1, 30) = 9
+    _dispatch(vdp, 0xA, sx=0, sy=20, nx=2, ny=1)
+    _write_reg(vdp, 34, 30)
+    assert _read_status(vdp, 7) == 5
+    assert _read_status(vdp, 7) == 9
+
+
+# ---------------------------------------------------------------------------
+# The transfer latch (openspec vdp-command-engine "S#7 reads and R#44 writes
+# set the transfer latch"; real SONY HB-F1XD, CMDLATCH.BAS 2026-11-25)
+# ---------------------------------------------------------------------------
+
+_TR = 0x80
+
+
+def _dispatch_without_clr(vdp: V9938, cmd_code: int, dx: int, dy: int,
+                          nx: int, ny: int) -> None:
+    """Load R#32-R#43, then R#45 = 0 and R#46: R#44 is not written."""
+    _write_reg(vdp, 17, 32)
+    for val in (0, 0, 0, 0, dx & 0xFF, dx >> 8, dy & 0xFF, dy >> 8,
+                nx & 0xFF, nx >> 8, ny & 0xFF, ny >> 8):
+        vdp.write_port(0x9B, val)
+    _write_reg(vdp, 17, 45)
+    vdp.write_port(0x9B, 0)
+    vdp.write_port(0x9B, (cmd_code & 0xF) << 4)
+
+
+def _empty_latch(vdp: V9938) -> None:
+    """A one-dot LMMC with CLR 9 at (255, 150) consumes the latch."""
+    _dispatch(vdp, 0xB, dx=255, dy=150, nx=1, ny=1, clr=9)
+    assert vdp._cmd_transfer is False
+
+
+def test_s7_read_before_an_lmmc_makes_clr_the_first_dot() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _read_status(vdp, 7)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=121, nx=4, ny=1)
+    for dot in (1, 2, 3, 4):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 16, 121, 4) == [9, 1, 2, 3]
+
+
+def test_s7_read_during_an_lmmc_makes_clr_the_next_dot() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=122, nx=4, ny=1)
+    _write_data(vdp, 1)
+    _write_data(vdp, 2)
+    _read_status(vdp, 7)
+    _write_data(vdp, 3)
+    _write_data(vdp, 4)
+    assert _g4_row(vdp, 16, 122, 4) == [1, 2, 2, 3]
+
+
+def test_lmmc_without_an_s7_read_takes_the_written_dots() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xB, dx=16, dy=120, nx=4, ny=1)
+    for dot in (1, 2, 3, 4):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 16, 120, 4) == [1, 2, 3, 4]
+
+
+def test_s7_read_during_an_hmmc_makes_clr_the_next_byte() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)
+    _dispatch_without_clr(vdp, 0xF, dx=0, dy=10, nx=4, ny=1)
+    _write_data(vdp, 0x12)
+    _read_status(vdp, 7)
+    assert vdp.vram[10 * 128:10 * 128 + 2] == bytes([0x12, 0x12])
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_r44_write_during_an_lmcm_is_replaced_by_the_next_dot() -> None:
+    vdp = _make_vdp()
+    vdp.vram[130 * 128] = 0x12
+    vdp.vram[130 * 128 + 1] = 0x34
+    _dispatch(vdp, 0xA, sx=0, sy=130, nx=4, ny=1)
+    reads = [_read_status(vdp, 7)]
+    _write_reg(vdp, 44, 0x0E)
+    reads += [_read_status(vdp, 7) for _ in range(3)]
+    assert reads == [1, 3, 4, 4]
+
+
+def test_an_lmcm_dispatch_empties_the_latch() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xA, sx=0, sy=0, nx=4, ny=1, clr=5)  # R#44 written first
+    assert vdp._cmd_transfer is False
+
+
+def test_s7_read_during_a_timed_command_only_sets_the_latch() -> None:
+    vdp = _make_vdp()
+    _empty_latch(vdp)  # CLR 9, latch empty
+    _dispatch_without_clr(vdp, 0x8, dx=0, dy=0, nx=64, ny=64)  # LMMV
+    status = _read_status(vdp, 2)
+    assert status & _CE
+    vram = bytes(vdp.vram)
+    _read_status(vdp, 7)
+    assert _read_status(vdp, 2) & (_TR | _CE) == status & (_TR | _CE)
+    assert bytes(vdp.vram) == vram
+    vdp.tick(10_000_000)
+    assert _read_status(vdp, 2) & _CE == 0
+    _dispatch_without_clr(vdp, 0xB, dx=100, dy=100, nx=2, ny=1)
+    _write_data(vdp, 1)
+    assert _g4_row(vdp, 100, 100, 2) == [9, 1]

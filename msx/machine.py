@@ -1203,46 +1203,59 @@ class Machine:
         line_cycles = 0
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            while total < line_end:
-                pc = cpu.registers.PC
-                if pc == self._resume_skip_pc and not step_one:
-                    # First instruction after a stop or a step: run it
-                    # without the breakpoint test.
-                    self._resume_skip_pc = -1
-                elif not step_one and (pc in self._breakpoints or pc == self._temp_breakpoint):
-                    if pc == self._temp_breakpoint:
-                        self._temp_breakpoint = -1
-                    self._enter_break(STOP_BREAKPOINT)
-                    clock.cycle += line_cycles
-                    self._stop_line = line
-                    return total
-                cpu.int_pending = vdp.irq
-                n = cpu_step()
-                total += n
-                if exact:
-                    clock.cycle += n
-                else:
-                    line_cycles += n
-                if vdp9938 is not None:
-                    # Full tick() (command-timer decrement + _line_cycle) only
-                    # while a command is actually running -- see _run_lines_fast's
-                    # own comment on this same optimization for the rationale.
-                    if vdp9938._cmd_active:
-                        vdp9938.tick(n)
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
+            seg_end = line_end
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
+            while True:
+                while total < seg_end:
+                    pc = cpu.registers.PC
+                    if pc == self._resume_skip_pc and not step_one:
+                        # First instruction after a stop or a step: run it
+                        # without the breakpoint test.
+                        self._resume_skip_pc = -1
+                    elif not step_one and (pc in self._breakpoints or pc == self._temp_breakpoint):
+                        if pc == self._temp_breakpoint:
+                            self._temp_breakpoint = -1
+                        self._enter_break(STOP_BREAKPOINT)
+                        clock.cycle += line_cycles
+                        self._stop_line = line
+                        return total
+                    cpu.int_pending = vdp.irq
+                    n = cpu_step()
+                    total += n
+                    if exact:
+                        clock.cycle += n
                     else:
-                        vdp9938._line_cycle += n
-                if step_one:
-                    # step(): one instruction, then return like a stop.
-                    self._step_cycles = n
-                    self._stop_pending = True
-                elif post_checks and self._post_step_break():
-                    self._enter_break(STOP_BREAKPOINT)
-                if self._stop_pending:
-                    # A watchpoint (or post-step condition) stopped this
-                    # instruction; return at the boundary.
-                    clock.cycle += line_cycles
-                    self._stop_line = line
-                    return total
+                        line_cycles += n
+                    if vdp9938 is not None:
+                        # Full tick() (command-timer decrement + _line_cycle) only
+                        # while a command is actually running -- see _run_lines_fast's
+                        # own comment on this same optimization for the rationale.
+                        if vdp9938._cmd_active:
+                            vdp9938.tick(n)
+                        else:
+                            vdp9938._line_cycle += n
+                    if step_one:
+                        # step(): one instruction, then return like a stop.
+                        self._step_cycles = n
+                        self._stop_pending = True
+                    elif post_checks and self._post_step_break():
+                        self._enter_break(STOP_BREAKPOINT)
+                    if self._stop_pending:
+                        # A watchpoint (or post-step condition) stopped this
+                        # instruction; return at the boundary.
+                        clock.cycle += line_cycles
+                        self._stop_line = line
+                        return total
+                if not hscan_due or vdp9938 is None:
+                    break
+                hscan_due = False
+                vdp9938.hscan(line)
+                seg_end = line_end
             clock.cycle += line_cycles
             line_cycles = 0
             if vdp9938 is not None:
@@ -1275,70 +1288,83 @@ class Machine:
             for line in range(first_line, end_line):
                 line_end = (line + 1) * cpf // lpf
                 line_cycles = 0
-                while total < line_end:
-                    cpu.int_pending = vdp9938.irq
-                    # HALT-spin (EI; HALT waiting for VBlank/line IRQ) and
-                    # JR $ idle loops are the most common execution pattern
-                    # in MSX software (HALT-spin alone measured ~74% of all
-                    # step() calls on a representative title), so batch
-                    # their per-instruction stepping when it's provably
-                    # safe: would_accept_interrupt is the exact condition
-                    # step() itself checks (KEEP IN SYNC with z80.py's
-                    # Z80.step(), the `if self.int_pending and self.iff1 and
-                    # not self.ei_pending:` line) before its halted branch,
-                    # which never mutates any of nmi_pending/int_pending/
-                    # iff1/ei_pending/halted -- so none of them can flip
-                    # partway through a batch. The remaining clause is "no
-                    # VDP command is running": with a command active,
-                    # tick() must advance the command timer (CE and TR)
-                    # after each instruction, which a batch does not do, so
-                    # batching is skipped and the normal per-instruction
-                    # path (below) still ticks it. See
-                    # openspec cpu-z80 "Batched HALT execution is externally
-                    # transparent" for the full equivalence proof.
-                    # cpu.idle_hint also covers a JR $ (18 FE) idle loop:
-                    # executing it does no port I/O or memory write and
-                    # touches none of those flags either, so the same
-                    # argument holds; step_idle_batch() re-checks the code
-                    # at PC and falls back to one step() if it changed
-                    # (openspec cpu-z80 "Batched JR-to-self execution is
-                    # externally transparent").
-                    # PORT-NOTE: this condition is written out here, in the
-                    #   TMS9918A branch below, in _run_lines_exact and
-                    #   (negated) in Z80.step().
-                    # Rust equivalent: one #[inline] fn can_batch_idle(&self)
-                    #   on Z80 (idle_hint && !nmi_pending && !(int_pending &&
-                    #   iff1 && !ei_pending)), plus `&& !cmd_active` here.
-                    # C++ equivalent: an inline member function, same body.
-                    # Kept as-is here because: a method call per
-                    #   instruction costs CPython more than the inline test.
-                    would_accept_interrupt = (
-                        cpu.int_pending and cpu.iff1 and not cpu.ei_pending
-                    )
-                    if (
-                        cpu.idle_hint
-                        and not cpu.nmi_pending
-                        and not would_accept_interrupt
-                        and not vdp9938._cmd_active
-                    ):
-                        n = cpu.step_idle_batch(line_end - total)
-                    else:
-                        n = cpu_step()
-                    total += n
-                    line_cycles += n
-                    # Full tick() (command-timer decrement + _line_cycle) only
-                    # while a command is actually running: _cmd_active is False
-                    # for most of a game's runtime, and tick()'s per-instruction
-                    # call overhead (profiled at roughly Z80.step()'s own
-                    # self-time) is otherwise paid for two branches that would
-                    # both be no-ops anyway. _line_cycle (the S#2 horizontal-
-                    # retrace input) still needs updating every instruction
-                    # regardless, via the direct increment below -- see
-                    # openspec vdp-command-engine for the full rationale.
-                    if vdp9938._cmd_active:
-                        vdp9938.tick(n)
-                    else:
-                        vdp9938._line_cycle += n
+                # V9938: a line that matches the line-interrupt compare runs in two
+                # parts, with hscan at the HR start between them (cycles_to_hscan).
+                seg_end = line_end
+                to_hscan = vdp9938.cycles_to_hscan(line)
+                hscan_due = to_hscan >= 0
+                if hscan_due and total + to_hscan < line_end:
+                    seg_end = total + to_hscan
+                while True:
+                    while total < seg_end:
+                        cpu.int_pending = vdp9938.irq
+                        # HALT-spin (EI; HALT waiting for VBlank/line IRQ) and
+                        # JR $ idle loops are the most common execution pattern
+                        # in MSX software (HALT-spin alone measured ~74% of all
+                        # step() calls on a representative title), so batch
+                        # their per-instruction stepping when it's provably
+                        # safe: would_accept_interrupt is the exact condition
+                        # step() itself checks (KEEP IN SYNC with z80.py's
+                        # Z80.step(), the `if self.int_pending and self.iff1 and
+                        # not self.ei_pending:` line) before its halted branch,
+                        # which never mutates any of nmi_pending/int_pending/
+                        # iff1/ei_pending/halted -- so none of them can flip
+                        # partway through a batch. The remaining clause is "no
+                        # VDP command is running": with a command active,
+                        # tick() must advance the command timer (CE and TR)
+                        # after each instruction, which a batch does not do, so
+                        # batching is skipped and the normal per-instruction
+                        # path (below) still ticks it. See
+                        # openspec cpu-z80 "Batched HALT execution is externally
+                        # transparent" for the full equivalence proof.
+                        # cpu.idle_hint also covers a JR $ (18 FE) idle loop:
+                        # executing it does no port I/O or memory write and
+                        # touches none of those flags either, so the same
+                        # argument holds; step_idle_batch() re-checks the code
+                        # at PC and falls back to one step() if it changed
+                        # (openspec cpu-z80 "Batched JR-to-self execution is
+                        # externally transparent").
+                        # PORT-NOTE: this condition is written out here, in the
+                        #   TMS9918A branch below, in _run_lines_exact and
+                        #   (negated) in Z80.step().
+                        # Rust equivalent: one #[inline] fn can_batch_idle(&self)
+                        #   on Z80 (idle_hint && !nmi_pending && !(int_pending &&
+                        #   iff1 && !ei_pending)), plus `&& !cmd_active` here.
+                        # C++ equivalent: an inline member function, same body.
+                        # Kept as-is here because: a method call per
+                        #   instruction costs CPython more than the inline test.
+                        would_accept_interrupt = (
+                            cpu.int_pending and cpu.iff1 and not cpu.ei_pending
+                        )
+                        if (
+                            cpu.idle_hint
+                            and not cpu.nmi_pending
+                            and not would_accept_interrupt
+                            and not vdp9938._cmd_active
+                        ):
+                            n = cpu.step_idle_batch(seg_end - total)
+                        else:
+                            n = cpu_step()
+                        total += n
+                        line_cycles += n
+                        # Full tick() (command-timer decrement + _line_cycle) only
+                        # while a command is actually running: _cmd_active is False
+                        # for most of a game's runtime, and tick()'s per-instruction
+                        # call overhead (profiled at roughly Z80.step()'s own
+                        # self-time) is otherwise paid for two branches that would
+                        # both be no-ops anyway. _line_cycle (the S#2 horizontal-
+                        # retrace input) still needs updating every instruction
+                        # regardless, via the direct increment below -- see
+                        # openspec vdp-command-engine for the full rationale.
+                        if vdp9938._cmd_active:
+                            vdp9938.tick(n)
+                        else:
+                            vdp9938._line_cycle += n
+                    if not hscan_due:
+                        break
+                    hscan_due = False
+                    vdp9938.hscan(line)
+                    seg_end = line_end
                 clock.cycle += line_cycles
                 vdp9938.begin_scanline(line)
         else:
@@ -1386,29 +1412,42 @@ class Machine:
         vdp = self.vdp
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            while total < line_end:
-                cpu.int_pending = vdp.irq
-                # The batching condition of _run_lines_fast's V9938 and
-                # TMS9918A branches and (negated) of Z80.step() (KEEP IN SYNC).
-                would_accept_interrupt = (
-                    cpu.int_pending and cpu.iff1 and not cpu.ei_pending
-                )
-                if (
-                    cpu.idle_hint
-                    and not cpu.nmi_pending
-                    and not would_accept_interrupt
-                    and not (vdp9938 is not None and vdp9938._cmd_active)
-                ):
-                    n = cpu.step_idle_batch(line_end - total)
-                else:
-                    n = cpu_step()
-                total += n
-                clock.cycle += n
-                if vdp9938 is not None:
-                    if vdp9938._cmd_active:
-                        vdp9938.tick(n)
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
+            seg_end = line_end
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
+            while True:
+                while total < seg_end:
+                    cpu.int_pending = vdp.irq
+                    # The batching condition of _run_lines_fast's V9938 and
+                    # TMS9918A branches and (negated) of Z80.step() (KEEP IN SYNC).
+                    would_accept_interrupt = (
+                        cpu.int_pending and cpu.iff1 and not cpu.ei_pending
+                    )
+                    if (
+                        cpu.idle_hint
+                        and not cpu.nmi_pending
+                        and not would_accept_interrupt
+                        and not (vdp9938 is not None and vdp9938._cmd_active)
+                    ):
+                        n = cpu.step_idle_batch(seg_end - total)
                     else:
-                        vdp9938._line_cycle += n
+                        n = cpu_step()
+                    total += n
+                    clock.cycle += n
+                    if vdp9938 is not None:
+                        if vdp9938._cmd_active:
+                            vdp9938.tick(n)
+                        else:
+                            vdp9938._line_cycle += n
+                if not hscan_due or vdp9938 is None:
+                    break
+                hscan_due = False
+                vdp9938.hscan(line)
+                seg_end = line_end
             if vdp9938 is not None:
                 vdp9938.begin_scanline(line)
         return total
@@ -1430,29 +1469,42 @@ class Machine:
         vdp = self.vdp
         for line in range(first_line, end_line):
             line_end = (line + 1) * cpf // lpf
-            while total < line_end:
-                pc = cpu.registers.PC
-                cpu.int_pending = vdp.irq
-                n = cpu_step()
-                total += n
-                clock.cycle += n
-                if vdp9938 is not None:
-                    # Same optimization as _run_lines_fast's own comment.
-                    if vdp9938._cmd_active:
-                        vdp9938.tick(n)
-                    else:
-                        vdp9938._line_cycle += n
-                if not (cpu.halted and cpu.iff1):
-                    if pc == self._last_pc:
-                        # The count stops at the threshold, so it never wraps
-                        # and the hang is recorded once per run of repeats.
-                        if self._pc_repeat < HANG_PC_REPEAT_THRESHOLD:
-                            self._pc_repeat += 1
-                            if self._pc_repeat == HANG_PC_REPEAT_THRESHOLD:
-                                trace.record_hang(TRACE_EVENT_HANG_PC_LOOP, pc)
-                    else:
-                        self._pc_repeat = 0
-                    self._last_pc = pc
+            # V9938: a line that matches the line-interrupt compare runs in two
+            # parts, with hscan at the HR start between them (cycles_to_hscan).
+            seg_end = line_end
+            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
+            hscan_due = to_hscan >= 0
+            if hscan_due and total + to_hscan < line_end:
+                seg_end = total + to_hscan
+            while True:
+                while total < seg_end:
+                    pc = cpu.registers.PC
+                    cpu.int_pending = vdp.irq
+                    n = cpu_step()
+                    total += n
+                    clock.cycle += n
+                    if vdp9938 is not None:
+                        # Same optimization as _run_lines_fast's own comment.
+                        if vdp9938._cmd_active:
+                            vdp9938.tick(n)
+                        else:
+                            vdp9938._line_cycle += n
+                    if not (cpu.halted and cpu.iff1):
+                        if pc == self._last_pc:
+                            # The count stops at the threshold, so it never wraps
+                            # and the hang is recorded once per run of repeats.
+                            if self._pc_repeat < HANG_PC_REPEAT_THRESHOLD:
+                                self._pc_repeat += 1
+                                if self._pc_repeat == HANG_PC_REPEAT_THRESHOLD:
+                                    trace.record_hang(TRACE_EVENT_HANG_PC_LOOP, pc)
+                        else:
+                            self._pc_repeat = 0
+                        self._last_pc = pc
+                if not hscan_due or vdp9938 is None:
+                    break
+                hscan_due = False
+                vdp9938.hscan(line)
+                seg_end = line_end
             if vdp9938 is not None:
                 vdp9938.begin_scanline(line)
 

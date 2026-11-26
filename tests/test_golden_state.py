@@ -232,6 +232,21 @@ def test_a_case_is_self_contained() -> None:
     assert golden.key_matrix(case, 406) == bytes([0xFF] * 11)
 
 
+def test_a_saved_rtc_image_does_not_change_a_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # dev-golden-state "A saved RTC image does not change a case": the
+    # loader finds saves/sram/rtc_<machine>.sram in the working directory.
+    case = _CASES["cbios-msx2-boot"]
+    monkeypatch.chdir(tmp_path)
+    without = [point.as_json() for point in _run_or_skip(case)]
+    sram = tmp_path / "saves" / "sram"
+    sram.mkdir(parents=True)
+    (sram / f"rtc_{case['machine']}.sram").write_bytes(bytes([0x0F] * 52))
+    with_image = [point.as_json() for point in _run_or_skip(case)]
+    assert with_image == without
+
+
 def test_a_case_gives_a_disk_and_a_tape_or_none() -> None:
     # dev-golden-state "A case gives a disk and a tape or none".
     for case in _DATA["cases"]:

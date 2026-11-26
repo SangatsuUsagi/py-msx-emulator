@@ -401,7 +401,7 @@ def test_new_save_uses_format_version_25(saves_dir):
     machine = make_machine_msx2(_ROM, _EXTROM)
     state_path = save_state(machine, _RGB_MSX2, "test")
 
-    assert _load_state_json(state_path)["format_version"] == 25
+    assert _load_state_json(state_path)["format_version"] == 26
 
 
 def test_format_version_23_rejected(saves_dir):

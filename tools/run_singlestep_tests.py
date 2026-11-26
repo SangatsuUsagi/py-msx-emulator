@@ -9,9 +9,9 @@ come from an emulator core (Ares, then fixed), not from real hardware.
 For each case this tool loads the initial state into a Z80 with flat 64 KB
 RAM and no M1 wait state, answers port reads from the case's ``ports``, runs
 one ``step()``, and compares every register, WZ, Q, IFF1/IFF2, IM, the
-EI-pending state, the final RAM, the port transactions and the T-states (the
-number of ``cycles`` entries). It does not compare the per-cycle bus states,
-nor ``p`` (the LD A,I/LD A,R state, not modelled).
+EI-pending state, ``p`` (whether the instruction was LD A,I/LD A,R), the
+final RAM, the port transactions and the T-states (the number of ``cycles``
+entries). It does not compare the per-cycle bus states.
 
 Cases where the core deliberately differs are listed in
 ``singlestep_known_divergences.json`` (next to this file): a failing case of a
@@ -128,6 +128,7 @@ def _setup(case: dict[str, Any]) -> tuple[Z80, bytearray, _Ports]:
     cpu.im = initial["im"]
     cpu.ei_pending = bool(initial["ei"])
     cpu.q_next = initial["q"]  # step() moves q_next into q before the instruction
+    cpu.ld_a_ir_pending = bool(initial["p"])
     return cpu, mem, ports
 
 
@@ -152,6 +153,7 @@ def _differences(
     actual["im"] = cpu.im
     actual["ei"] = int(cpu.ei_pending)
     actual["q"] = cpu.q_next  # the latch the next instruction will see
+    actual["p"] = int(cpu.ld_a_ir_pending)
     bad: list[str] = []
     for key, value in actual.items():
         if final[key] != value:

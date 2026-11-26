@@ -218,9 +218,19 @@ class _RenderStatus:
     collision_x: int
     collision_y: int
     status2: int
+    # 5S and its number may be written this frame: F (as it was before this
+    # frame's vblank) and 5S were both clear when the frame started (TI data
+    # manual Sec. 2.3.3; openMSX SpriteChecker). Taken once, before any band.
+    allow_5s: bool
     # Topmost line on which a sprite overflowed this frame, across all sprite
-    # passes: S#0 bits 4:0 take the overflowing sprite on that line.
+    # passes: S#0 bits 4:0 take the overflowing sprite on that line. They
+    # change only then: the V9938 keeps the number while 5S is clear (real
+    # SONY HB-F1XD, SPR5S2-SPR5S4 2026-11-25), unlike the TMS9918A, which
+    # stores the index where the scan stopped (msx/vdp/renderer.py).
     overflow_line: int = _NO_LINE
+    # The frame latched a collision position (cancels a pending S#5 scan
+    # position: V9938.commit_render_status).
+    collided: bool = False
 
 
 def render_frame(vdp: "V9938", skip_render: bool = False) -> bytearray:
@@ -237,7 +247,8 @@ def render_frame(vdp: "V9938", skip_render: bool = False) -> bytearray:
     caller (Machine.run_frame), not the renderer.
     """
     buf, st = _render(vdp, skip_render)
-    vdp.commit_render_status(st.status, st.collision_x, st.collision_y, st.status2)
+    vdp.commit_render_status(st.status, st.collision_x, st.collision_y, st.status2,
+                             st.collided)
     return buf
 
 
@@ -248,7 +259,8 @@ def render_preview(vdp: "V9938") -> bytearray:
 
 def _render(vdp: "V9938", skip_render: bool) -> tuple[bytearray, _RenderStatus]:
     """Render a frame; return it with the status the render produces."""
-    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2)
+    allow_5s = not vdp._f_before_vblank and not (vdp.status & 0x40)
+    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2, allow_5s)
     if skip_render:
         _render_sprite_status_only(vdp, st)
         return bytearray(0), st
@@ -315,7 +327,8 @@ def _r18_row_offsets(vdp: "V9938", h: int) -> tuple[list[int], int]:
 def _border_pattern(regs: list[int]) -> bytes:
     """Border fill pattern for the mode in `regs`, repeated from dot 0.
 
-    SCREEN 8 (G7) uses the raw R#7 byte as a direct GRB332 colour. SCREEN 6
+    SCREEN 8 (G7, M5+M4+M3) uses the raw R#7 byte as a direct GRB332
+    colour; M5+M4 without M3 is not G7 (openMSX getBorderColors). SCREEN 6
     (G5) alternates two palette indices, R#7 bits 3:2 at even dots and bits
     1:0 at odd dots (openMSX getBorderColors; V9938 data book GRAPHIC 5
     "Hardware tiling function"). Every other mode uses the low
@@ -326,9 +339,9 @@ def _border_pattern(regs: list[int]) -> bytes:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
-    if m5 and m4:
+    if m5 and m4 and m3:
         return bytes((regs[7],))
-    if m5 and not m3:
+    if m5 and not m4 and not m3:
         return bytes(((regs[7] >> 2) & 0x03, regs[7] & 0x03))
     return bytes((regs[7] & 0x0F,))
 
@@ -696,8 +709,13 @@ def _render_pass_range(
 
     # Background plane only — sprites are dispatched separately (see _render_sprites_for_mode).
     if m5:
-        if m4:
+        if m4 and m3:
             _render_g7(vdp, regs, buf, h, y_start, y_end)
+        elif m4:
+            # M5+M4 without M3 (R#0 = 0x0C): palette colour 15 over the whole
+            # display area, no bitmap read (real HB-F1XD R0UNDEF.BAS; openMSX
+            # renderBogus). The sprite pass draws nothing for it.
+            buf[y_start * w : y_end * w] = b"\x0f" * ((y_end - y_start) * w)
         elif m3:
             _render_g6(vdp, regs, buf, h, y_start, y_end)
         else:
@@ -849,7 +867,9 @@ def _render_sprites_for_mode(
     m5 = (r0 >> 3) & 1
     h = display_height_of(regs)
 
-    if m5:
+    if m5 and m4 and not m3:
+        pass  # M5+M4 without M3: no sprite plane (real HB-F1XD R0UNDEF.BAS)
+    elif m5:
         if m4:
             _render_sprites_mode2(
                 vdp,
@@ -1295,7 +1315,7 @@ def _render_sprites(
         # scan when there is no per-line schedule.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 4:  # V9938 sprite mode 1: 4 sprites per line
-                if line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
+                if st.allow_5s and line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
                     st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
                     st.overflow_line = line
                 continue
@@ -1323,6 +1343,7 @@ def _render_sprites(
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
+            st.collided = True
 
 
 class _SpriteRun(NamedTuple):
@@ -1563,7 +1584,7 @@ def _render_sprites_mode2(
         # partition the scanlines, so this equals a full scan at one vscroll.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 8:
-                if line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
+                if st.allow_5s and line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
                     st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
                     st.overflow_line = line
                 continue
@@ -1618,6 +1639,7 @@ def _render_sprites_mode2(
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
+            st.collided = True
 
 
 def _sprite_row_pixels(
@@ -1662,6 +1684,17 @@ def _display_page_bits(vdp: "V9938", regs: list[int], mask: int) -> int:
     return bits
 
 
+def _bitmap_line_mask(regs: list[int]) -> int:
+    """Mask for the scrolled line number in GRAPHIC4-7.
+
+    R#2 bits 4:0 mask line bits 7:3; line bits 2:0 are never masked, and the
+    result stays within 0-255. A clear R#2 bit repeats display rows (real
+    HB-F1XD R2MASK.BAS in GRAPHIC 4; openMSX: name mask (R#2 << 10) | 0x3FF,
+    shifted right by 7, ANDed with the scrolled line).
+    """
+    return ((regs[2] & 0x1F) << 3) | 0x07
+
+
 # ---------------------------------------------------------------------------
 # SCREEN 5 (Graphic 4) — 4-bpp bitmap, two palette indices per byte
 # ---------------------------------------------------------------------------
@@ -1680,12 +1713,13 @@ def _render_g4(
     tp = bool(regs[8] & 0x20)  # R#8 bit5: 1=col0 solid, 0=col0 transparent→backdrop
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     # C-level expansion: two translate tables (hi/lo nibble) + strided slice assignment.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 128) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * 128) & 0x1FFFF
         bx = y * _W
         row = bytes(vram[row_base : row_base + 128])
         buf[bx : bx + _W : 2] = row.translate(lut_hi)
@@ -1710,13 +1744,14 @@ def _render_g5(
     tp = bool(regs[8] & 0x20)
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     w = 512
     # C-level expansion: four translate tables (bit-pairs 7:6, 5:4, 3:2, 1:0) + stride-4.
     p0, p1, p2, p3 = _g5_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 128) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * 128) & 0x1FFFF
         bx = y * w
         row = bytes(vram[row_base : row_base + 128])
         buf[bx : bx + w : 4] = row.translate(p0)
@@ -1743,13 +1778,14 @@ def _render_g6(
     tp = bool(regs[8] & 0x20)
     border = regs[7] & 0x0F
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     w = 512
     # Same hi/lo translate approach as G4 but 256 VRAM bytes → 512 output pixels.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * 256) & 0x1FFFF  # 256 bytes/line
+        row_base = (base + ((y + vscroll) & line_mask) * 256) & 0x1FFFF  # 256 bytes/line
         bx = y * w
         row = bytes(vram[row_base : row_base + 256])
         buf[bx : bx + w : 2] = row.translate(lut_hi)
@@ -1794,10 +1830,11 @@ def _render_g7(
     """SCREEN 8: 8-bpp GRB332, one raw byte per pixel (palette not used)."""
     base = _display_page_bits(vdp, regs, 0x20) << 11  # G7: R#2 bit 5 = A16 (64 KB pages)
     vscroll = regs[23]
+    line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     ye = y_end if y_end is not None else h
     for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & 0xFF) * _W) & 0x1FFFF
+        row_base = (base + ((y + vscroll) & line_mask) * _W) & 0x1FFFF
         bx = y * _W
         buf[bx : bx + _W] = vram[row_base : row_base + _W]  # whole row, one C-level copy
 

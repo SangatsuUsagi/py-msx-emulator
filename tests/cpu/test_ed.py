@@ -150,7 +150,38 @@ def test_outi_decrements_b_sets_zero_and_drives_port() -> None:
     cpu.step()
     assert cpu.registers.B == 0x00
     assert cpu.registers.F & F.FLAG_Z  # B decremented to zero
-    assert writes == [(0x0199, 0x00)]  # port = (B_before << 8) | C
+    assert writes == [(0x0099, 0x00)]  # port = (B_after << 8) | C
+
+
+@pytest.mark.parametrize("op", [0xA3, 0xAB, 0xB3, 0xBB])  # OUTI OUTD OTIR OTDR
+def test_block_output_drives_b_after_the_decrement(op: int) -> None:
+    # Spec "16-bit I/O port address driving": UM0080 p.306-312.
+    writes: list[tuple[int, int]] = []
+    cpu = make_cpu([0xED, op])
+    cpu.write_port = lambda port, value: writes.append((port, value))
+    cpu.registers.B = 0x05
+    cpu.registers.C = 0x99
+    cpu.registers.HL = 0xC000
+    cpu.step()
+    assert writes == [(0x0499, 0x00)]
+
+
+@pytest.mark.parametrize("op", [0xA2, 0xAA, 0xB2, 0xBA])  # INI IND INIR INDR
+def test_block_input_drives_b_before_the_decrement(op: int) -> None:
+    # Spec "16-bit I/O port address driving": UM0080 p.295-301.
+    reads: list[int] = []
+    cpu = make_cpu([0xED, op])
+
+    def read_port(port: int) -> int:
+        reads.append(port)
+        return 0x00
+
+    cpu.read_port = read_port
+    cpu.registers.B = 0x05
+    cpu.registers.C = 0x99
+    cpu.registers.HL = 0xC000
+    cpu.step()
+    assert reads == [0x0599]
 
 
 # ===========================================================================
@@ -263,8 +294,8 @@ def test_otir_loops_until_b_zero() -> None:
     cpu.registers.HL = 0xC000
     for _ in range(3):
         cpu.step()
-    # port = (B_before << 8) | C, B counts down 3→2→1
-    assert writes == [(0x0399, 0x11), (0x0299, 0x22), (0x0199, 0x33)]
+    # port = (B_after << 8) | C, B counts down 3→2→1→0
+    assert writes == [(0x0299, 0x11), (0x0199, 0x22), (0x0099, 0x33)]
     assert cpu.registers.B == 0x00
     assert cpu.registers.HL == 0xC003
     assert cpu.registers.F & F.FLAG_Z
@@ -671,7 +702,7 @@ def test_outi_sets_pv_without_carry_or_half() -> None:
     cpu.registers.C = 0x00
     cpu.registers.HL = 0xC000
     cpu.step()
-    assert writes == [(0x0200, 0x80)]
+    assert writes == [(0x0100, 0x80)]  # B after the decrement on A8-A15
     assert cpu.registers.HL == 0xC001
     assert cpu.registers.B == 0x01
     assert cpu.registers.F == (F.FLAG_PV | F.FLAG_N)
@@ -722,6 +753,7 @@ def test_rld_rrd_set_memptr_to_hl_plus_1() -> None:
 
 
 def test_cpi_cpd_step_memptr() -> None:
+    # Spec "CPI adds 1 to MEMPTR".
     cpu = make_cpu([0xED, 0xA1])  # CPI
     cpu.registers.WZ = 0x1000
     cpu.step()
@@ -779,7 +811,7 @@ def _cpu_at(addr: int, code: list[int]) -> Z80:
 
 def test_repeating_ldir_takes_yx_from_the_instruction_address() -> None:
     # Spec "A repeating LDIR takes Y and X from the instruction address".
-    # Spec "A repeating LDIR sets MEMPTR to the instruction address + 2".
+    # Spec "A repeating LDIR sets MEMPTR to the instruction address + 1".
     cpu = _cpu_at(0x2800, [0xED, 0xB0])  # LDIR at 0x2800
     cpu.registers.HL = 0xC000  # byte 0x00
     cpu.registers.DE = 0xD000
@@ -788,7 +820,7 @@ def test_repeating_ldir_takes_yx_from_the_instruction_address() -> None:
     cpu.step()
     assert cpu.registers.PC == 0x2800
     assert cpu.registers.F & _YX == _YX
-    assert cpu.registers.WZ == 0x2802
+    assert cpu.registers.WZ == 0x2801
 
 
 def test_last_ldir_iteration_takes_yx_from_a_plus_byte() -> None:
@@ -814,7 +846,18 @@ def test_repeating_cpir_takes_yx_from_the_instruction_address() -> None:
     assert cpu.registers.PC == 0x0800
     assert cpu.registers.F & F.FLAG_X
     assert not (cpu.registers.F & F.FLAG_Y)
-    assert cpu.registers.WZ == 0x0802
+    assert cpu.registers.WZ == 0x0801
+
+
+def test_repeating_cpir_sets_memptr_to_the_instruction_address_plus_1() -> None:
+    # Spec "A repeating CPIR sets MEMPTR to the instruction address + 1".
+    cpu = _cpu_at(0x2800, [0xED, 0xB1])  # CPIR at 0x2800
+    cpu.registers.HL = 0xC000  # byte 0x00, no match for A = 0x01
+    cpu.registers.BC = 0x0002
+    cpu.registers.A = 0x01
+    cpu.step()
+    assert cpu.registers.PC == 0x2800
+    assert cpu.registers.WZ == 0x2801
 
 
 def test_repeating_lddr_and_cpdr_take_yx_from_the_instruction_address() -> None:

@@ -77,8 +77,11 @@ class DiskDrive:
         self.image = image
         self.track = 0          # physical head position
         self.side = 0           # selected side (0 or 1)
-        # Set at power-on and on every mount/swap; consumed by a status read.
-        # openMSX's DiskChanger starts with an eject, which sets its flag.
+        # Set at power-on and on every mount/swap; no connection style reads it
+        # (the Sony/Philips 0x7FFD bit 2 does not show a swap on a real
+        # HB-F1XD). Kept for the save state and for inspection, as the record
+        # of a disk change. openMSX's DiskChanger starts with an eject, which
+        # sets its flag.
         self.disk_changed = True
 
     @property

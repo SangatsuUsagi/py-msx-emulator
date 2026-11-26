@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
 from msx.clock import CoreClock
+from msx.cpu import flags as F
 from msx.cpu import opcodes_main as _opcodes_main
 from msx.cpu.registers import Registers
 
@@ -83,6 +84,10 @@ class Z80:
     # to the new F. POP AF and EX AF,AF' load F without the ALU and leave it.
     q: int = 0
     q_next: int = 0
+    # Set by LD A,I / LD A,R, cleared when the next instruction starts or an
+    # NMI is accepted. A maskable interrupt accepted while it is set clears
+    # the P/V flag the instruction set from IFF2 (UM0080 p.92-93).
+    ld_a_ir_pending: bool = False
     # Extra T-states added per M1 (opcode fetch). 0 = pure datasheet Z80 (keeps
     # the core reusable for non-MSX systems); MSX machines configure 1 (the MSX
     # M1 wait state -- Sony MSX Technical Handbook: "1 WAIT in M1 CYCLE" --
@@ -109,6 +114,7 @@ class Z80:
         self.ei_pending = False
         self.q = 0
         self.q_next = 0
+        self.ld_a_ir_pending = False
 
     def _fetch(self) -> int:
         """Read an operand/address/displacement byte at PC (not an M1 cycle: R unchanged)."""
@@ -225,10 +231,10 @@ class Z80:
             self.nmi_pending = False
             self.halted = False
             self.idle_hint = False
-            # NMI saves the pre-NMI interrupt-enable state so RETN (IFF1<-IFF2)
-            # can restore it; only IFF1 is cleared during the handler.
-            self.iff2 = self.iff1
+            # Only IFF1 is cleared: IFF2 keeps the pre-NMI enable state for
+            # RETN (IFF1<-IFF2), also across a nested NMI (UM0080 p.18).
             self.iff1 = False
+            self.ld_a_ir_pending = False
             self._inc_r()
             self.q_next = 0  # returns before the Q shift: next instruction sees Q = 0
             self._push(self.registers.PC)
@@ -253,6 +259,10 @@ class Z80:
             self.idle_hint = False
             self.iff1 = False
             self.iff2 = False
+            if self.ld_a_ir_pending:
+                # Accepted directly after LD A,I / LD A,R: P/V reads 0.
+                self.registers.F &= ~F.FLAG_PV & 0xFF
+                self.ld_a_ir_pending = False
             # Interrupt acknowledge is an M1 cycle: R refreshes (openMSX irqN).
             self._inc_r()
             self.q_next = 0  # returns before the Q shift: next instruction sees Q = 0
@@ -291,6 +301,7 @@ class Z80:
         self._clock.instruction_pc = pc
         self.q = self.q_next
         self.q_next = 0
+        self.ld_a_ir_pending = False
         opcode = self.read_byte(pc)
         r.PC = (pc + 1) & 0xFFFF
         r.R = (r.R & 0x80) | ((r.R + 1) & 0x7F)

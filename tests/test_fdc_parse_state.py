@@ -290,6 +290,12 @@ _WD2793_CASES: list[tuple[str, Mutation, str]] = [
     ("intrq", _set_controller("intrq", 0), r"controller\.intrq"),
     ("side_reg", lambda s: s["connection_style"].update(side_reg=256), "side_reg"),
     ("drive_reg", lambda s: s["connection_style"].update(drive_reg="0"), "drive_reg"),
+    (
+        "motor_off_cycles_left",
+        lambda s: s["connection_style"].update(motor_off_cycles_left=-1),
+        "motor_off_cycles_left",
+    ),
+    ("stop_flag", lambda s: s["connection_style"].update(stop_flag=1), "stop_flag"),
 ]
 
 

@@ -398,15 +398,6 @@ def test_s0_read_reports_real_overflow_index_when_5s_set() -> None:
     assert result & 0x1F == 7
 
 
-def test_s0_read_falls_back_to_idle_index_when_5s_not_set() -> None:
-    """Without 5S/9S set (no overflow this frame), S#0 bits 4:0 still report
-    the idle placeholder (0x1F), matching MSX2 C-BIOS's expectation."""
-    vdp = V9938()
-    vdp.status = 0x00
-    result = vdp.read_port(0x99)
-    assert result & 0x1F == 0x1F
-
-
 def test_5s_and_c_persist_across_frames_until_s0_read() -> None:
     """A frame that sets 5S/C, with no S#0 read, must leak the flags into a
     later frame that has neither a 5th sprite nor a collision (matches real
@@ -454,6 +445,55 @@ def test_sprite_mode2_9th_sprite_flag() -> None:
 
     assert vdp.status & 0x40           # 9th-sprite flag set
     assert (vdp.status & 0x1F) == 8   # index of 9th sprite (0-based = 8)
+
+
+def test_sprite_mode2_unread_9s_freezes_the_overflow_number() -> None:
+    """vdp-sprites "The rule holds in sprite mode 2"."""
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[5] = _SAT_R5
+    vdp.regs[6] = 0x00
+    for i in range(9):  # sprites 0-8 on line 1: the 9th is sprite 8
+        _write_sat_entry(vdp, i, y=0, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=9)
+    render_frame(vdp)
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
+
+    # Next frame, no S#0 read: sprites 0-1 on line 100, 2-10 on line 50, so
+    # the 9th sprite is now 10.
+    for i in range(2):
+        _write_sat_entry(vdp, i, y=99, x=i * 8, pat=0)
+    for i in range(2, 11):
+        _write_sat_entry(vdp, i, y=49, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=11)
+    render_frame(vdp)
+
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
+
+
+def test_f_set_by_this_frames_vblank_does_not_block_5s() -> None:
+    """The V9938 renders after begin_scanline(vblank_start_line) sets F: the
+    5S gate uses F as it was before that, so this frame's own F does not
+    block 5S."""
+    vdp = V9938()
+    _set_screen5(vdp)
+    vdp.regs[5] = _SAT_R5
+    vdp.regs[6] = 0x00
+    for i in range(9):
+        _write_sat_entry(vdp, i, y=0, x=i * 8, pat=0)
+        _write_col_entry(vdp, i, 0, color=1)
+    _terminate_sat(vdp, after_idx=9)
+
+    vdp.begin_scanline(vdp.vblank_start_line)
+    assert vdp.status & 0x80
+    render_frame(vdp)
+
+    assert vdp.status & 0x40
+    assert (vdp.status & 0x1F) == 8
 
 
 def test_sprite_mode2_9th_sprite_not_rendered() -> None:
@@ -668,20 +708,82 @@ def test_sprite_mode2_collision_coordinates_take_earliest_line() -> None:
     assert _read_status(vdp, 5) == 1 + 8
 
 
-def test_s5_read_resets_collision_coordinates() -> None:
-    """Reading S#5 clears the whole coordinate pair (openMSX resetCollision())."""
+def _collision_at_line_10_dot_40() -> V9938:
+    """A SCREEN 5 VDP whose render latched a collision at dot 40 of line 10
+    (S#3 52, S#5 18)."""
     vdp = V9938()
     _set_screen5(vdp)
     vdp.regs[5] = _SAT_R5
     vdp.regs[6] = 0x00
-    _collide_at(vdp, y=0, x=16)
+    _collide_at(vdp, y=9, x=40)  # SAT Y 9 -> display line 10
     _terminate_sat(vdp, after_idx=2)
     vdp.vram[0] = 0x80
+    return vdp
 
+
+def test_s5_read_resets_collision_coordinates() -> None:
+    """vdp-sprites "Reading S#5 resets the coordinate pair": the read clears
+    nothing; the values stay until the next frame starts (real HB-F1XD)."""
+    vdp = _collision_at_line_10_dot_40()
     render_frame(vdp)
-    assert _read_status(vdp, 5) == 1 + 8
-    assert _read_status(vdp, 3) == 0
-    assert _read_status(vdp, 5) == 0
+    assert _read_status(vdp, 5) == 18
+    assert _read_status(vdp, 3) == 52
+    assert _read_status(vdp, 5) == 18
+
+
+# ---------------------------------------------------------------------------
+# An S#5 read takes the scan position (real SONY HB-F1XD, STATHI2/STATHI3)
+# ---------------------------------------------------------------------------
+
+def _read_s5_at(vdp: V9938, display_line: int, line_cycle: int) -> int:
+    vdp.display_line = display_line
+    vdp._line_cycle = line_cycle
+    return _read_status(vdp, 5)
+
+
+def test_s5_scan_position_shows_from_the_next_frame() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    _read_s5_at(vdp, 20, 76)
+    vdp.begin_scanline(0)
+    assert _read_status(vdp, 5) == 28         # line 20 + 8
+    assert _read_status(vdp, 3) == 118        # (76 * 6 - 32) // 4 + 12
+    assert _read_status(vdp, 4) == 0xFE
+
+
+def test_s5_scan_position_not_before_the_next_frame() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    assert _read_s5_at(vdp, 20, 76) == 0
+    assert _read_s5_at(vdp, 20, 120) == 0
+
+
+def test_s5_read_from_the_hr_start_counts_the_next_line() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    _read_s5_at(vdp, 20, 200)                 # past the graphics HR start (176)
+    vdp.begin_scanline(0)
+    assert _read_status(vdp, 5) == 29         # line 21 + 8
+    assert _read_status(vdp, 3) == 0x30       # X 304
+    assert _read_status(vdp, 4) == 0xFF
+
+
+def test_s5_scan_y_past_255_sets_s6_bit_0() -> None:
+    vdp = V9938()
+    _set_screen5(vdp)
+    _read_s5_at(vdp, 250, 0)
+    vdp.begin_scanline(0)
+    assert _read_status(vdp, 5) == 2          # 258 & 0xFF
+    assert _read_status(vdp, 6) & 0x01
+
+
+def test_a_collision_cancels_the_pending_scan_position() -> None:
+    vdp = _collision_at_line_10_dot_40()
+    _read_s5_at(vdp, 20, 76)
+    render_frame(vdp)
+    vdp.begin_scanline(0)
+    assert _read_status(vdp, 3) == 52
+    assert _read_status(vdp, 5) == 18
 
 
 def test_collision_coordinate_reads_do_not_clear_s0_flags() -> None:

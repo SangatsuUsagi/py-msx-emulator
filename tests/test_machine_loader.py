@@ -676,9 +676,17 @@ def test_s1985_machines_declare_the_gated_pin67_form(machine_id: str) -> None:
     assert spec.psg_pin67_read is PsgPin67Read.GATED
 
 
+@pytest.mark.parametrize("machine_id", ["hb_10", "hb_10_64k"])
+def test_hb_10_machines_declare_the_gated_pin67_form(machine_id: str) -> None:
+    # machine-loader "The HB-10 machines declare the gated pin 6/7 form".
+    reg = load_device_registry(Path("config"))
+    spec = load_machine_spec(machine_id, Path("config"), reg, Path("."))
+    assert spec.psg_pin67_read is PsgPin67Read.GATED
+
+
 @pytest.mark.parametrize(
     "machine_id",
-    ["hb_10", "hb_10_64k", *sorted(p.stem for p in Path("config/machines").glob("cbios_*.yaml"))],
+    sorted(p.stem for p in Path("config/machines").glob("cbios_*.yaml")),
 )
 def test_other_machines_have_the_plain_pin67_form(machine_id: str) -> None:
     # machine-loader "Other machines have the plain pin 6/7 form".
