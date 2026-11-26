@@ -50,13 +50,13 @@ When the main dispatcher finds a prefix byte, it fetches the next byte and dispa
 4. If `halted` is set, advance `4 + m1_wait_states` T-states without an opcode fetch. The value is 4 on a pure Z80 core, and the MSX M1 wait (one T-state per opcode-fetch cycle, see below) also applies.
 5. Otherwise, record the current PC in the clock record's `instruction_pc` (`msx/clock.py`), move `q_next` into `q` and clear `q_next` (Q, read by `SCF`/`CCF`), fetch the opcode byte and increment R (inline in `step()`), and dispatch.
 
-`_fetch()` reads one byte from `read_byte(PC)` and increments PC. R increments once per M1 cycle: `step()` does it inline for the primary opcode, and `_fetch_opcode()` does it for the opcode byte after a CB/DD/ED/FD prefix. Operand and displacement bytes, including the displacement and final opcode of `DDCB`/`FDCB`, do not touch R. Only bits 0-6 of R count. Bit 7 is sticky and changes only through a full register write such as `LD R,A`. A real SONY HB-F1XD and HB-10 give the same R steps.
+R (the memory refresh register) increments once per M1 cycle: `step()` does it inline for the primary opcode, and `_fetch_opcode()` does it for the opcode byte after a CB/DD/ED/FD prefix. Operand and displacement bytes, including the displacement and final opcode of `DDCB`/`FDCB`, do not touch R. Only bits 0-6 of R count. Bit 7 is sticky and changes only through a full register write such as `LD R,A`. A real SONY HB-F1XD and HB-10 give the same R steps. `_fetch()` reads one byte from `read_byte(PC)` and increments PC.
 
 ### Timing
 
 `step()` returns the number of T-states that the instruction used. `Machine.run_frame()` adds these values to a per-frame total and to `machine.cycle_count`. The NTSC frame budget is **59,736 T-states**: 228 T-states per scanline × 262 lines per frame. The 228 T-states per scanline is the real TMS9918A/V99x8 raster timing.
 
-This budget is different from the Z80A clock (3.579545 MHz) divided by a flat 60 Hz. The field rate of real MSX NTSC hardware is ~59.92 Hz, not exactly 60 Hz. PAL machines use 313 lines per frame, a budget of 71,364 T-states (see `video_standard` in [Machine YAML](#machine-yaml-configmachinesyaml)).
+This budget is different from the Z80A clock (3.579545 MHz) divided by a flat 60 Hz. The field rate (screen scans per second) of real MSX NTSC hardware is ~59.92 Hz, not exactly 60 Hz. PAL machines use 313 lines per frame, a budget of 71,364 T-states (see `video_standard` in [Machine YAML](#machine-yaml-configmachinesyaml)).
 
 #### MSX M1 wait state
 
@@ -69,7 +69,7 @@ The core adds the wait per M1 cycle, not per instruction byte. `step()` adds `m1
 - `DDCB`/`FDCB` gets `+2`, because the displacement and the final opcode are operand reads, not M1 cycles.
 - Each extra prefix of a chain (`DD DD`, `DD FD`, ...) adds `4 + m1_wait_states`. The last prefix selects IX or IY. The whole chain runs in one `step()`, so a run of DD/FD bytes with no end never leaves the step.
 
-An M1 cycle thus takes 5 T-states instead of the datasheet's 4, as the Sony MSX Technical Handbook gives ("1 WAIT in M1 CYCLE"). The frame budget stays at 59,736 T-states, so the wait decreases the number of instructions per frame. Code with timing from the CPU loop (e.g. software-PCM audio from a delay loop) runs at the correct hardware rate, not ~13% fast. The wait has no effect on the interrupt cadence (VBlank) or the pitch of the PSG (AY-3-8910 sound chip).
+An M1 cycle thus takes 5 T-states instead of the datasheet's 4, as the Sony MSX Technical Handbook gives ("1 WAIT in M1 CYCLE"). The frame budget stays at 59,736 T-states, so the wait decreases the number of instructions per frame. Code with timing from the CPU loop (e.g. software-PCM audio from a delay loop) runs at the correct hardware rate, not ~13% fast. The wait has no effect on the interrupt cadence (VBlank, the interrupt at the start of each vertical blanking) or the pitch of the PSG (AY-3-8910 sound chip).
 
 ### Instruction exercisers
 
@@ -85,7 +85,7 @@ venvs/pypy-msx-emulator/bin/python tools/run_z80_exercisers.py \
     path/to/zexdoc.com path/to/zexall.com path/to/z80full.tap
 ```
 
-The exit status is 1 if any program reports a failure. Expected result: zexdoc, zexall and every z80test variant pass in full. z80test checks a repeating iteration only for `INIR` and `INDR` (`INIR->NOP'`, `INDR->NOP'`). Unit tests check the same rule for `OTIR`/`OTDR`. On PyPy, zexdoc and zexall take about 1.5 minutes each on an Apple M5 Pro. CPython takes much longer.
+Expected result: zexdoc, zexall and every z80test variant pass in full. The exit status is 1 if any program reports a failure. z80test checks a repeating iteration only for `INIR` and `INDR` (`INIR->NOP'`, `INDR->NOP'`). Unit tests check the same rule for `OTIR`/`OTDR`. On PyPy, zexdoc and zexall take about 1.5 minutes each on an Apple M5 Pro. CPython takes much longer.
 
 ### Single-instruction tests (SingleStepTests)
 
@@ -135,7 +135,13 @@ A port of the core to another language can use the same JSON files and the same 
 
 ### Known limitations
 
-The emulator models the undocumented flags Y and X, except the per-CPU difference in `SCF`/`CCF`. The undocumented flag bits Y (bit 5) and X (bit 3) follow the per-instruction rules that the sources below describe, including three less common sources: `BIT n,(HL)` takes them from the internal MEMPTR register, a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address, and `SCF`/`CCF` depend on whether the previous instruction changed the flags. A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)). A repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` sets MEMPTR to its own address + 1 too. Four Z80 chips give this value on real hardware: a NEC D780C-1, a Sharp LH0080A and a Zilog Z0840008PSC in a SONY HB-10, and the CPU of a SONY HB-F1XD.
+The only limitation is the per-CPU difference in `SCF`/`CCF` (next paragraph). The emulator models the rest of the undocumented flag bits Y (bit 5) and X (bit 3). They follow the per-instruction rules that the sources below describe, including three less common sources:
+
+- `BIT n,(HL)` takes them from the internal MEMPTR register.
+- A repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address.
+- `SCF`/`CCF` depend on whether the previous instruction changed the flags.
+
+A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)). A repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` sets MEMPTR to its own address + 1 too. Four Z80 chips give this value on real hardware: a NEC D780C-1, a Sharp LH0080A and a Zilog Z0840008PSC in a SONY HB-10, and the CPU of a SONY HB-F1XD.
 
 The limitation is in `SCF`/`CCF`. The emulator follows the Zilog NMOS rule. NEC and ST CMOS Z80s differ ([Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)). A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference. A Sharp LH0080A (NMOS) in the same HB-10, fitted through a CPU socket, gives the Zilog NMOS result, as the emulator does. A Zilog Z0840008PSC (NMOS) in the same socket also gives the Zilog NMOS result.
 
@@ -147,7 +153,7 @@ The limitation is in `SCF`/`CCF`. The emulator follows the Zilog NMOS rule. NEC 
 
 On MSX1, the TMS9918A VDP (the video chip) has a single interrupt source: VBlank, which the VDP raises at the start of vertical blanking. Its interrupt line is the level `F && IE0` (S#0 bit 7 and R#1 bit 5, where S#n is status register n and R#n is control register n). `VDP.irq` caches this level, and the VDP calculates it again when either input changes:
 
-- `VDP.begin_vblank()` sets F after `Machine.run_frame()` renders the frame at the `display_height` scanline boundary. If a break stops the frame before this point, the next `run_frame` call continues the frame and sets F when it reaches the boundary.
+- `VDP.begin_vblank()` sets F after `Machine.run_frame()` renders the frame at the `display_height` scanline boundary. If a break (a debugger stop, for example at a breakpoint) stops the frame before this point, the next `run_frame` call continues the frame and sets F when it reaches the boundary.
 - A read of S#0 clears F.
 - A write to R#1 changes IE0.
 
@@ -203,7 +209,9 @@ for line in range(first_line, end_line):   # 262 NTSC lines per frame
     vdp9938.begin_scanline(line)
 ```
 
-The loop runs in two segments: the lines up to and including `vblank_start_line`, then the rest of the frame. The machine renders the frame between them, before the VBlank interrupt handler runs (see [VDP](#vdp)). A break stops the loop at an instruction boundary. The machine keeps the line and the T-state count, and the next `run_frame` continues there, so each frame is rendered, counted and mixed once.
+The loop runs in two segments: the lines up to and including `vblank_start_line`, then the rest of the frame. The machine renders the frame between them, before the VBlank interrupt handler runs (see [VDP](#vdp)).
+
+A break stops the loop at an instruction boundary. The machine keeps the line and the T-state count, and the next `run_frame` continues there, so each frame is rendered, counted and mixed once.
 
 While the CPU idles and cannot take an interrupt, the loop calls `Z80.step_idle_batch()` instead of `step()`. The CPU idles when it is halted or when it has just run `JR $` (`18 FE`, a jump to itself), the loop many games use to wait for the VBlank interrupt. One call advances the whole idle run up to the end of the line, with the same R value and T-state total as stepping it. Before it batches a `JR $`, the call checks that the two bytes at PC are still `18 FE`. The loop does not batch while a V9938 command runs, so that `tick()` still advances the command timer (CE, TR) after each instruction.
 
@@ -247,7 +255,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 | 0xB4-0xB5 | RTC (RP5C01, MSX2 only)                                                                                                                                                                                                 |
 | 0xB6-0xB7 | RTC read-back mirror, read only (S-1985 machines)                                                                                                                                                                       |
 | 0xD8-0xDB | Kanji ROM (`hbi_j1` and similar extensions)                                                                                                                                                                             |
-| 0xFC-0xFF | RAM mapper segment registers: slot 3's mapper, or the mapper of a 512 KB extension (also on MSX1). On S-1985 machines a read returns `(last write to the port & 0x1F) \| 0x80`, also when the machine has no RAM mapper |
+| 0xFC-0xFF | RAM mapper segment registers: slot 3's mapper, or the mapper of a 512 KB extension (also on MSX1). For a read on S-1985 machines, see [RAM mapper](#ram-mapper)                                                         |
 
 ---
 
@@ -255,7 +263,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 
 ### TMS9918A (MSX1)
 
-`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor). While 5S is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
+`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor). While 5S (S#0 bit 6, set when a line has more sprites than the limit) is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
 
 `render_frame()` renders the 256×192 active frame partway through `Machine.run_frame()`, at the start of vertical blanking. `Machine.run_frame()` then calls `VDP.begin_vblank()` to set the VBlank flag and update the interrupt line (`VDP.irq`). The renderer pads the frame to a constant 256×212 output (10 border rows at the top and bottom) through the shared `msx/vdp/_geometry.py` helper. The output height stays the same, whatever the active line count of the VDP is (see V9938 `display_height` below).
 
@@ -296,7 +304,7 @@ Each entry is one of two types (`msx/vdp/_v9938_defs.py`), and readers tell them
 
 `begin_scanline(0)` (frame start) clears the log, and also keeps a copy of the registers and the palette (`_frame_start_regs`, `_frame_start_palette`). `render_frame()` does not clear the log, so `V9938.to_rgb24()` can use the log when it converts the frame to RGB24 inside the core, to apply the correct palette per scanline.
 
-`render_frame_v9938(vdp)` builds bands from `_reg_write_log` (`_build_bands`). A write logged at line N takes effect from line N+1, and each such line starts a new band, even when the value is the same. The first band uses the frame-start copy. The renderer skips a write to R#18, because no band renderer reads it, and a write that takes effect after the last active line. The renderer renders each contiguous band `[y0, y1)` with the register state at its start. It calls the per-band renderers with explicit `y_start` and `y_end` parameters. Each scanline gets exactly one render across all bands.
+`render_frame_v9938(vdp)` builds bands (runs of scanlines that render with one register state) from `_reg_write_log` (`_build_bands`). A write logged at line N takes effect from line N+1, and each such line starts a new band, even when the value is the same. The first band uses the frame-start copy. The renderer skips a write to R#18, because no band renderer reads it, and a write that takes effect after the last active line. The renderer renders each contiguous band `[y0, y1)` with the register state at its start. It calls the per-band renderers with explicit `y_start` and `y_end` parameters. Each scanline gets exactly one render across all bands.
 
 When the log is empty (no mid-frame writes), `render_frame_v9938` renders the frame in a single pass. When a frame has both 256-dot and 512-dot bands, the renderer doubles each pixel of the 256-dot bands to fill the 512-dot frame (`_width_runs`, `_widen_rows`).
 
@@ -322,7 +330,7 @@ The V9938 hardware command engine supports byte-level and pixel-level VRAM opera
 | SRCH    | Search a scanline for a color match (result in S#8/S#9) |
 | ABRT    | Abort the active command                                |
 
-Codes 1-3 are reserved and behave as STOP (ABRT).
+Codes 1-3 are reserved and behave as ABRT.
 
 CE (S#2 bit 0) behaves in one of three ways, which depend on the command:
 
@@ -342,9 +350,11 @@ Each block command has three costs per element, in 1/16 T-state, one for each ki
 | `_LMMV_COST16` | 261   | 331         | 368        | per dot       |
 | `_LMMM_COST16` | 347   | 356         | 525        | per dot       |
 
-At dispatch, `_cmd_remaining` is the element count times the cost of the current line kind, divided by 16. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` to the new cost. `_cmd_remaining` stays a count of T-states. The costs come from timing full-page SCREEN 5 commands on a real SONY HB-F1XD with the display on and off, 192 and 212 lines, and sprites on and off. The emulator gives each of these times within 2 jiffies (1/60 s). The cost does not change inside a line. GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
+At dispatch, `_cmd_remaining` is the element count times the cost of the current line kind, divided by 16. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` to the new cost. `_cmd_remaining` stays a count of T-states. The cost does not change inside a line.
 
-Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command costs one unit per line. POINT, SRCH, LMCM, LMMC and HMMC end at once with no VRAM write, as in openMSX. Their real behavior in these modes is not measured.
+The costs come from timing full-page SCREEN 5 commands on a real SONY HB-F1XD with the display on and off, 192 and 212 lines, and sprites on and off. The emulator gives each of these times within 2 jiffies (1 jiffy is 1/60 s). GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
+
+Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command costs one element per line: the cost of one byte or dot of that command. POINT, SRCH, LMCM, LMMC and HMMC end at once with no VRAM write, as in openMSX. Their real behavior in these modes is not measured.
 
 A command writes back the registers that a real HB-F1XD leaves. Each finished line moves SY, DY or both one line in the DIY direction and decrements NY. SX, DX and NX are not written back. A CPU transfer (HMMC, LMMC, LMCM) counts the lines left from the current Y register and NY, so a write during the transfer counts.
 
@@ -362,7 +372,17 @@ A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The f
 
 ## Audio
 
-Five sources render audio: the PSG (`msx/psg.py`), the SCC (cartridge wavetable sound chip, `msx/scc.py`), the OPLL (FM sound chip) of the FM-PAC (`msx/opll.py`), the Majutsushi DAC (cartridge DAC), and the key click of the PPI (the I/O chip for the keyboard and slot select). Each one renders signed 16-bit mono PCM at 44,100 Hz. A frame has 735 samples on NTSC machines and 882 on PAL machines. At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. This happens with or without a frontend, so the chips advance the same way in a headless run. The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
+Five sources render audio:
+
+- The PSG (`msx/psg.py`).
+- The SCC (cartridge wavetable sound chip, `msx/scc.py`).
+- The OPLL (FM sound chip) of the FM-PAC (`msx/opll.py`).
+- The Majutsushi DAC (cartridge DAC).
+- The key click of the PPI (the I/O chip for the keyboard and slot select).
+
+Each one renders signed 16-bit mono PCM at 44,100 Hz. A frame has 735 samples on NTSC machines and 882 on PAL machines.
+
+At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. This happens with or without a frontend, so the chips advance the same way in a headless run (a run with no window and no audio output). The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
 
 ### DAC channels (EventDac)
 
@@ -403,7 +423,13 @@ The target rate is the nominal `VideoStandard.target_fps` of the machine (60 for
 
 `tick()` returns the real time since the previous tick. With `--frame-skip auto` (the default), the frontend compares it with the interval. If a frame took more than `_FRAME_OVERRUN_RATIO` (1.05) intervals, the skip counter goes up by 1, to at most `_MAX_FRAME_SKIP` (4). Otherwise it goes down by 1. While the counter is above 0, the next frame runs with `render_video=False`: the core skips the pixel rendering, but it still runs the CPU, the VDP status and the audio. The frontend shows the previous picture again.
 
-The frontend runs as fast-forward while F7 is held or Shift+F7 locks it, and while a tape is mounted and its motor runs (tape-fast: `--tape-fast`, on by default, `--no-tape-fast` to turn it off). During fast-forward, the frontend calls `tick_unpaced()` instead of `tick()`. It counts the frame for the fps measurement and restarts the deadline from the current time, but it does not wait. The frontend renders a frame only when at least one display interval passed since the last shown frame, and it queues no audio. The first `tick()` after fast-forward waits a full interval. A change into or out of fast-forward resets the skip counter and clears the audio queue of SDL, so no old audio plays.
+The frontend runs as fast-forward while one of these is true:
+
+- F7 is held.
+- Shift+F7 locks it.
+- A tape is mounted and its motor runs (tape-fast: `--tape-fast`, on by default, `--no-tape-fast` to turn it off).
+
+During fast-forward, the frontend calls `tick_unpaced()` instead of `tick()`. It counts the frame for the fps measurement and restarts the deadline from the current time, but it does not wait. The frontend renders a frame only when at least one display interval passed since the last shown frame, and it queues no audio. The first `tick()` after fast-forward waits a full interval. A change into or out of fast-forward resets the skip counter and clears the audio queue of SDL, so no old audio plays.
 
 `fps_measured` is the tick count of the last measurement window, divided by its length (at least one second). The window title shows it.
 
@@ -413,7 +439,7 @@ The frontend runs as fast-forward while F7 is held or Shift+F7 locks it, and whi
 
 ### MSX1 slot layout
 
-A slot is the MSX mechanism that selects, per 16 KB page, which ROM or RAM the CPU sees. `Memory` (`msx/memory.py`) maps the flat 64 KB address space through a 4-page × 4-slot dispatch. The slot-select register (port 0xA8, through the PPI) selects the slot for each 16 KB page. Bits `[2N+1 : 2N]` of the register select the slot for page N.
+A slot is the MSX mechanism that selects, per 16 KB page, which ROM or RAM the CPU sees. `Memory` (`msx/memory.py`) maps the flat 64 KB address space through a 4-page × 4-slot dispatch. Bits `[2N+1 : 2N]` of the slot-select register (port 0xA8, through the PPI) select the slot for 16 KB page N.
 
 Default MSX1 layout:
 
@@ -426,7 +452,7 @@ Default MSX1 layout:
 
 ### MSX2 expanded sub-slot
 
-On MSX2, slot 3 is expanded (`sub_slot_enabled = True`). A read of 0xFFFF returns `~sub_slot_reg`, so software can detect sub-slot support. The sub-slot register (`sub_slot_reg`) selects which of the four secondary slots occupies each page within the expanded primary slot. An expanded extension overlay (see below) also makes slot 1 or slot 2 expanded (`slot1_sub_slot_enabled`, `slot2_sub_slot_enabled`), with its own sub-slot register at 0xFFFF of that slot.
+On MSX2, slot 3 is expanded (`sub_slot_enabled = True`). A read of 0xFFFF returns `~sub_slot_reg`, so software can detect sub-slot support. The sub-slot register (`sub_slot_reg`) selects which of the four secondary slots occupies each page within the expanded primary slot. An expanded extension overlay (the definition of extension hardware that `--extension1`/`--extension2` puts in slot 1 or 2, see below) also makes slot 1 or slot 2 expanded (`slot1_sub_slot_enabled`, `slot2_sub_slot_enabled`), with its own sub-slot register at 0xFFFF of that slot.
 
 Default MSX2 layout:
 
@@ -467,9 +493,13 @@ The floppy subsystem is a generic layer (`msx/fdc/`). A new controller chip or c
 | Controller | `wd2793.py` (`WD2793`), `tc8566af.py` (`TC8566AF`) | The FDC chip                                                                                                                                                   |
 | Interface  | `interface.py`                                     | Connection style between the controller and the memory bus (see the address table below). Both styles share `swap()`, which mounts and ejects disks at runtime |
 
-`DskDiskImage` gets the geometry as follows. A 720 KB image is always 9 sectors/track and 2 sides. Otherwise it uses the sectors/track and heads of the BPB (BIOS Parameter Block) when the boot sector starts with a jump instruction, else from the FAT media byte (the first byte of sector 1, 0xF8 or more: bit 1 set gives 8 sectors/track, bit 0 set gives 2 sides). The default is 9 sectors/track with 1 side for a 360 KB image and 2 sides for other sizes. An image with a jump instruction but an invalid BPB takes the default, without the media byte. `DskDiskImage` buffers writes and marks the image dirty. `host/media.py` writes a dirty image back to its file on exit, before a save state, and when the disk leaves its drive.
+`DskDiskImage` gets the geometry as follows. A 720 KB image is always 9 sectors/track and 2 sides. Otherwise it uses the sectors/track and heads of the BPB (BIOS Parameter Block) when the boot sector starts with a jump instruction, else from the FAT media byte (the first byte of sector 1, 0xF8 or more: bit 1 set gives 8 sectors/track, bit 0 set gives 2 sides). The default is 9 sectors/track with 1 side for a 360 KB image and 2 sides for other sizes. An image with a jump instruction but an invalid BPB takes the default, without the media byte.
 
-`WD2793` has Type I-IV command decode, a status register, the data/track/sector registers and `abort()`. Only the Type I commands take time: the step rate (6/12/20/30 ms), the 30 ms head settle, and a verify that fails after 5 revolutions run on the machine clock, and the head-load output drops after 15 index pulses. The Type II and III commands have no timing model. The DRQ of each byte paces the transfer. `TC8566AF` (uPD765 family) has a Command/Execution/Result phase model, a Main Status Register and non-DMA transfers, and no directly addressable track/sector register. It counts a present cylinder number (PCN) per drive apart from the head, as openMSX does, and its drives report Track 0 and Write Protected only while the motor is on.
+`DskDiskImage` buffers writes and marks the image dirty (changed but not yet written to its file). `host/media.py` writes a dirty image back to its file on exit, before a save state, and when the disk leaves its drive.
+
+`WD2793` has Type I-IV command decode, a status register, the data/track/sector registers and `abort()`. Only the Type I commands take time: the step rate (6/12/20/30 ms), the 30 ms head settle, and a verify that fails after 5 revolutions run on the machine clock, and the head-load output drops after 15 index pulses. The Type II and III commands have no timing model. The DRQ (data request signal) of each byte paces the transfer.
+
+`TC8566AF` (uPD765 family) has a Command/Execution/Result phase model, a Main Status Register and non-DMA transfers, and no directly addressable track/sector register. It counts a present cylinder number (PCN) per drive apart from the head, as openMSX does, and its drives report Track 0 and Write Protected only while the motor is on.
 
 Both connection styles cover 0x4000-0xBFFF. The DISK ROM shows at 0x4000-0x7FFF only. The registers repeat in page 2: at 0xBFF8-0xBFFF for `SonyPhilipsInterface`, and at 0xBFF0-0xBFFF for `TC8566AFInterface`.
 
@@ -489,11 +519,15 @@ The `fdc:` block in the machine YAML declares the controller and the connection 
 - The Sony HB-F1XD (`hb_f1xd`) puts the WD2793 and its DISK ROM in slot 3 sub-slot 0, with 64 KB of flat RAM in sub-slot 3. `hb_f1xd_256k` is the same machine with a 256 KB RAM mapper in sub-slot 3.
 - The Panasonic FS-A1F (`fs_a1f`) uses the TC8566AF and spreads the roles across its four secondary slots: a 64 KB RAM mapper in sub-slot 0, SUB ROM in 1, and the FDC in 2. This machine definition comes from publicly available technical documentation and is not verified on real hardware.
 
-`--fdd1`/`--fdd2` mount images into drives A/B. Every shipped floppy machine declares `drives: 1`, so only drive A exists and `--fdd2` has no drive. `--fdd1` can take a list of images. Three paths swap disks at runtime. All of them call `swap_disk()` in `host/media.py`. It reads the new file, writes a dirty outgoing image back to its file, and then calls `Machine.mount_disk()`, or `Machine.eject_disk()` for an eject. Both call the `swap()` of the floppy interface. On success, it records the new file in the `DiskFiles` table that the three paths share:
+`--fdd1`/`--fdd2` mount images into drives A/B. Every shipped floppy machine declares `drives: 1`, so only drive A exists and `--fdd2` has no drive. `--fdd1` can take a list of images.
+
+Three paths swap disks at runtime:
 
 - The F6/Shift+F6 hotkeys of the SDL2 frontend step through the `--fdd1` list, or eject and insert the drive A disk again.
 - The `fdd1`/`fdd2` commands of the debugger.
 - The `fdd.swap` method of the socket RPC server.
+
+All three call `swap_disk()` in `host/media.py`. It reads the new file, writes a dirty outgoing image back to its file, and then calls `Machine.mount_disk()`, or `Machine.eject_disk()` for an eject. Both call the `swap()` of the floppy interface. On success, it records the new file in the `DiskFiles` table that the three paths share.
 
 `machine.fdc` is `None` on machines with no floppy interface.
 
@@ -515,7 +549,9 @@ The position is a T-state count into the tape. It grows by one per T-state while
 
 A read must see the time of its own instruction, so while a tape is mounted, the frame loop counts the cycles after each instruction (`_run_lines_exact` in `msx/machine.py`), not once per scanline. The choice depends on "mounted", not on "motor on": a mount happens only between frames, so the arm in use does not depend on where the host breaks a frame. The tape result therefore does not depend on host stepping, breakpoints or the frontend speed. One side effect: while a tape is mounted, the PSG and key-click events get exact instruction times, so the audio can differ a little from a run with no tape.
 
-The motor follows Port C bit 4 (0 = on) while the PPI drives Port C as output (control bit 3 = 0). A mode-set word drives the latch again, so the BIOS mode word 0x82 starts the motor if the latch holds 0. A reset keeps the tape, the position and the motor. The save state holds the tape identity (the size and SHA1 of the edge list), the position and the motor, never the edge list. A load counts the position from the restored cycle count, and it rejects a state whose tape identity differs from the mounted tape.
+The motor follows Port C bit 4 (0 = on) while the PPI drives Port C as output (control bit 3 = 0). A mode-set word drives the latch again, so the BIOS mode word 0x82 starts the motor if the latch holds 0.
+
+A reset keeps the tape, the position and the motor. The save state holds the tape identity (the size and SHA1 of the edge list), the position and the motor, never the edge list. A load counts the position from the restored cycle count, and it rejects a state whose tape identity differs from the mounted tape.
 
 The port plays CAS files only (`tools/wav2cas.py` converts a WAV recording to CAS). There is no recording, because the cassette output (Port C bit 5) is not implemented.
 
@@ -536,7 +572,12 @@ Each field in this section matches an explicit `.get()` call in the loader. A ke
 | `implemented` | bool        | no (default `true`) | `false` skips the device during `builtin_devices` resolution, with a stderr warning and no hard failure, so a device definition can land before its emulation. Every device in `config/devices/` is currently `implemented: true` |
 | `io_ports`    | list of int | no                  | The first and last elements become the `(start, end)` I/O range of the device. If the key is absent, `build_machine` uses `_DEFAULT_IO_PORTS` (`msx/machine_loader.py`), or 0x98-0x9B for `vdp_v9938`                             |
 
-`_DeviceDef.raw` stores every other key (`name`, `chip`, `controls`, `vram_kb`, `segment_size_kb`, `keyboard_type`, ...), but generic code does not read them. The loader reads `io_ports` above with `dev.raw.get(...)`. It reads five device options through `_device_option`, which takes the machine's `overrides` value first and the device YAML value second: `keyboard_type` and `control_read` (`ppi8255` only), `form` (`printer_port` and `mapper_io` only), `read_back` (`psg_ay8910` and `rtc_rp5c01` only), and `pin67_read` (`psg_ay8910` only).
+`_DeviceDef.raw` stores every other key (`name`, `chip`, `controls`, `vram_kb`, `segment_size_kb`, `keyboard_type`, ...), but generic code does not read them. The loader reads `io_ports` above with `dev.raw.get(...)`. It reads five device options through `_device_option`, which takes the machine's `overrides` value first and the device YAML value second:
+
+- `keyboard_type` and `control_read` (`ppi8255` only)
+- `form` (`printer_port` and `mapper_io` only)
+- `read_back` (`psg_ay8910` and `rtc_rp5c01` only)
+- `pin67_read` (`psg_ay8910` only)
 
 Nothing reads `vram_kb: 128` in `vdp_v9938.yaml`. The VRAM size of the V9938 is the hardcoded `_VRAM_SIZE = 131072` constant in `msx/vdp/v9938.py`. That key and its per-machine copy `overrides: {vram_kb: 128}` (below) document intent but have no effect on the running emulator.
 
@@ -782,7 +823,9 @@ The host and the core share the work of building a machine. `load_machine_config
 
 The MachineConfig document parser (`parse_machine_config()` in `msx/machine_config.py`) limits `ram_size_kb` and `flat_ram_size_kb` to 0-64, and `ram_mapper_size_kb` and a sub-slot device `size_kb` to 0 or 16-4096. It also checks the `device_io_ports` device names and that the first port of each range is not above the last.
 
-`build_machine(config)` in `msx/machine_loader.py` parses the document strictly and checks the size and SHA1 of every referenced image. It then constructs the `Machine` from those bytes only. It opens no file and consults no database, so the same config always builds the same machine. The `Machine` keeps the SHA-256 of the document, which a save state records (see [MachineConfig document](#machineconfig-document)). The `spec.generation` field selects the concrete types:
+`build_machine(config)` in `msx/machine_loader.py` parses the document strictly and checks the size and SHA1 of every referenced image. It then constructs the `Machine` from those bytes only. It opens no file and consults no database, so the same config always builds the same machine. The `Machine` keeps the SHA-256 of the document, which a save state records (see [MachineConfig document](#machineconfig-document)).
+
+The `spec.generation` field selects the concrete types:
 
 - `"msx1"`: flat slot 3 RAM, no expanded slot 3
 - `"msx2"`: expanded slot 3, with the SUB ROM, the flat RAM or the `RamMapper` in the sub-slots that the YAML gives
@@ -805,7 +848,7 @@ The emulator core (`msx/`) is separate from everything that embeds it, so you ca
 
 The core opens no file, never reads the host clock, and imports neither `host/`, `frontend/` nor `sdl2`. `tests/test_core_frontend_boundary.py` enforces this. It imports every `msx` module in an interpreter that cannot import `sdl2`, and it rejects any import of the three names. Everything that the core needs enters as a value, and everything it produces leaves as a value. The core also computes with integers only: the same test rejects a float literal and a true division (`/`) in `msx/`.
 
-The same test also checks the other direction. Code in `host/`, `frontend/`, `tools/` and `__main__.py` uses the machine only through the core API (below). It must not read a core component (`.cpu`, `.vdp`, `.memory`, `.fdc` and the others) or a private field of the machine. No command is excepted. The test finds these reads by the name of the object: it checks the names that host code uses for a machine (`machine`, `_machine`, `m`, `core`), so a machine under another name is not checked. The test skips only the two bare-Z80 runners in `tools/` (`run_z80_exercisers.py`, `run_singlestep_tests.py`), which drive a `Z80` without a machine.
+The same test also checks the other direction. Code in `host/`, `frontend/`, `tools/` and `__main__.py` uses the machine only through the core API (below). It must not read a core component (`.cpu`, `.vdp`, `.memory`, `.fdc` and the others) or a private field of the machine. No host function is excepted. The test finds these reads by the name of the object: it checks the names that host code uses for a machine (`machine`, `_machine`, `m`, `core`), so a machine under another name is not checked. The test skips only two files, the bare-Z80 runners in `tools/` (`run_z80_exercisers.py`, `run_singlestep_tests.py`), which drive a `Z80` without a machine.
 
 The debugger's trace commands (`te`/`td`, `ce`/`cd`) and the `--vdp-trace`/`--mapper-trace` flags set the trace kinds through the core API, and `host/trace.py` formats the events that `drain_trace()` returns. A port of the core can therefore replace the `Machine` and keep the debugger, the RPC server and the frontend.
 
@@ -924,7 +967,9 @@ The snapshot does not hold two kinds of state. One is the address and read count
 
 ### Frame stepping
 
-`Machine.step_frame(frame_input, render_video)` is the per-frame call of the core. It applies `frame_input` to the input lines that the PPI and PSG read (`InputLines`), so the input stays the same for the whole frame, and the mouse gets the motion of the frame once. It then runs the frame and returns the `FrameOutput`. `render_video` decides only whether the core produces video. A skipped frame still runs the sprite pass, so the VDP status, the audio and the next snapshot are the same either way. For a stop at a break, see `step_frame` in [Core API](#core-api). A call that continues a frame stopped inside it applies its input lines and buttons again, but feeds no mouse motion, because the frame already has it. A call after a frame breakpoint starts a new frame, and it feeds the motion as usual.
+`Machine.step_frame(frame_input, render_video)` is the per-frame call of the core. It applies `frame_input` to the input lines that the PPI and PSG read (`InputLines`), so the input stays the same for the whole frame, and the mouse gets the motion of the frame once. It then runs the frame and returns the `FrameOutput`. `render_video` decides only whether the core produces video. A skipped frame still runs the sprite pass, so the VDP status, the audio and the next snapshot are the same either way.
+
+For a stop at a break, see `step_frame` in [Core API](#core-api). A call that continues a frame stopped inside it applies its input lines and buttons again, but feeds no mouse motion, because the frame already has it. A call after a frame breakpoint starts a new frame, and it feeds the motion as usual.
 
 `InputState` in `host/input_state.py` builds the input outside the core. The keyboard, the gamepads, the mouse and the RPC input methods write to it. It keeps the keyboard-joystick and gamepad sources of each port apart until it merges them. Each frame, the frontend passes `take_frame()` to `step_frame`, which also zeroes the mouse motion of the builder. RPC injection calls `apply_input` (see [Core API](#core-api)), so a paused machine sees the input at its next instruction. Headless runs (`--count-frame`, `--benchmark`) pass an empty `InputFrame()`.
 
@@ -981,7 +1026,13 @@ The SDL2 frontend (`frontend/sdl2_frontend.py`) follows the same pattern. Each f
 
 ### Porting the core
 
-`include/msx_core.h` is the C form of the core API that a native core implements: one `msx_core_<member>` function for each `CoreApi` member, a struct for each boundary record, and every constant with its `msx/boundary.py` value. `tests/test_core_c_header.py` keeps the names and the constants equal to the Python code. For the video and audio of a frame output, see **Output lifetime** in [Guarantees](#guarantees). Other bytes that the core returns stay valid until the next call on the same core. Input is read only during the call, and one core is used from one thread at a time. Each C type is wide enough for every value the core masks, clamps or rejects: the mouse motion is `int32_t` and the frame breakpoint `int64_t`. `msx_core_create` writes its message into a buffer that the caller passes, so the core keeps no global state. The host takes the audio rate, the frame height and the media sizes, the cartridge SRAM sizes included, from `msx/boundary.py` (`AUDIO_SAMPLE_RATE`, `OUTPUT_HEIGHT`, ...). It keeps the MSX key names (`host/key_names.py`) itself, because no core module uses them.
+`include/msx_core.h` is the C form of the core API that a native core implements: one `msx_core_<member>` function for each `CoreApi` member, a struct for each boundary record, and every constant with its `msx/boundary.py` value. `tests/test_core_c_header.py` keeps the names and the constants equal to the Python code.
+
+For the video and audio of a frame output, see **Output lifetime** in [Guarantees](#guarantees). Other bytes that the core returns stay valid until the next call on the same core. Input is read only during the call, and one core is used from one thread at a time.
+
+Each C type is wide enough for every value the core masks, clamps or rejects: the mouse motion is `int32_t` and the frame breakpoint `int64_t`. `msx_core_create` writes its message into a buffer that the caller passes, so the core keeps no global state.
+
+The host takes the audio rate, the frame height and the media sizes, the cartridge SRAM sizes included, from `msx/boundary.py` (`AUDIO_SAMPLE_RATE`, `OUTPUT_HEIGHT`, ...). It keeps the MSX key names (`host/key_names.py`) itself, because no core module uses them.
 
 The header is ABI version 1.7. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
@@ -1002,9 +1053,7 @@ These are the differences between the Python code and the language-neutral contr
 - The frame rate is `VideoStandard` data (`target_fps`), not a method.
 - `load_machine_config()` returns a `LoadedMachineConfig`, which holds the `MachineConfig` (`config`, the part the core takes) and the SRAM and disk file paths of the host.
 
-A port must also decide one point:
-
-- **Debug control.** The break settings, `request_break()` and the stop result are in the contract (DebugControl). A port that supports the debugger keeps the position of a stopped frame and continues it on the next `step_frame`, and skips the breakpoint test for the first instruction after a stop. A port can leave the break settings out at first: with none armed, `step_frame` never stops.
+A port must also decide on debug control. The break settings, `request_break()` and the stop result are in the contract (DebugControl). A port that supports the debugger keeps the position of a stopped frame and continues it on the next `step_frame`, and skips the breakpoint test for the first instruction after a stop. A port can leave the break settings out at first: with none armed, `step_frame` never stops.
 
 The Python patterns that have no direct equivalent in a statically typed language are collected in [Portability](#portability). Only the frame-timer spin loop there is frontend code.
 
@@ -1062,7 +1111,7 @@ A Rust/C++ port stores the 8-bit halves as plain `u8` fields (or as explicit inl
 
 #### Arbitrary-precision integers in the PSG envelope
 
-Python integers have arbitrary precision. The PSG envelope generator decrements `_env_step` (`PSG._env_step`) and tests `_env_step < 0` to find the end of a period. In that branch the step is always -1, and `-1 & 0x20 == 0x20`.
+The PSG envelope generator decrements `_env_step` (`PSG._env_step`) and tests `_env_step < 0` to find the end of a period. Python integers have arbitrary precision. In that branch the step is always -1, and `-1 & 0x20 == 0x20`.
 
 With an unsigned type, `_env_step < 0` is never true, so the end of the period is never found. A Rust debug build also panics on the underflow. A port must use a signed type (`i32`) for `_env_step`, or test the step before the decrement.
 
@@ -1080,7 +1129,7 @@ A Python int has no fixed width. `CoreClock.cycle` (`msx/clock.py`) counts the T
 
 #### Mapper mixins with multiple inheritance
 
-`Ascii8Mapper` and `Ascii16Mapper` (`msx/mapper.py`) combine a windowed-mapper mixin and `BankTracingMapper` through multiple inheritance, and their SRAM subclasses call `super()._sync_window()`. Every call resolves statically, so no runtime polymorphism is needed. A port writes the mixin as a data struct with free functions that each mapper calls, or as a trait with default methods.
+`Ascii8Mapper` and `Ascii16Mapper` (`msx/mapper.py`) combine a windowed-mapper mixin (a base class that adds features through multiple inheritance) and `BankTracingMapper` through multiple inheritance, and their SRAM subclasses call `super()._sync_window()`. Every call resolves statically, so no runtime polymorphism is needed. A port writes the mixin as a data struct with free functions that each mapper calls, or as a trait with default methods.
 
 #### Page dispatch of `Memory` through closures
 
@@ -1088,7 +1137,7 @@ A Python int has no fixed width. `CoreClock.cycle` (`msx/clock.py`) counts the T
 
 #### `bytes.translate()` LUT cache in the renderer
 
-The V9938 G4/G6 and G5 per-scanline pixel expanders memoize `bytes.translate()` tables in `_G46_LUT_CACHE` / `_G5_LUT_CACHE`. These are dicts with `(tp: bool, border: int)` as key. `bytes.translate()` is a CPython built-in that applies a full 256-byte lookup table in C, so it is faster in Python than a per-byte loop. The dict cache prevents the allocation of identical tables on every scanline.
+The V9938 G4/G6 and G5 per-scanline pixel expanders memoize `bytes.translate()` tables (LUTs, lookup tables) in `_G46_LUT_CACHE` / `_G5_LUT_CACHE`. These are dicts with `(tp: bool, border: int)` as key. `bytes.translate()` is a CPython built-in that applies a full 256-byte lookup table in C, so it is faster in Python than a per-byte loop. The dict cache prevents the allocation of identical tables on every scanline.
 
 A systems language has no `bytes.translate()`, and it does not need a dict to cache tables. A Rust/C++ port keeps fixed `[u8; 256]` arrays, precomputed at init, and indexes them directly. Only 32 combinations exist across all `(tp, border)` pairs.
 
