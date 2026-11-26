@@ -186,30 +186,39 @@ def _render_g2(vdp: VDP, buf: bytearray) -> None:
     pat_mask = ((vdp.regs[4] & 0x03) << 11) | 0x7FF
     bd = _backdrop(vdp)
 
-    # Hot loop (6144 iterations/frame; the largest share of MSX1 wall time
+    # Hot loop (6144 tile lines/frame; the largest share of MSX1 wall time
     # in a SCREEN 2 game). Per tile, the pattern and colour addresses are
     # computed once: tile_offset has its low 3 bits clear and both masks
     # keep the low 3 bits, so (tile_offset + py) & mask is
     # (tile_offset & mask) + py, and the base (0 or 0x2000) plus a masked
     # value (at most 0x1FFF) never needs the & 0x3FFF wrap. The colour byte
-    # selects its fg/bg-resolved pattern table from _CB_ROWS. All behaviour-
-    # preserving; the goal is fewer per-iteration operations.
+    # selects its fg/bg-resolved pattern table from _CB_ROWS. Each scanline
+    # is joined from its 32 tile rows and stored with one slice assignment
+    # (192 per frame instead of 6144). All behaviour-preserving; the goal is
+    # fewer per-iteration operations.
+    # PORT-NOTE: pat_addr/col_addr/parts are fixed 32-entry scratch arrays;
+    #   a native port writes each 8-byte row straight into the frame buffer.
     vram = vdp.vram
     cb_rows = _CB_ROWS[bd]
     w = _W
+    pat_addr = [0] * 32
+    col_addr = [0] * 32
+    parts = [b""] * 32
+    join = b"".join
 
     for row in range(24):
         band_offset = (row // 8) * 0x800
-        row_px_base = row * 8 * w
+        name_row = name_base + row * 32
         for col in range(32):
-            tile = vram[(name_base + row * 32 + col) & 0x3FFF]
-            tile_offset = band_offset + tile * 8
-            pat_addr = pat_base + (tile_offset & pat_mask)
-            col_addr = col_base + (tile_offset & col_mask)
-            row_start = row_px_base + col * 8
-            for py in range(8):
-                buf[row_start:row_start + 8] = cb_rows[vram[col_addr + py]][vram[pat_addr + py]]
-                row_start += w
+            tile_offset = band_offset + vram[(name_row + col) & 0x3FFF] * 8
+            pat_addr[col] = pat_base + (tile_offset & pat_mask)
+            col_addr[col] = col_base + (tile_offset & col_mask)
+        line_start = row * 8 * w
+        for py in range(8):
+            for col in range(32):
+                parts[col] = cb_rows[vram[col_addr[col] + py]][vram[pat_addr[col] + py]]
+            buf[line_start:line_start + w] = join(parts)
+            line_start += w
 
 
 # ---------------------------------------------------------------------------
