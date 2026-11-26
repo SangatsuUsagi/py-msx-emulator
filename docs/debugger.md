@@ -299,7 +299,7 @@ When one page of a non-expanded slot holds something other than the slot's own c
 **`fdd1 [FILE|-]`**, **`fdd2 [FILE|-]`**: show, swap, or eject the disk in floppy drive A / B. These commands work on machines with a floppy interface, e.g. `hb_f1xd` and `fs_a1f`.
 
 - With no argument, the command prints the current mount (path or `empty`).
-- A path mounts that `*.dsk` file. The path can be relative to the cwd or absolute, and the command expands `~`. At the next `c` (continue), the controller sees the new disk through the disk-change line. Both connection styles share the swap path, so the behavior is the same on WD2793 and TC8566AF machines.
+- A path mounts that `*.dsk` file. The path can be relative to the cwd or absolute, and the command expands `~`. No register shows the swap. After the next `c` (continue), the DISK ROM of the guest finds the new disk when it reads the disk again. Both connection styles share the swap path, so the behavior is the same on WD2793 and TC8566AF machines.
 - `-` ejects the current disk.
 
 For errors (missing file, unreadable image, no such drive), the command reports the error and does not change the current disk. On a machine with no floppy interface, the command prints `this machine has no floppy interface`.
