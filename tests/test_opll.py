@@ -730,6 +730,46 @@ def test_a_fresh_chip_is_idle_after_its_first_call() -> None:
     assert o._is_idle()
 
 
+@pytest.mark.parametrize("count", [1, 2, 3, 1023, 1024, 1025, 3000])
+@pytest.mark.parametrize("counters", ["fresh", "near_wrap"])
+def test_batched_idle_ticks_match_single_idle_ticks(count: int, counters: str) -> None:
+    # _idle_ticks(count) runs the vibrato phase in runs of one column; start
+    # 2 ticks before a column change (and before the 32-bit wrap) so every
+    # count crosses one.
+    batched = _released_chip(rhythm=True)
+    single = _released_chip(rhythm=True)
+    for o in (batched, single):
+        if counters == "near_wrap":
+            o._pm_phase = 0xFFFFFFFE
+            o._am_phase = 0xFFFFFFFD
+            o._eg_counter = 0xFFFFFFFC
+        else:
+            o._pm_phase = (o._pm_phase | 1023) - 1
+    batched._idle_ticks(count)
+    for _ in range(count):
+        single._idle_tick()
+    assert batched.snapshot() == single.snapshot()
+    assert batched._short_noise == single._short_noise
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 735, 4000])
+def test_a_silent_call_runs_the_same_ticks_as_the_sample_loop(n: int) -> None:
+    # An idle call skips the per-sample loop; it must leave the state and
+    # decimator phase where the loop of single ticks does, with silent output.
+    o = _released_chip(rhythm=False)
+    ref = _released_chip(rhythm=False)
+    assert o._is_idle()
+    phase = ref._resample_phase
+    for _ in range(n):
+        while CPU_CLOCK_HZ > phase:
+            phase += 72 * AUDIO_SAMPLE_RATE
+            ref._idle_tick()
+        phase -= CPU_CLOCK_HZ
+    ref._resample_phase = phase
+    assert o.generate_samples(n) == bytearray(n * 2)
+    assert o.snapshot() == ref.snapshot()
+
+
 def test_a_key_on_after_a_silent_call_takes_the_full_path() -> None:
     o = _released_chip(rhythm=False)
     assert _max_abs(o.generate_samples(735)) == 0

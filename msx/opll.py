@@ -1255,6 +1255,51 @@ class Opll:
         )
         return 0
 
+    def _idle_ticks(self, count: int) -> None:
+        """count native ticks (count >= 1) of a chip in the _is_idle state:
+        the same state as count calls of _idle_tick, in closed form.
+
+        The test register is 0 while idle, so the LFO phases and the
+        envelope counter each add 1 per tick, and each phase generator adds
+        its cached increment for the tick's vibrato column. That column is
+        bits 12:10 of the vibrato phase, so it changes every 1024 ticks, and
+        the phase sum is done once per run of one column. The short noise is
+        read from the phase outputs of the tick before, so the last tick runs
+        through _idle_tick. The noise LFSR still steps once per tick.
+        """
+        k = count - 1
+        if k > 0:
+            pm_phase = self._pm_phase
+            slots = self._slot
+            done = 0
+            while done < k:
+                next_pm = pm_phase + done + 1
+                pm_col = (next_pm >> 10) & 7
+                run = 1024 - (next_pm & 1023)
+                if run > k - done:
+                    run = k - done
+                for i in range(18):
+                    slot = slots[i]
+                    slot.pg_phase = (slot.pg_phase + slot.pg_inc[pm_col] * run) & (_DP_WIDTH - 1)
+                done += run
+            for i in range(18):
+                slot = slots[i]
+                slot.pg_out = slot.pg_phase >> _DP_BASE_BITS
+            self._pm_phase = (pm_phase + k) & 0xFFFFFFFF
+            am_phase = (self._am_phase + k) & 0xFFFFFFFF
+            self._am_phase = am_phase
+            self._lfo_am = _AM_TABLE[(am_phase >> 6) % _AM_TABLE_LEN]
+            self._eg_counter = (self._eg_counter + k) & 0xFFFFFFFF
+            noise = self._noise
+            for _ in range(k):
+                noise = (
+                    _NOISE_JUMP_LO[noise & 0xFF]
+                    ^ _NOISE_JUMP_MID[(noise >> 8) & 0xFF]
+                    ^ _NOISE_JUMP_HI[noise >> 16]
+                )
+            self._noise = noise
+        self._idle_tick()
+
     # ------------------------------------------------------- sample generation
 
     def generate_samples(self, n: int) -> bytearray:
@@ -1272,8 +1317,19 @@ class Opll:
         # [0, _PHASE_PER_TICK), the range parse_state accepts.
         phase = self._resample_phase
         # Register writes come only between calls, so a chip that is silent
-        # now stays silent for the whole call (see _is_idle).
-        tick = self._idle_tick if self._is_idle() else self._update_output
+        # now stays silent for the whole call (see _is_idle): every sample is
+        # 0, and the call runs the ticks of the loop below in one step. The
+        # loop gives each sample the fewest ticks that bring the phase to
+        # CPU_CLOCK_HZ, so after n samples the chip has run the fewest ticks
+        # T with phase + T * _PHASE_PER_TICK >= n * CPU_CLOCK_HZ.
+        if self._is_idle():
+            need = n * CPU_CLOCK_HZ - phase
+            ticks = -(-need // _PHASE_PER_TICK) if need > 0 else 0
+            if ticks > 0:
+                self._idle_ticks(ticks)
+            self._resample_phase = phase + ticks * _PHASE_PER_TICK - n * CPU_CLOCK_HZ
+            return out
+        tick = self._update_output
         for i in range(n):
             acc = 0
             cnt = 0
