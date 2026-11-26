@@ -23,7 +23,13 @@ from msx.opll import (
     _EXP_TABLE,
     _FULLSIN_TABLE,
     _HALFSIN_TABLE,
+    _ML_TABLE,
+    _NOISE_JUMP_HI,
+    _NOISE_JUMP_LO,
+    _NOISE_JUMP_MID,
+    _NOISE_TAPS,
     _PERC_RELEASE_RATE,
+    _PM_TABLE,
     _RELEASE,
     _SUS_RELEASE_RATE,
     _TLL_TABLE,
@@ -652,6 +658,68 @@ def test_idle_tick_matches_the_full_tick(rhythm: bool) -> None:
         assert idle._idle_tick() == full._update_output() == 0
         assert idle.snapshot() == full.snapshot()
     assert full._is_idle()
+
+
+def _noise_shift_18(noise: int) -> int:
+    for _ in range(18):
+        if noise & 1:
+            noise ^= _NOISE_TAPS
+        noise >>= 1
+    return noise
+
+
+def test_the_noise_jump_tables_match_18_lfsr_shifts() -> None:
+    # _idle_tick advances the noise by table lookup; it must equal the 18
+    # one-bit shifts of _update_output for every 23-bit value it can hold.
+    values = [1 << b for b in range(23)] + [0x7FFFFF, 0x400001, 0x2AAAAA, 0x555555]
+    noise = 1
+    for _ in range(2000):  # a run of the real sequence from the reset seed
+        values.append(noise)
+        noise = _noise_shift_18(noise)
+    for v in values:
+        jumped = (
+            _NOISE_JUMP_LO[v & 0xFF] ^ _NOISE_JUMP_MID[(v >> 8) & 0xFF] ^ _NOISE_JUMP_HI[v >> 16]
+        )
+        assert jumped == _noise_shift_18(v), hex(v)
+
+
+def _per_tick_increment(fnum: int, blk: int, ml: int, pm_on: int, col: int) -> int:
+    # The phase step as emu2413's calc_phase computes it each tick.
+    pm = _PM_TABLE[(fnum >> 6) & 7][col] if pm_on else 0
+    return (((fnum & 0x1FF) * 2 + pm) * _ML_TABLE[ml]) << blk >> 2
+
+
+def _assert_increments_current(o: Opll) -> None:
+    for slot in o._slot:
+        for col in range(8):
+            assert slot.pg_inc[col] == _per_tick_increment(
+                slot.fnum, slot.blk, slot.patch.ML, slot.patch.PM, col
+            ), (slot.number, col)
+
+
+def test_the_phase_increments_follow_fnum_block_and_patch() -> None:
+    # The cached increments must match the per-tick formula after every kind
+    # of change: F-number, block, instrument, a user-tone ML/PM write, rhythm
+    # mode, and a state load.
+    o = Opll()
+    _assert_increments_current(o)
+    o.write_reg(0x00, 0x4B)  # user modulator: PM on, ML 11
+    o.write_reg(0x01, 0x47)  # user carrier: PM on, ML 7
+    for ch in range(9):
+        o.write_reg(0x30 + ch, (ch % 3) << 4)  # instruments 0, 1, 2
+        o.write_reg(0x10 + ch, 0x40 + ch * 23)
+        o.write_reg(0x20 + ch, 0x10 | (ch & 7) << 1 | (ch & 1))
+    _assert_increments_current(o)
+    o.write_reg(0x00, 0x05)  # user modulator: PM off, ML 5
+    _assert_increments_current(o)
+    o.write_reg(0x0E, 0x20)  # rhythm mode: channels 6-8 take drum patches
+    _assert_increments_current(o)
+    o.generate_samples(735)
+    state = o.snapshot()
+    loaded = Opll()
+    restore_state(loaded, state, "opll")
+    _assert_increments_current(loaded)
+    assert loaded.generate_samples(735) == o.generate_samples(735)
 
 
 def test_a_fresh_chip_is_idle_after_its_first_call() -> None:

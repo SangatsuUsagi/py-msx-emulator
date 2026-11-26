@@ -332,6 +332,32 @@ def _dump_to_patch(dump: tuple[int, ...] | bytes, off: int = 0) -> tuple[_Patch,
 # The noise LFSR's feedback taps (emu2413: update_noise).
 _NOISE_TAPS = 0x800200
 
+
+def _noise_steps(noise: int, steps: int) -> int:
+    """The noise LFSR after `steps` shifts (emu2413: update_noise, repeated)."""
+    for _ in range(steps):
+        if noise & 1:
+            noise ^= _NOISE_TAPS
+        noise >>= 1
+    return noise
+
+
+def _build_noise_jump(shift: int, size: int) -> list[int]:
+    """18 LFSR shifts of each value `v << shift`, v in [0, size)."""
+    table = [0] * size
+    for v in range(size):
+        table[v] = _noise_steps(v << shift, 18)
+    return table
+
+
+# The 18 LFSR shifts of one native tick, as one lookup per byte of the
+# 23-bit register: each shift is linear over GF(2) (a right shift XOR bit 0
+# times the taps), so 18 shifts of a value are the XOR of 18 shifts of its
+# bytes. _idle_tick uses these; _update_output keeps its 14/2/2 split.
+_NOISE_JUMP_LO = _build_noise_jump(0, 256)
+_NOISE_JUMP_MID = _build_noise_jump(8, 256)
+_NOISE_JUMP_HI = _build_noise_jump(16, 128)
+
 # _Slot.type: an operator's role. Bit 0 is set for the carrier and for a rhythm
 # voice (emu2413's slot type).
 _TYPE_MOD = 0
@@ -356,6 +382,7 @@ class _Slot:
         "eg_state", "eg_shift", "eg_rate_h", "eg_rate_l", "rks", "tll",
         "key_flag", "sus_flag", "blk_fnum", "blk", "fnum", "volume",
         "pg_out", "eg_out", "patch", "update_requests", "buddy_index",
+        "eg_mask", "pg_inc",
     )
 
     def __init__(self, number: int) -> None:
@@ -383,6 +410,24 @@ class _Slot:
         self.eg_out = _EG_MUTE
         self.patch: _Patch = _null_patch()
         self.update_requests = 0
+        # Derived, not saved: (1 << eg_shift) - 1, set wherever eg_shift is.
+        self.eg_mask = 0
+        # Derived, not saved: the phase increment per PM table column (see
+        # _pg_increments), set wherever fnum, blk or patch change.
+        self.pg_inc = _pg_increments(self.fnum, self.blk, self.patch)
+
+
+def _pg_increments(fnum: int, blk: int, patch: _Patch) -> list[int]:
+    """The phase generator's increment for each of the 8 PM table columns
+    (emu2413: calc_phase, ((fnum * 2 + pm) * ml) << blk >> 2). Without
+    vibrato (PM 0) all 8 are the same."""
+    base = (fnum & 0x1FF) * 2
+    ml = _ML_TABLE[patch.ML]
+    incs = [0] * 8
+    for col in range(8):
+        pm = _PM_TABLE[(fnum >> 6) & 7][col] if patch.PM else 0
+        incs[col] = ((base + pm) * ml << blk) >> 2
+    return incs
 
 
 _UPDATE_WS = 1
@@ -626,6 +671,11 @@ class Opll:
     def _request_update(self, slot: _Slot, flag: int) -> None:
         slot.update_requests |= flag
 
+    def _refresh_pg(self, slot: _Slot) -> None:
+        """Recompute the slot's phase increments after a change of its fnum,
+        blk, or patch (ML or PM)."""
+        slot.pg_inc = _pg_increments(slot.fnum, slot.blk, slot.patch)
+
     def _notify_user_patch_slots(self, select_slot: Callable[[int], _Slot], flag: int) -> None:
         """Request an update for every channel currently voiced by the user
         patch (instrument 0) -- a user-patch register write (0x00-0x07) must
@@ -672,6 +722,7 @@ class Opll:
             p_rate = self._get_parameter_rate(slot)
             if p_rate == 0:
                 slot.eg_shift = 0
+                slot.eg_mask = 0
                 slot.eg_rate_h = 0
                 slot.eg_rate_l = 0
                 slot.update_requests = 0
@@ -682,6 +733,7 @@ class Opll:
                 slot.eg_shift = (13 - slot.eg_rate_h) if 0 < slot.eg_rate_h < 12 else 0
             else:
                 slot.eg_shift = (13 - slot.eg_rate_h) if slot.eg_rate_h < 13 else 0
+            slot.eg_mask = (1 << slot.eg_shift) - 1
         slot.update_requests = 0
 
     def _slot_on(self, i: int) -> None:
@@ -736,6 +788,8 @@ class Opll:
         self._patch_number[ch] = num
         self._mod(ch).patch = self._patch[num * 2 + 0]
         self._car(ch).patch = self._patch[num * 2 + 1]
+        self._refresh_pg(self._mod(ch))
+        self._refresh_pg(self._car(ch))
         self._request_update(self._mod(ch), _UPDATE_ALL)
         self._request_update(self._car(ch), _UPDATE_ALL)
 
@@ -764,6 +818,8 @@ class Opll:
         car.blk_fnum = (car.blk_fnum & 0xE00) | (fnum & 0x1FF)
         mod.fnum = fnum
         mod.blk_fnum = (mod.blk_fnum & 0xE00) | (fnum & 0x1FF)
+        self._refresh_pg(car)
+        self._refresh_pg(mod)
         self._request_update(car, _UPDATE_EG | _UPDATE_RKS | _UPDATE_TLL)
         self._request_update(mod, _UPDATE_EG | _UPDATE_RKS | _UPDATE_TLL)
 
@@ -774,6 +830,8 @@ class Opll:
         car.blk_fnum = ((blk & 7) << 9) | (car.blk_fnum & 0x1FF)
         mod.blk = blk
         mod.blk_fnum = ((blk & 7) << 9) | (mod.blk_fnum & 0x1FF)
+        self._refresh_pg(car)
+        self._refresh_pg(mod)
         self._request_update(car, _UPDATE_EG | _UPDATE_RKS | _UPDATE_TLL)
         self._request_update(mod, _UPDATE_EG | _UPDATE_RKS | _UPDATE_TLL)
 
@@ -822,6 +880,9 @@ class Opll:
             p.KR = (data >> 4) & 1
             p.ML = data & 15
             select = self._mod if reg == 0x00 else self._car
+            for ch in range(9):
+                if self._patch_number[ch] == 0:
+                    self._refresh_pg(select(ch))  # ML and PM changed
             self._notify_user_patch_slots(select, _UPDATE_RKS | _UPDATE_EG)
         elif reg == 0x02:
             p = self._patch[0]
@@ -979,7 +1040,7 @@ class Opll:
             # --- envelope: step the rate, then run the state transition ---
             eg_state = slot.eg_state
             eg_out = slot.eg_out
-            mask = (1 << slot.eg_shift) - 1
+            mask = slot.eg_mask
             if eg_state == _ATTACK:
                 if 0 < eg_out and 0 < slot.eg_rate_h and (eg_counter & mask & ~3) == 0:
                     s = lookup_attack_step(slot, eg_counter)
@@ -1017,12 +1078,9 @@ class Opll:
             slot.eg_state = eg_state
             slot.eg_out = eg_out
 
-            # --- phase generator ---
-            patch = slot.patch
-            pm = _PM_TABLE[(slot.fnum >> 6) & 7][pm_col] if patch.PM else 0
+            # --- phase generator (increment precomputed: _pg_increments) ---
             pg_phase = 0 if test_reset else slot.pg_phase
-            pg_delta = ((slot.fnum & 0x1FF) * 2 + pm) * _ML_TABLE[patch.ML]
-            pg_phase = (pg_phase + (pg_delta << slot.blk >> 2)) & (_DP_WIDTH - 1)
+            pg_phase = (pg_phase + slot.pg_inc[pm_col]) & (_DP_WIDTH - 1)
             slot.pg_phase = pg_phase
             slot.pg_out = pg_phase >> _DP_BASE_BITS
 
@@ -1175,7 +1233,8 @@ class Opll:
         KEEP IN SYNC with _update_output and _update_slots: the LFO and the
         short-noise signal as there, the envelope counter, the phase
         generator of _update_slots (the test register is 0, so no phase
-        reset) and the 14 + 2 + 2 noise LFSR shifts. tests/test_opll.py runs
+        reset) and the 14 + 2 + 2 noise LFSR shifts, as one lookup of the
+        18-shift tables (_NOISE_JUMP_*). tests/test_opll.py runs
         this and _update_output side by side.
         """
         self._update_ampm()
@@ -1185,18 +1244,15 @@ class Opll:
         slots = self._slot
         for i in range(18):
             slot = slots[i]
-            patch = slot.patch
-            pm = _PM_TABLE[(slot.fnum >> 6) & 7][pm_col] if patch.PM else 0
-            pg_delta = ((slot.fnum & 0x1FF) * 2 + pm) * _ML_TABLE[patch.ML]
-            pg_phase = (slot.pg_phase + (pg_delta << slot.blk >> 2)) & (_DP_WIDTH - 1)
+            pg_phase = (slot.pg_phase + slot.pg_inc[pm_col]) & (_DP_WIDTH - 1)
             slot.pg_phase = pg_phase
             slot.pg_out = pg_phase >> _DP_BASE_BITS
         noise = self._noise
-        for _ in range(18):
-            if noise & 1:
-                noise ^= _NOISE_TAPS
-            noise >>= 1
-        self._noise = noise
+        self._noise = (
+            _NOISE_JUMP_LO[noise & 0xFF]
+            ^ _NOISE_JUMP_MID[(noise >> 8) & 0xFF]
+            ^ _NOISE_JUMP_HI[noise >> 16]
+        )
         return 0
 
     # ------------------------------------------------------- sample generation
@@ -1339,6 +1395,7 @@ class Opll:
             self._car(ch).patch = self._patch[self._patch_number[ch] * 2 + 1]
         for i in range(18):
             _restore_slot_fields(self._slot[i], state["slots"][i])
+            self._refresh_pg(self._slot[i])
         self._adr = state["adr"]
         self._pm_phase = state["pm_phase"]
         self._am_phase = state["am_phase"]
@@ -1408,6 +1465,7 @@ def _restore_slot_fields(s: _Slot, d: _SlotState) -> None:
     s.pg_phase = d["pg_phase"]
     s.eg_state = d["eg_state"]
     s.eg_shift = d["eg_shift"]
+    s.eg_mask = (1 << s.eg_shift) - 1
     s.eg_rate_h = d["eg_rate_h"]
     s.eg_rate_l = d["eg_rate_l"]
     s.rks = d["rks"]
