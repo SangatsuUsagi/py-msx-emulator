@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-4998%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5119%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -10,7 +10,7 @@ A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and dri
 
 Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. See [Spec-driven architecture](#spec-driven-architecture) for details. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
-The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI version 1.7, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
+The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.7, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
 The emulator needs BIOS ROMs, which the repository does not include. The free [C-BIOS](https://cbios.sourceforge.net/) works for the generic machines. [QUICK_START.md](QUICK_START.md) explains the setup.
 
@@ -18,7 +18,7 @@ To try the emulator, start with [Installation](#installation) and [Usage](#usage
 
 ### Verified hardware and software
 
-The author verified this emulator only against the hardware and software below, which the author owns. The author tested it only with ROM, disk, and tape dumps from these physical items. There is no guarantee that other MSX1 or MSX2 titles work. Bug reports for other titles are welcome, but support is best-effort.
+The author verified this emulator only against the hardware and software below, which the author owns. For commercial titles, the author tested it only with ROM, disk, and tape dumps from these physical items. There is no guarantee that other MSX1 or MSX2 titles work. Bug reports for other titles are welcome on [GitHub Issues](https://github.com/SangatsuUsagi/py-msx-emulator/issues), but support is best-effort.
 
 **Hardware:**
 
@@ -72,11 +72,14 @@ The author verified this emulator only against the hardware and software below, 
 
 ### CPU: Zilog Z80
 
-The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and the shadow registers). It implements all 252 documented opcodes, the CB/DD/ED/FD prefix tables, and the undocumented IXH/IXL/IYH/IYL register-access opcodes. It supports maskable interrupts (INT mode 1 and mode 2) and the non-maskable interrupt (NMI). Stepping is T-state accurate, with a configurable MSX **M1 wait state**. This wait state adds 1 T-state per opcode fetch, as on a real MSX (Sony MSX Technical Handbook: one wait state in the M1 cycle). The default of 0 keeps the core a pure Zilog Z80. The core passes the zexdoc and zexall instruction exercisers in full (see [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers)).
+The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and the shadow registers). It implements all 252 documented opcodes, the CB/DD/ED/FD prefix tables, and the undocumented IXH/IXL/IYH/IYL register-access opcodes. It supports maskable interrupts (INT mode 1 and mode 2) and the non-maskable interrupt (NMI). Stepping is accurate to the T-state (one CPU clock cycle), with a configurable MSX **M1 wait state**. This wait state adds 1 T-state per opcode fetch, as on a real MSX (Sony MSX Technical Handbook: one wait state in the M1 cycle). The default of 0 keeps the core a pure Zilog Z80. The core passes the zexdoc and zexall instruction exercisers in full (see [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers)).
 
 - Implementation: `msx/cpu/z80.py`, `msx/cpu/opcodes_main.py`, `msx/cpu/registers.py`
 - Known limitations:
-  - The undocumented flag bits Y (bit 5) and X (bit 3) follow the Zilog NMOS rules, including `BIT n,(HL)` (from the internal MEMPTR register), a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`, from its own address) and `SCF`/`CCF` (from whether the previous instruction changed the flags).
+  - The undocumented flag bits Y (bit 5) and X (bit 3) follow the Zilog NMOS rules. These rules also cover three less common sources of Y and X:
+    - `BIT n,(HL)`: the internal MEMPTR register.
+    - A repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`): its own address.
+    - `SCF`/`CCF`: whether the previous instruction changed the flags.
   - The emulator targets a Zilog-compatible Z80. A real Sony HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
 
 ### VDP (Video Display Processor): TMS9918A (MSX1)
@@ -85,17 +88,22 @@ The VDP has 16 KB of VRAM and 8 control registers. It implements Screen modes 0-
 
 - Implementation: `msx/vdp/vdp.py`, `msx/vdp/renderer.py`
 - Known limitations:
-  - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward. The emulator also does not emulate undocumented sprite-overflow behavior.
+  - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward.
+  - The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10. The emulator does not reproduce sprite clones.
 
 ### VDP: Yamaha V9938 (MSX2)
 
-The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes.
+The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). The line interrupt flag (FH) sets at the start of the horizontal retrace: T-state 160 of the line in the text modes, 176 in the others. It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes.
 
 - Implementation: `msx/vdp/v9938.py`, `msx/vdp/v9938_renderer.py`
 - Known limitations:
   - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. Each block command has a cost per byte or dot for each kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost.
   - The emulator does not model the GRAPHIC 6/7 planar VRAM interleave. The real chip splits these modes across two VRAM ICs by even/odd byte. The emulator uses a linear addressing model instead. The result differs in only one case: a program writes VRAM in a planar mode, switches to a non-planar mode without a clear, and reads the data back.
-  - The R#13 blink timer advances once per frame. This timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. Thus a mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing. The EO bit of R#9 drives the GRAPHIC4-7 automatic even/odd page alternation, as on a real V9938. The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast.
+  - The R#13 blink timer advances once per frame. This timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. Thus a mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing.
+  - The EO bit of R#9 drives the GRAPHIC4-7 automatic even/odd page alternation, as on a real V9938. The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast.
+  - Outside GRAPHIC 4-7, HMMV, PSET, LMMV, LMMM, LINE, HMMM and YMMM write VRAM as on a real HB-F1XD. POINT, SRCH, LMCM, LMMC and HMMC end at once there, as in openMSX. Their real behavior in these modes is not measured.
+  - R#0 with M5 and M4 set and M3 clear shows palette color 15 over the display area, as on a real HB-F1XD. The border color and the command engine in this mode are not checked.
+  - An S#5 read takes the scan position into S#3-S#6, as on a real HB-F1XD. The X value is not measured. A read at the start of the vertical blanking gives a Y value 2 more than real hardware.
 
 ### PSG (Programmable Sound Generator): AY-3-8910
 
@@ -223,7 +231,7 @@ Main RAM in 16 KB segments, with segment registers at ports 0xFC-0xFF. The stand
 
 ### RTC: RP5C01
 
-A real-time clock at ports 0xB4-0xB5. On a real machine the battery keeps every register of the chip, so the emulator saves all four register blocks (52 nibbles): the clock digits, the alarm and settings block with the 12/24-hour select (register 10, bit 0), and 26 nibbles of CMOS RAM (blocks 2/3).
+A real-time clock at ports 0xB4-0xB5. On a real machine the battery keeps every register of the chip, so the emulator saves all four register blocks (52 nibbles of 4 bits each). The blocks are the clock digits, the alarm and settings block with the 12/24-hour select (register 10, bit 0), and 26 nibbles of CMOS RAM (blocks 2/3).
 
 - Implementation: `msx/rtc.py`
 - Register persistence: `saves/sram/rtc_<machine_id>.sram` (52 bytes), one file per machine. Real hardware has one physical RTC and battery per machine, unlike cartridge SRAM. The emulator loads the file on start and saves it on exit if it changed.
@@ -258,7 +266,7 @@ Slot 1 and slot 2 each select their mapper independently (`--mapper`/`--mapper1`
 
 ### Floppy disk drive (WD2793)
 
-A generic FDC (Floppy Disk Controller) layer with four parts: disk image, drive, controller, and connection-style interface. On this layer, the emulator implements a WD2793 controller with the Sony/Philips connection style, as used by the Sony HB-F1XD. The registers are memory-mapped in slot 3 sub-slot 0. `--fdd1` mounts a `*.dsk` image. The emulator supports Disk BASIC boot, `CALL FORMAT`, and file read/write. The emulator writes changed sectors back to the `.dsk` file on exit, before a save state, and when the disk leaves its drive. You can swap disks at runtime with F6/Shift+F6 (see [In-emulator key bindings](#in-emulator-key-bindings)) or from the debugger REPL (`fdd1`/`fdd2`).
+A generic FDC (Floppy Disk Controller) layer with four parts: disk image, drive, controller, and connection-style interface. On this layer, the emulator implements a WD2793 controller with the Sony/Philips connection style, as used by the Sony HB-F1XD. The registers are memory-mapped in slot 3 sub-slot 0. `--fdd1` mounts a `*.dsk` image. The emulator supports Disk BASIC boot, `CALL FORMAT`, and file read/write. The emulator writes changed sectors back to the `.dsk` file on exit, before a save state, and when the disk leaves its drive. You can swap disks at runtime with F6/Shift+F6 (see [In-emulator key bindings](#in-emulator-key-bindings)) or from the debugger REPL, the interactive command prompt (`fdd1`/`fdd2`).
 
 Loading a save state does not swap disks. Each drive must already hold the disk that it held at the save: the same `.dsk` file, with the same contents. Otherwise the emulator refuses the load and changes nothing. For a multi-disk game, swap to that disk with F6 first, or, with `--resume`, list it first after `--fdd1`.
 
@@ -267,6 +275,7 @@ Loading a save state does not swap disks. Each drive must already hold the disk 
   - Only the Type I commands (RESTORE, SEEK, STEP) take time. Their step rate, head settle, and verify run on the machine clock, and the head-load (HLD) output is modelled. The Type II and III commands (sector, address, and track transfers) have no timing model. The DRQ of each byte paces the transfer, and there is no revolution-based ID search.
   - READ TRACK is a bare stub.
   - WRITE TRACK discards the stream content and formats by byte count only. It does not interpret real gap bytes or address marks.
+  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. Bit 7 stays 1 for 1.96 s after a write turns the motor off. This value comes from reads about 0.1 s apart on a real HB-F1XD. A read in a tight loop gave about 4 s, which is not explained yet.
 
 ### Floppy disk drive (TC8566AF)
 
@@ -309,7 +318,7 @@ The MSX parallel printer port. The guest writes a byte to the data port, and the
 | `hb_f1xd`, `hb_f1xd_256k`, `fs_a1f` | 0x90-0x97, with mirrors | 0x00 / 0x02                |
 | `cbios_*`                           | No port                 | 0xFF                       |
 
-With no printer attached, the port reads busy. A real HB-F1XD with no printer reads the busy value in the table. The ready value is not yet checked on real hardware.
+With no printer attached, the port reads busy. A real HB-F1XD with no printer reads the busy value in the table.
 
 - Implementation: `msx/printer.py`, `host/printer_output.py`
 - Known limitations: a real HB-10 with no printer reads 0x02 on all eight ports 0x90-0x97, but the emulator reads 0xFF. The reads with a printer attached and ready are not yet checked on real hardware.
@@ -320,13 +329,13 @@ The cassette port plays a CAS tape image. `--tape FILE.cas` (or the `tape` key o
 
 While a tape is mounted and the motor runs, the frontend runs as fast-forward and the window title shows `[TAPE]`. `--no-tape-fast` loads at normal speed. The speed does not change the result of a load. A save state records the identity of the tape signal (its size and SHA1), the position and the motor. It loads only with the same tape mounted.
 
+- Implementation: `msx/cassette.py` (the core plays the signal), `host/cas_image.py` (CAS conversion), `host/tape.py` (the mounted file and its blocks)
 - Known limitations:
   - CAS files only. Convert a WAV recording to CAS with `tools/wav2cas.py`. TSX files are not supported.
   - There is no recording: the cassette output (Port C bit 5) is not implemented.
   - There is no fast loader. A load takes the time of the real tape, or less with tape-fast.
   - Tape loads are not yet checked on real hardware.
   - While a tape is mounted, the CPU loop counts the clock at each instruction, so CPython runs slightly slower: 2.7% on an MSX2 cartridge game in the benchmark, with the motor off. PyPy shows no measurable difference. Eject the tape to get the full speed back.
-- Implementation: `msx/cassette.py` (the core plays the signal), `host/cas_image.py` (CAS conversion), `host/tape.py` (the mounted file and its blocks)
 
 ### Keyboard / joystick input
 
@@ -363,11 +372,11 @@ The window is the 256×212 base resolution times the integer `--scale` factor (7
 
 The frontend also gives the hardware palette, mono audio at 44100 Hz through the analog-style low-pass filter, a fullscreen toggle, screenshots, state save/load, pause, fast-forward, mute, and reset. The window title shows the fps, `[PAUSED]`/`[FF]`/`[TAPE]`/`[MUTE]` and the drive A disk. Fast-forward does not play audio. For automatic frame skip, see [Performance](#performance).
 
-- Implementation: `frontend/sdl2_frontend.py`. The core mixes the audio every frame (`msx/audio_mixer.py`), also in headless runs. The frontend only queues it.
+- Implementation: `frontend/sdl2_frontend.py`. The core mixes the audio every frame (`msx/audio_mixer.py`), also in headless runs (runs with no window). The frontend only queues it.
 
 ### State save/load
 
-A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, the cassette position and motor, and the identity of the mounted disk and tape. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 25. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 26. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
 
 - Implementation: `msx/state.py` (snapshot encoding), `msx/snapshot.schema.json` (layout), `host/state_files.py` (files)
 
@@ -423,20 +432,20 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 | Platform                   | Runtime                      | Game                                                                | Avg FPS (`--benchmark`) | vs. 60 fps target |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------- | ----------------------- | ----------------- |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 312.06                  | ~5.2×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 571.21                  | ~9.5×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 103.70                  | ~1.7×             |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1021.15                 | ~17.0×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1376.34                 | ~22.9×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 730.78                  | ~12.2×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 80.41                   | ~1.3×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 150.97                  | ~2.5×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 27.89                   | ~0.46×            |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 196.81                  | ~3.3×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 280.36                  | ~4.7×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 153.04                  | ~2.6×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 311.42                  | ~5.2×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 556.55                  | ~9.3×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 102.69                  | ~1.7×             |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 997.21                  | ~16.6×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1355.52                 | ~22.6×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 724.26                  | ~12.1×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 80.48                   | ~1.3×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 146.71                  | ~2.4×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 27.73                   | ~0.46×            |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 197.12                  | ~3.3×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 279.88                  | ~4.7×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 153.13                  | ~2.6×             |
 
-Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.46×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.6×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.3× and Dragon Slayer IV at ~2.5×.
+Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.46×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.6×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.3× and Dragon Slayer IV at ~2.4×.
 
 Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.9 to 5.5 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
 
@@ -444,7 +453,7 @@ The PyPy numbers vary more from run to run than the CPython numbers, probably be
 
 ### Benchmark history
 
-Avg FPS (`--benchmark`) from v0.1.0 through v2.11.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. Up to v2.7.5 the author measured with the same cold-boot method as above, but without sound synthesis (the method up to v2.7.8). From v2.8.1 the author measured with the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes.
+Avg FPS (`--benchmark`) from v0.1.0 through v2.11.5, one chart per platform. Solid lines are CPython and dashed lines are PyPy. Up to v2.7.5 the author measured with the same cold-boot method as above, but without sound synthesis (the method up to v2.7.8). From v2.8.1 the author measured with the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes.
 
 ![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
 
@@ -707,7 +716,13 @@ F6, F7, F11, F12 and their Shift combinations are the built-in defaults. To assi
 
 ## Tools
 
-Standalone command-line utilities in `tools/`. They include disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive. They also include the RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below. Two tape tools convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`. `golden_state.py` runs fixed cases on the whole core and checks the audio and video hashes of the result against `tests/vectors/golden_state.json`. Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
+Standalone command-line utilities in `tools/`:
+
+- Disk image tools: an interactive ftp-style shell, a blank-image creator, and a raw-sector copier for a physical USB floppy drive.
+- The RPC/MCP client tools for [Remote control](#remote-control-socket-rpc--mcp) below.
+- Two tape tools that convert between a WAV and the MSX tape format: `bas2wav.py` makes a tape WAV from an ASCII BASIC program, and `wav2cas.py` converts a tape WAV to a CAS file for `--tape`.
+- `golden_state.py` runs fixed cases on the whole core and checks the audio and video hashes of the result against `tests/vectors/golden_state.json`.
+- Two runners check the Z80 core alone against external instruction tests: `run_z80_exercisers.py` (zexdoc, zexall, z80test) and `run_singlestep_tests.py` (SingleStepTests/z80). See [Instruction exercisers](docs/technical-implementation.md#instruction-exercisers) in the technical docs.
 
 For full usage, options, and examples for every script, see [`tools/README_tools.md`](tools/README_tools.md) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md).
 
@@ -715,7 +730,7 @@ For full usage, options, and examples for every script, see [`tools/README_tools
 
 ## Remote control (Socket RPC & MCP)
 
-With `--rpc`, the emulator opens a local Unix-socket JSON-RPC server, and `tools/mcp_server.py` wraps it as an MCP server. External tools, a test harness, or an AI coding agent such as Claude Code can then pause, inspect, and control a running instance. For setup, the method reference, and security notes, see [`tools/README_tools.md`](tools/README_tools.md#remote-control-socket-rpc--mcp) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md#リモート制御socket-rpc--mcp).
+With `--rpc`, the emulator opens a local Unix-socket JSON-RPC server, and `tools/mcp_server.py` wraps it as an MCP (Model Context Protocol) server. External tools, a test harness, or an AI coding agent such as Claude Code can then pause, inspect, and control a running instance. For setup, the method reference, and security notes, see [`tools/README_tools.md`](tools/README_tools.md#remote-control-socket-rpc--mcp) / [`tools/README_tools_ja.md`](tools/README_tools_ja.md#リモート制御socket-rpc--mcp).
 
 ---
 
@@ -833,7 +848,7 @@ To use a custom machine definition, add a new YAML file to `config/machines/` an
 
 ## Running tests
 
-The test suite has 4998 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 5119 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -857,7 +872,11 @@ python -m pytest -k "psg"
 
 Two CI workflows run ruff and mypy on Python 3.10, then pytest. After pytest, both run the golden test cases again on PyPy 3.10. A new push to a branch cancels the run that is still in progress for that branch. The downloaded C-BIOS and golden test media are cached, keyed by their SHA-256 values.
 
-- **Gitea, on a private server**: this is the only CI that runs every test. It runs pytest on Python 3.10. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges. A report job lists the functions of complexity C or worse (radon) and possibly unused code (vulture). It never fails the run. On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either. A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
+- **Gitea, on a private server**: this is the only CI that runs every test.
+  - It runs pytest on Python 3.10. It uses the ROMs that the author dumped from their own HB-10 and HB-F1XD machines and HBI-J1 and FM-PAC cartridges.
+  - A report job lists the functions of complexity C or worse (radon) and possibly unused code (vulture). It never fails the run.
+  - On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either.
+  - A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
 - **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
@@ -941,7 +960,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (4998 tests)
+├── tests/                 # Test suite (5119 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history
