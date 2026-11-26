@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-4998%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5119%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -85,17 +85,21 @@ The VDP has 16 KB of VRAM and 8 control registers. It implements Screen modes 0-
 
 - Implementation: `msx/vdp/vdp.py`, `msx/vdp/renderer.py`
 - Known limitations:
-  - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward. The emulator also does not emulate undocumented sprite-overflow behavior.
+  - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward.
+  - The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10. The emulator does not reproduce sprite clones.
 
 ### VDP: Yamaha V9938 (MSX2)
 
-The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes.
+The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). The line interrupt flag (FH) sets at the start of the horizontal retrace: T-state 160 of the line in the text modes, 176 in the others. It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes.
 
 - Implementation: `msx/vdp/v9938.py`, `msx/vdp/v9938_renderer.py`
 - Known limitations:
   - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. Each block command has a cost per byte or dot for each kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost.
   - The emulator does not model the GRAPHIC 6/7 planar VRAM interleave. The real chip splits these modes across two VRAM ICs by even/odd byte. The emulator uses a linear addressing model instead. The result differs in only one case: a program writes VRAM in a planar mode, switches to a non-planar mode without a clear, and reads the data back.
   - The R#13 blink timer advances once per frame. This timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. Thus a mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing. The EO bit of R#9 drives the GRAPHIC4-7 automatic even/odd page alternation, as on a real V9938. The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast.
+  - Outside GRAPHIC 4-7, HMMV, PSET, LMMV, LMMM, LINE, HMMM and YMMM write VRAM as on a real HB-F1XD. POINT, SRCH, LMCM, LMMC and HMMC end at once there, as in openMSX. Their real behavior in these modes is not measured.
+  - R#0 with M5 and M4 set and M3 clear shows palette color 15 over the display area, as on a real HB-F1XD. The border color and the command engine in this mode are not checked.
+  - An S#5 read takes the scan position into S#3-S#6, as on a real HB-F1XD. The X value is not measured. A read at the start of the vertical blanking gives a Y value 2 more than real hardware.
 
 ### PSG (Programmable Sound Generator): AY-3-8910
 
@@ -267,6 +271,7 @@ Loading a save state does not swap disks. Each drive must already hold the disk 
   - Only the Type I commands (RESTORE, SEEK, STEP) take time. Their step rate, head settle, and verify run on the machine clock, and the head-load (HLD) output is modelled. The Type II and III commands (sector, address, and track transfers) have no timing model. The DRQ of each byte paces the transfer, and there is no revolution-based ID search.
   - READ TRACK is a bare stub.
   - WRITE TRACK discards the stream content and formats by byte count only. It does not interpret real gap bytes or address marks.
+  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. Bit 7 stays 1 for 1.96 s after a write turns the motor off. This value comes from reads about 0.1 s apart on a real HB-F1XD. A read in a tight loop gave about 4 s, which is not explained yet.
 
 ### Floppy disk drive (TC8566AF)
 
@@ -367,7 +372,7 @@ The frontend also gives the hardware palette, mono audio at 44100 Hz through the
 
 ### State save/load
 
-A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, the cassette position and motor, and the identity of the mounted disk and tape. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 25. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, the cassette position and motor, and the identity of the mounted disk and tape. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 26. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
 
 - Implementation: `msx/state.py` (snapshot encoding), `msx/snapshot.schema.json` (layout), `host/state_files.py` (files)
 
@@ -833,7 +838,7 @@ To use a custom machine definition, add a new YAML file to `config/machines/` an
 
 ## Running tests
 
-The test suite has 4998 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 5119 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -941,7 +946,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (4998 tests)
+├── tests/                 # Test suite (5119 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history
