@@ -135,9 +135,9 @@ A port of the core to another language can use the same JSON files and the same 
 
 ### Known limitations
 
-The emulator models the undocumented flags Y and X, except the per-CPU difference in `SCF`/`CCF`. The undocumented flag bits Y (bit 5) and X (bit 3) follow the per-instruction rules that the sources below describe, including three less common sources: `BIT n,(HL)` takes them from the internal MEMPTR register, a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address, and `SCF`/`CCF` depend on whether the previous instruction changed the flags. A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)). A repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` sets MEMPTR to its own address + 1 too. Real SONY HB-10 and HB-F1XD machines give this value with four different Z80 chips.
+The emulator models the undocumented flags Y and X, except the per-CPU difference in `SCF`/`CCF`. The undocumented flag bits Y (bit 5) and X (bit 3) follow the per-instruction rules that the sources below describe, including three less common sources: `BIT n,(HL)` takes them from the internal MEMPTR register, a repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`) takes them from its own address, and `SCF`/`CCF` depend on whether the previous instruction changed the flags. A repeating `INIR`/`INDR`/`OTIR`/`OTDR` also changes H and P/V, and sets MEMPTR to its own address + 1 ([redcode/Z80](https://github.com/redcode/Z80)). A repeating `LDIR`/`LDDR`/`CPIR`/`CPDR` sets MEMPTR to its own address + 1 too. Four Z80 chips give this value on real hardware: a NEC D780C-1, a Sharp LH0080A and a Zilog Z0840008PSC in a SONY HB-10, and the CPU of a SONY HB-F1XD.
 
-The limitation is in `SCF`/`CCF`. The emulator follows the Zilog NMOS rule. NEC and ST CMOS Z80s differ ([Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)). A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference. A Sharp LH0080A (NMOS) in the same HB-10, fitted through a CPU socket, gives the Zilog NMOS result, as the emulator does. TODO: run the same test with a Z80 made by Zilog (NMOS).
+The limitation is in `SCF`/`CCF`. The emulator follows the Zilog NMOS rule. NEC and ST CMOS Z80s differ ([Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)). A real SONY HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference. A Sharp LH0080A (NMOS) in the same HB-10, fitted through a CPU socket, gives the Zilog NMOS result, as the emulator does. A Zilog Z0840008PSC (NMOS) in the same socket also gives the Zilog NMOS result.
 
 ---
 
@@ -176,19 +176,30 @@ The CPU sees a true interrupt level until a read of port 0x99 clears the status 
 
 ### H-line interrupt
 
-`Machine.run_frame()` divides the frame into scanlines. It calls `vdp9938.begin_scanline(L)` once at the end of the T-state budget of each scanline. In outline (`Machine._run_lines_fast`):
+`Machine.run_frame()` divides the frame into scanlines. It calls `vdp9938.begin_scanline(L)` once at the end of the T-state budget of each scanline. A line that matches the line-interrupt compare runs in two parts, with `vdp9938.hscan(L)` between them. In outline (`Machine._run_lines_fast`):
 
 ```python
 for line in range(first_line, end_line):   # 262 NTSC lines per frame
     line_end = (line + 1) * cpf // lpf
-    while total < line_end:
-        cpu.int_pending = vdp9938.irq
-        n = cpu_step()                     # or step_idle_batch(), below
-        total += n
-        if vdp9938._cmd_active:
-            vdp9938.tick(n)                # command engine running
-        else:
-            vdp9938._line_cycle += n       # horizontal-retrace timer only
+    seg_end = line_end
+    to_hscan = vdp9938.cycles_to_hscan(line)   # -1: the line does not match
+    hscan_due = to_hscan >= 0
+    if hscan_due and total + to_hscan < line_end:
+        seg_end = total + to_hscan
+    while True:
+        while total < seg_end:
+            cpu.int_pending = vdp9938.irq
+            n = cpu_step()                 # or step_idle_batch(), below
+            total += n
+            if vdp9938._cmd_active:
+                vdp9938.tick(n)            # command engine running
+            else:
+                vdp9938._line_cycle += n   # horizontal-retrace timer only
+        if not hscan_due:
+            break
+        hscan_due = False
+        vdp9938.hscan(line)                # FH at the HR start
+        seg_end = line_end
     vdp9938.begin_scanline(line)
 ```
 
@@ -196,7 +207,7 @@ The loop runs in two segments: the lines up to and including `vblank_start_line`
 
 While the CPU idles and cannot take an interrupt, the loop calls `Z80.step_idle_batch()` instead of `step()`. The CPU idles when it is halted or when it has just run `JR $` (`18 FE`, a jump to itself), the loop many games use to wait for the VBlank interrupt. One call advances the whole idle run up to the end of the line, with the same R value and T-state total as stepping it. Before it batches a `JR $`, the call checks that the two bytes at PC are still `18 FE`. The loop does not batch while a V9938 command runs, so that `tick()` still advances the command timer (CE, TR) after each instruction.
 
-`begin_scanline(line)` calculates the effective IRQ line as `(R#19 − R#23) & 0xFF`. It sets S#1 bit 0 (FH) when `line == effective_irq_line` and IE1 (R#0 bit 4) is set. The compare can target any line 0-255, including the border and vertical-blanking lines. The VDP does not latch FH while IE1 is clear, so if a program sets IE1 later, no interrupt occurs for a line that has already passed.
+A line matches when IE1 (R#0 bit 4) is set and the line is `(R#19 − R#23) & 0xFF` (`_line_matches()`). The compare can target any line 0-255, including the border and vertical-blanking lines. For a matching line, `cycles_to_hscan(line)` gives the T-states to the start of the horizontal retrace (HR): T-state 160 of the line in the text modes, 176 in the others (`hr_start()`). There, `hscan(line)` sets S#1 bit 0 (FH). If a write to R#0, R#19 or R#23 makes the line match after it started, `begin_scanline(line)` sets FH at the line end. Only a matching line runs in two parts, so the other lines keep the cost of one loop. The VDP does not latch FH while IE1 is clear, so if a program sets IE1 later, no interrupt occurs for a line that has already passed.
 
 FH stays set until a read of S#1, or until a write to R#0 clears IE1. Each of these clears FH and evaluates `irq` again.
 
@@ -244,7 +255,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 
 ### TMS9918A (MSX1)
 
-`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor).
+`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor). While 5S is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
 
 `render_frame()` renders the 256×192 active frame partway through `Machine.run_frame()`, at the start of vertical blanking. `Machine.run_frame()` then calls `VDP.begin_vblank()` to set the VBlank flag and update the interrupt line (`VDP.irq`). The renderer pads the frame to a constant 256×212 output (10 border rows at the top and bottom) through the shared `msx/vdp/_geometry.py` helper. The output height stays the same, whatever the active line count of the VDP is (see V9938 `display_height` below).
 
@@ -259,10 +270,14 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 - Hardware command engine
 - Level-based IRQ through `irq_pending()`
 
+These status rules follow a real SONY HB-F1XD. A frame's sprite scan sets 5S only when F and 5S were both clear before the vertical blanking, and S#0 bits 4-0 change only when 5S sets. S#0 is 0x1F at power-on. S#1 bit 6 always reads 1. An S#5 read takes the scan position, and S#3-S#6 show it from the next frame start.
+
 The `display_height` property returns 192 normally, or 212 when R#9 bit 7 (LN) is set. The `display_width` property returns 512 for these modes, and 256 for all other modes:
 
 - The wide modes SCREEN 6/G5 and SCREEN 7/G6 (M5 set, M4 clear).
 - TEXT2, SCREEN 0 WIDTH 80 (M1 and M4 set, M3 clear).
+
+R#0 with M5 and M4 set and M3 clear is 256 wide. As on a real HB-F1XD, it shows palette color 15 over the display area.
 
 ### Banded renderer
 
@@ -329,9 +344,11 @@ Each block command has three costs per element, in 1/16 T-state, one for each ki
 
 At dispatch, `_cmd_remaining` is the element count times the cost of the current line kind, divided by 16. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` to the new cost. `_cmd_remaining` stays a count of T-states. The costs come from timing full-page SCREEN 5 commands on a real SONY HB-F1XD with the display on and off, 192 and 212 lines, and sprites on and off. The emulator gives each of these times within 2 jiffies (1/60 s). The cost does not change inside a line. GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
 
-Outside GRAPHIC 4-7, HMMV writes one byte per line at `(Y × 128) | 0xFF` and ignores DX and NX. It costs one HMMV unit per line. The other commands end at once with no VRAM write.
+Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command costs one unit per line. POINT, SRCH, LMCM, LMMC and HMMC end at once with no VRAM write, as in openMSX. Their real behavior in these modes is not measured.
 
-A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The first pixel or byte of a transfer comes from a pending COL write. The engine does not load it automatically when the command starts.
+A command writes back the registers that a real HB-F1XD leaves. Each finished line moves SY, DY or both one line in the DIY direction and decrements NY. SX, DX and NX are not written back. A CPU transfer (HMMC, LMMC, LMCM) counts the lines left from the current Y register and NY, so a write during the transfer counts.
+
+A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The first pixel or byte of a transfer comes from a pending COL write. The engine does not load it automatically when the command starts. A read of S#7 also sets the latch. During an LMCM, the read fetches the next dot. With no command running, the read also clears TR.
 
 `_apply_log()` in `v9938.py` applies the logical operations (IMP, AND, OR, XOR, NOT) per pixel. `_vram_pixel_write()` handles the rest of the LOG field before it: the transparent operations (LOG bit 3: TIMP, TAND, TOR, TXOR, TNOT) skip a source dot of 0, and the undefined codes 5-7 write nothing.
 
@@ -465,7 +482,7 @@ Both connection styles cover 0x4000-0xBFFF. The DISK ROM shows at 0x4000-0x7FFF 
 | 0x7FFE        | not connected                                 | reads a fixed value                                                    |
 | 0x7FFF        | INTRQ/DRQ status                              | reads a fixed value                                                    |
 
-On `SonyPhilipsInterface`, bit 2 of 0x7FFC and 0x7FFD reads 0 after a disk change, and a read of 0x7FFD clears the change.
+On `SonyPhilipsInterface`, bit 2 of 0x7FFD does not show a disk swap. The DISK ROM finds a swap when it reads the FAT again. Bit 2 reads 1 when no drive is selected (bits 1-0 = 11). Otherwise it reads 1 only when the written bit 2 and the stop flag are both 0. After a write turns the motor off, bit 7 stays 1 for 1.96 s, and the stop flag sets when this delay ends. A write clears the stop flag, unless no drive was selected before it. A read of 0x7FFC gives bits 5-1 of 0x7FFD. These rules come from a real HB-F1XD.
 
 The `fdc:` block in the machine YAML declares the controller and the connection style of a machine. The shipped floppy machines differ only in data:
 
@@ -1007,7 +1024,7 @@ At each step, compare the bytes with the Python core. The same config and the sa
 - two homebrew cartridge games
 - a BASIC game loaded from a tape and from a disk
 
-At each checkpoint it records the SHA-256 of the audio and of the video, and it can also record the SHA-256 of each snapshot section. The snapshot layout still changes, so the section hashes are recorded only before the port starts, after a review of the core and of the cases. `tools/golden_state.py` checks the Python core against the file, and a port can read the same file. The ROMs and where to put them are listed in [`tools/README_tools.md`](../tools/README_tools.md#golden_statepy).
+At each checkpoint it records the SHA-256 of the audio and of the video, and it can also record the SHA-256 of each snapshot section. The snapshot layout still changes, so the section hashes are recorded only before the port starts, after a review of the core and of the cases. `tools/golden_state.py` checks the Python core against the file, and a port can read the same file. Each case starts with no battery-backed image: the run does not read the SRAM and RTC files in `saves/sram`. The ROMs and where to put them are listed in [`tools/README_tools.md`](../tools/README_tools.md#golden_statepy).
 
 ---
 

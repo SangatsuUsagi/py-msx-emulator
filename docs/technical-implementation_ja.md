@@ -135,9 +135,9 @@ venvs/pypy-msx-emulator/bin/python tools/run_singlestep_tests.py \
 
 ### 既知の制限
 
-非公式のフラグ Y と X は、`SCF`/`CCF` の CPU ごとの違いを除いて再現しています。非公式のフラグ Y（bit 5）と X（bit 3）は、以下に挙げる資料が示す命令ごとの規則に従います。Y と X の取り出し元のうち、あまり一般的でない次の 3 つも再現しています。`BIT n,(HL)` は、内部レジスタ MEMPTR から Y と X を取ります。繰り返し中のブロック命令（`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`）は、自身のアドレスから Y と X を取ります。`SCF`/`CCF` は、直前の命令がフラグを変えたかどうかで結果が変わります。繰り返し中の `INIR`/`INDR`/`OTIR`/`OTDR` は、さらに H と P/V を変え、MEMPTR を自身のアドレス + 1 にします（[redcode/Z80](https://github.com/redcode/Z80)）。繰り返し中の `LDIR`/`LDDR`/`CPIR`/`CPDR` も、MEMPTR を自身のアドレス + 1 にします。実機の SONY HB-10 と HB-F1XD で、4 種類の Z80 がこの値になりました。
+非公式のフラグ Y と X は、`SCF`/`CCF` の CPU ごとの違いを除いて再現しています。非公式のフラグ Y（bit 5）と X（bit 3）は、以下に挙げる資料が示す命令ごとの規則に従います。Y と X の取り出し元のうち、あまり一般的でない次の 3 つも再現しています。`BIT n,(HL)` は、内部レジスタ MEMPTR から Y と X を取ります。繰り返し中のブロック命令（`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`）は、自身のアドレスから Y と X を取ります。`SCF`/`CCF` は、直前の命令がフラグを変えたかどうかで結果が変わります。繰り返し中の `INIR`/`INDR`/`OTIR`/`OTDR` は、さらに H と P/V を変え、MEMPTR を自身のアドレス + 1 にします（[redcode/Z80](https://github.com/redcode/Z80)）。繰り返し中の `LDIR`/`LDDR`/`CPIR`/`CPDR` も、MEMPTR を自身のアドレス + 1 にします。実機では 4 個の Z80 がこの値になりました。SONY HB-10 に付けた NEC D780C-1、Sharp LH0080A、Zilog Z0840008PSC と、SONY HB-F1XD の CPU です。
 
-制限があるのは `SCF`/`CCF` です。エミュレータは Zilog NMOS の規則に従います。NEC 製や ST 製 CMOS の Z80 では規則が異なります（[Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)）。実機の SONY HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。同じ HB-10 に CPU ソケットで Sharp LH0080A（NMOS）を付けると、エミュレータと同じ Zilog NMOS の結果になります。TODO: Zilog 製の Z80（NMOS）で同じテストを行います。
+制限があるのは `SCF`/`CCF` です。エミュレータは Zilog NMOS の規則に従います。NEC 製や ST 製 CMOS の Z80 では規則が異なります（[Undocumented Flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)）。実機の SONY HB-10（NEC D780C-1）と HB-F1XD では、`SCF`/`CCF` は NEC NMOS の規則どおり Y と X を A だけから取ります。エミュレータはこの違いを再現していません。同じ HB-10 に CPU ソケットで Sharp LH0080A（NMOS）を付けると、エミュレータと同じ Zilog NMOS の結果になります。同じソケットに Zilog Z0840008PSC（NMOS）を付けても、Zilog NMOS の結果になります。
 
 ---
 
@@ -176,19 +176,30 @@ def irq_pending(self) -> bool:
 
 ### 水平ライン割り込み
 
-`Machine.run_frame()` はフレームをスキャンラインに分け、各スキャンラインの T ステート予算の終わりで `vdp9938.begin_scanline(L)` を 1 回呼びます。概略は次のとおりです（`Machine._run_lines_fast`）。
+`Machine.run_frame()` はフレームをスキャンラインに分け、各スキャンラインの T ステート予算の終わりで `vdp9938.begin_scanline(L)` を 1 回呼びます。ライン割り込みの比較値と一致するラインは 2 つに分けて走らせ、そのあいだで `vdp9938.hscan(L)` を呼びます。概略は次のとおりです（`Machine._run_lines_fast`）。
 
 ```python
 for line in range(first_line, end_line):   # NTSC は 1 フレーム 262 ライン
     line_end = (line + 1) * cpf // lpf
-    while total < line_end:
-        cpu.int_pending = vdp9938.irq
-        n = cpu_step()                     # または step_idle_batch()（後述）
-        total += n
-        if vdp9938._cmd_active:
-            vdp9938.tick(n)                # コマンドエンジンの実行中
-        else:
-            vdp9938._line_cycle += n       # 水平帰線のタイマーだけ
+    seg_end = line_end
+    to_hscan = vdp9938.cycles_to_hscan(line)   # -1: このラインは一致しない
+    hscan_due = to_hscan >= 0
+    if hscan_due and total + to_hscan < line_end:
+        seg_end = total + to_hscan
+    while True:
+        while total < seg_end:
+            cpu.int_pending = vdp9938.irq
+            n = cpu_step()                 # または step_idle_batch()（後述）
+            total += n
+            if vdp9938._cmd_active:
+                vdp9938.tick(n)            # コマンドエンジンの実行中
+            else:
+                vdp9938._line_cycle += n   # 水平帰線のタイマーだけ
+        if not hscan_due:
+            break
+        hscan_due = False
+        vdp9938.hscan(line)                # HR の始めで FH
+        seg_end = line_end
     vdp9938.begin_scanline(line)
 ```
 
@@ -196,7 +207,7 @@ for line in range(first_line, end_line):   # NTSC は 1 フレーム 262 ライ�
 
 CPU が待機中で割り込みを受け付けられない間、ループは `step()` の代わりに `Z80.step_idle_batch()` を呼びます。待機中とは、HALT 中か、`JR $`（`18 FE`、自分自身へのジャンプ）を実行した直後を指します。`JR $` は多くのゲームが VBlank 割り込みを待つのに使うループです。`step_idle_batch()` は 1 回の呼び出しで、ラインの終わりまでの待機をまとめて進めます。R の値と T ステートの合計は 1 命令ずつ実行した場合と同じになります。`JR $` をまとめる前には、PC の 2 バイトがまだ `18 FE` であることを確かめます。V9938 のコマンドの実行中はまとめません。命令ごとに `tick()` でコマンドのタイマー（CE、TR）を進める必要があるからです。
 
-`begin_scanline(line)` は、割り込みを起こすラインを `(R#19 − R#23) & 0xFF` で計算します。`line == effective_irq_line` で、IE1（R#0 bit 4）がセットされていれば、S#1 bit 0（FH）をセットします。比較の対象は 0〜255 のどのラインでもよく、ボーダーや垂直帰線期間のラインも含みます。IE1 がクリアの間は FH をラッチしないので、後から IE1 をセットしても、すでに過ぎたラインの割り込みは起きません。
+IE1（R#0 bit 4）がセットされていて、ラインが `(R#19 − R#23) & 0xFF` のとき、そのラインは一致します（`_line_matches()`）。比較の対象は 0〜255 のどのラインでもよく、ボーダーや垂直帰線期間のラインも含みます。一致するラインでは、`cycles_to_hscan(line)` が水平帰線（HR）の始めまでの T ステート数を返します。HR の始めは、テキストモードではラインの T ステート 160、それ以外では 176 です（`hr_start()`）。そこで `hscan(line)` が S#1 bit 0（FH）をセットします。ラインが始まった後に R#0、R#19、R#23 への書き込みで一致するようになった場合は、ラインの終わりに `begin_scanline(line)` が FH をセットします。2 つに分けて走らせるのは一致するラインだけなので、ほかのラインのコストは 1 回のループのままです。IE1 がクリアの間は FH をラッチしないので、後から IE1 をセットしても、すでに過ぎたラインの割り込みは起きません。
 
 FH は、S#1 を読むか、R#0 への書き込みで IE1 がクリアされるまで、セットされたままになります。どちらでも FH がクリアされ、`irq` が計算し直されます。
 
@@ -244,7 +255,7 @@ io.register_write(vdp_s, vdp_e, vdp.write_port)
 
 ### TMS9918A（MSX1）
 
-`msx/vdp/vdp.py` が TMS9918A を実装し、レンダラは `msx/vdp/renderer.py` にあります。16 KB の VRAM と 8 個のコントロールレジスタを持ち、スクリーンモード 0〜3（テキスト、グラフィック 1/2、マルチカラー）に対応します。
+`msx/vdp/vdp.py` が TMS9918A を実装し、レンダラは `msx/vdp/renderer.py` にあります。16 KB の VRAM と 8 個のコントロールレジスタを持ち、スクリーンモード 0〜3（テキスト、グラフィック 1/2、マルチカラー）に対応します。スプライトの走査の後に 5S がクリアなら、S#0 の bit 4〜0 は走査が止まったエントリの番号（最大 31）になります。これは実機の SONY HB-10 と同じです。
 
 `render_frame()` は 256×192 の表示フレームを、`Machine.run_frame()` の途中、垂直帰線期間の始まりで描画します。続いて `Machine.run_frame()` が `VDP.begin_vblank()` を呼び、VBlank フラグをセットして割り込み線（`VDP.irq`）を更新します。レンダラは共通のヘルパー `msx/vdp/_geometry.py` でフレームを 256×212 の一定の出力にそろえます（上下に 10 行ずつボーダーを足す）。出力の高さは、VDP の表示ライン数にかかわらず同じです（後述の V9938 の `display_height` を参照）。
 
@@ -259,10 +270,14 @@ io.register_write(vdp_s, vdp_e, vdp.write_port)
 - ハードウェアコマンドエンジン
 - `irq_pending()` によるレベルベース IRQ
 
+ステータスレジスタの次の規則は、実機の SONY HB-F1XD に合わせています。フレームのスプライト走査が 5S をセットするのは、垂直帰線期間の前に F と 5S がどちらもクリアだったときだけです。S#0 の bit 4〜0 が変わるのは、5S がセットされたときだけです。電源投入時の S#0 は 0x1F です。S#1 の bit 6 は常に 1 を読みます。S#5 を読むとそのときの走査位置を取り込み、次のフレームの始めから S#3〜S#6 に表示します。
+
 `display_height` プロパティはふだん 192 を返し、R#9 bit 7（LN）がセットされていると 212 を返します。`display_width` プロパティは次のモードで 512 を返し、ほかのモードでは 256 を返します。
 
 - 横に広いモード SCREEN 6/G5 と SCREEN 7/G6（M5 がセット、M4 がクリア）。
 - TEXT2、SCREEN 0 WIDTH 80（M1 と M4 がセット、M3 がクリア）。
+
+R#0 で M5 と M4 がセットで M3 がクリアのモードは、幅が 256 です。実機の HB-F1XD と同じく、表示エリアをパレットの 15 番の色で表示します。
 
 ### バンディングレンダラ
 
@@ -329,9 +344,11 @@ CE（S#2 bit 0）の動きは、コマンドによって次の 3 通りです。
 
 コマンドの開始時、`_cmd_remaining` は要素数に現在のラインの種類のコストを掛けて 16 で割った値になります。`begin_scanline()` は新しいラインごとに種類を判定し、コマンドの実行中に種類が変わると `_cmd_remaining` を新しいコストに換算します。換算した後も、`_cmd_remaining` の単位は T ステートです。コストは、実機の SONY HB-F1XD で SCREEN 5 の 1 画面分のコマンドにかかる時間を測って求めました。測った条件は、表示のオンとオフ、192 ラインと 212 ライン、スプライトのオンとオフです。エミュレータはどの条件の時間も 2 ジフィー（1/60 秒）以内で再現します。1 ラインの中ではコストは変わりません。GRAPHIC 5、6、7（SCREEN 6〜8）も、SCREEN 5（GRAPHIC 4）で測ったコストを使います。
 
-GRAPHIC 4〜7 以外では、HMMV は 1 ラインにつき `(Y × 128) | 0xFF` に 1 バイトを書き、DX と NX を無視します。かかる時間は 1 ラインにつき HMMV の 1 単位です。ほかのコマンドは VRAM に書かずにすぐ終わります。
+GRAPHIC 4〜7 以外では、コマンドは実機の HB-F1XD と同じく、1 ラインにつき `(Y × 128) | 0xFF` の 1 バイトに書き、DX、SX、NX を無視します。HMMV、HMMM、YMMM はバイト全体を書きます。LMMV、LMMM、LINE、PSET はドットを bit 7〜4 に書き、元のドットは `(色 & 3) << 2` です。時間のかかるコマンドは、1 ラインにつき 1 単位かかります。POINT、SRCH、LMCM、LMMC、HMMC は、openMSX と同じく VRAM に書かずにすぐ終わります。これらのモードでの実機の動作は測っていません。
 
-R#44（COL）への書き込みが、HMMC/LMMC の転送ラッチ（`_cmd_transfer`）をセットします。転送の最初のピクセルまたはバイトは、まだ使っていない COL の書き込みから取ります。開始時に自動では読み込みません。
+コマンドは、実機の HB-F1XD が残すのと同じ値をレジスタに書き戻します。ラインを 1 本終えるごとに、SY と DY の一方または両方を DIY の向きに 1 ライン動かし、NY を 1 減らします。SX、DX、NX は書き戻しません。CPU との転送（HMMC、LMMC、LMCM）は、残りのライン数をその時点の Y レジスタと NY から求めます。そのため、転送中の書き込みも反映されます。
+
+R#44（COL）への書き込みが、HMMC/LMMC の転送ラッチ（`_cmd_transfer`）をセットします。転送の最初のピクセルまたはバイトは、まだ使っていない COL の書き込みから取ります。開始時に自動では読み込みません。S#7 を読んでも、ラッチがセットされます。LMCM の実行中なら、この読み出しで次のドットを取り込みます。コマンドが動いていなければ、この読み出しで TR もクリアされます。
 
 `v9938.py` の `_apply_log()` が、論理演算（IMP、AND、OR、XOR、NOT）をピクセルごとに適用します。その前に、`_vram_pixel_write()` が LOG フィールドの残りを扱います。透明の演算（LOG の bit 3：TIMP、TAND、TOR、TXOR、TNOT）はソースのドットが 0 なら書かず、未定義のコード 5〜7 は何も書きません。
 
@@ -465,7 +482,7 @@ RAM マッパーは 1 台のマシンに 1 つまでです。スロット 3 の�
 | 0x7FFE        | 未接続                                                   | 固定の値を読む                                          |
 | 0x7FFF        | INTRQ/DRQ のステータス                                   | 固定の値を読む                                          |
 
-`SonyPhilipsInterface` では、ディスクを交換すると 0x7FFC と 0x7FFD の bit 2 が 0 になり、0x7FFD を読むと交換の記録がクリアされます。
+`SonyPhilipsInterface` では、0x7FFD の bit 2 はディスクの交換を示しません。DISK ROM は、FAT を読み直して交換を見つけます。ドライブが選ばれていない（bit 1〜0 が 11）とき、bit 2 は 1 を読みます。それ以外では、書き込んだ bit 2 と停止フラグがどちらも 0 のときだけ 1 を読みます。モーターを止める書き込みの後、bit 7 は 1.96 秒間 1 のままで、この待ち時間が終わると停止フラグがセットされます。書き込みは停止フラグをクリアします。ただし、その前にドライブが選ばれていなかったときはクリアしません。0x7FFC を読むと、0x7FFD の bit 5〜1 と同じ値になります。これらの規則は、実機の HB-F1XD に合わせたものです。
 
 マシンのコントローラと接続方式は、マシン YAML の `fdc:` ブロックで決まります。同梱のフロッピー付きのマシンは、このデータだけが違います。
 
@@ -1007,7 +1024,7 @@ Python のコードは、言語に依存しない契約と、次の点で違い�
 - ホームブリューのカートリッジゲーム 2 本
 - BASIC のゲーム 1 本（テープからの読み込みとディスクからの読み込み）
 
-確認点ごとに音声と映像の SHA-256 を記録してあり、スナップショットのセクションごとの SHA-256 も記録できます。スナップショットの形はまだ変わるので、セクションごとのハッシュは、コアとケースを見直したうえで、移植を始める前に記録します。`tools/golden_state.py` は Python のコアをこのファイルと照合し、移植したコアも同じファイルを読めます。必要な ROM と置き場所は [`tools/README_tools_ja.md`](../tools/README_tools_ja.md#golden_statepy) に書いてあります。
+確認点ごとに音声と映像の SHA-256 を記録してあり、スナップショットのセクションごとの SHA-256 も記録できます。スナップショットの形はまだ変わるので、セクションごとのハッシュは、コアとケースを見直したうえで、移植を始める前に記録します。`tools/golden_state.py` は Python のコアをこのファイルと照合し、移植したコアも同じファイルを読めます。各ケースは、電池バックアップのイメージがない状態で始まります。`saves/sram` の SRAM と RTC のファイルは読みません。必要な ROM と置き場所は [`tools/README_tools_ja.md`](../tools/README_tools_ja.md#golden_statepy) に書いてあります。
 
 ---
 
