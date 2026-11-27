@@ -35,6 +35,24 @@ _ROW_BYTES: list[list[list[bytes]]] = [
     for pat in range(256)
 ]
 
+# _ROW_BYTES regrouped by colour byte for Graphic 2: _CB_ROWS[bd][cb][pat] is
+# _ROW_BYTES[pat][fg][bg], with fg/bg the high/low nibble of the colour byte
+# cb and a 0 nibble replaced by the backdrop bd. It holds the same bytes
+# objects, so it adds only the 16 x 256 lists of references.
+# PORT-NOTE: a flat const array indexed by (bd * 256 + cb) * 256 + pat, or an
+#   index into _ROW_BYTES computed per colour byte.
+_CB_ROWS: list[list[list[bytes]]] = []
+for _bd in range(16):
+    _by_cb: list[list[bytes]] = []
+    for _cb in range(256):
+        _fg = (_cb >> 4) & 0x0F
+        _bg = _cb & 0x0F
+        _fg = _fg if _fg else _bd
+        _bg = _bg if _bg else _bd
+        _by_cb.append([_ROW_BYTES[_pat][_fg][_bg] for _pat in range(256)])
+    _CB_ROWS.append(_by_cb)
+del _bd, _by_cb, _cb, _fg, _bg
+
 # Precomputed sprite-pattern-byte → 8-bit-per-pixel lookup: _SPRITE_BITS[b] →
 # 8-byte 0/1 slice. Eliminates the 8-iteration per-pixel Python loop in
 # _sprite_row_pixels, same pattern as _ROW_BYTES above (single-level list of
@@ -168,31 +186,39 @@ def _render_g2(vdp: VDP, buf: bytearray) -> None:
     pat_mask = ((vdp.regs[4] & 0x03) << 11) | 0x7FF
     bd = _backdrop(vdp)
 
-    # Hot loop (~12K iterations/frame; ~22% of MSX1 wall time). Bind vram and
-    # the _ROW_BYTES table to locals, inline _color (fg = c if c else bd — the
-    # same inlining the V9938 renderer uses), and hoist the row pixel base out
-    # of the py loop. All behaviour-preserving; the goal is fewer per-iteration
-    # attribute/global lookups and function calls.
+    # Hot loop (6144 tile lines/frame; the largest share of MSX1 wall time
+    # in a SCREEN 2 game). Per tile, the pattern and colour addresses are
+    # computed once: tile_offset has its low 3 bits clear and both masks
+    # keep the low 3 bits, so (tile_offset + py) & mask is
+    # (tile_offset & mask) + py, and the base (0 or 0x2000) plus a masked
+    # value (at most 0x1FFF) never needs the & 0x3FFF wrap. The colour byte
+    # selects its fg/bg-resolved pattern table from _CB_ROWS. Each scanline
+    # is joined from its 32 tile rows and stored with one slice assignment
+    # (192 per frame instead of 6144). All behaviour-preserving; the goal is
+    # fewer per-iteration operations.
+    # PORT-NOTE: pat_addr/col_addr/parts are fixed 32-entry scratch arrays;
+    #   a native port writes each 8-byte row straight into the frame buffer.
     vram = vdp.vram
-    row_bytes = _ROW_BYTES
+    cb_rows = _CB_ROWS[bd]
+    w = _W
+    pat_addr = [0] * 32
+    col_addr = [0] * 32
+    parts = [b""] * 32
+    join = b"".join
 
     for row in range(24):
         band_offset = (row // 8) * 0x800
-        row_px_base = row * 8 * _W
+        name_row = name_base + row * 32
         for col in range(32):
-            tile = vram[(name_base + row * 32 + col) & 0x3FFF]
-            tile_offset = band_offset + tile * 8
-            col_start = row_px_base + col * 8
-            for py in range(8):
-                offset = tile_offset + py
-                pat = vram[(pat_base + (offset & pat_mask)) & 0x3FFF]
-                cb = vram[(col_base + (offset & col_mask)) & 0x3FFF]
-                hi = (cb >> 4) & 0x0F
-                fg = hi if hi else bd
-                lo = cb & 0x0F
-                bg = lo if lo else bd
-                row_start = col_start + py * _W
-                buf[row_start:row_start + 8] = row_bytes[pat][fg][bg]
+            tile_offset = band_offset + vram[(name_row + col) & 0x3FFF] * 8
+            pat_addr[col] = pat_base + (tile_offset & pat_mask)
+            col_addr[col] = col_base + (tile_offset & col_mask)
+        line_start = row * 8 * w
+        for py in range(8):
+            for col in range(32):
+                parts[col] = cb_rows[vram[col_addr[col] + py]][vram[pat_addr[col] + py]]
+            buf[line_start:line_start + w] = join(parts)
+            line_start += w
 
 
 # ---------------------------------------------------------------------------
