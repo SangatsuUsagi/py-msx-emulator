@@ -877,6 +877,7 @@ Two CI workflows run ruff and mypy on Python 3.10, then pytest. After pytest, bo
   - A report job lists the functions of complexity C or worse (radon) and possibly unused code (vulture). It never fails the run.
   - On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either.
   - A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
+  - A nightly benchmark workflow runs `scripts/run_benchmarks.py` on a Raspberry Pi 5 runner and mails the results.
 - **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
