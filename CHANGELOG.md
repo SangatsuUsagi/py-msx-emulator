@@ -2,6 +2,16 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.11.6** (2026-11-27): Faster FM-PAC (YM2413) synthesis and GRAPHIC 2/3 rendering, and a fourth benchmark game.
+  - YM2413: each operator keeps its phase increment for the 8 vibrato steps and its envelope rate mask. The noise register takes its shifts for each tick by table lookup.
+  - YM2413: on a silent chip, a sample request skips the sample loop and runs its ticks in closed form. An FM-PAC that a title does not use now costs little.
+  - TMS9918A GRAPHIC 2 and V9938 GRAPHIC 2/3: the renderer gets the pattern and colour addresses once for each tile, takes each 8-dot row from a table, and stores each scanline with one copy.
+  - The audio, the video and the machine state do not change: the golden hashes are the same.
+  - Speed on the Apple MacBook Pro (M5 Pro) with CPython, against v2.11.5: Salamander +27%, Dragon Slayer VI with FM-PAC +18%, Salamander on the HB-F1XD +30%. With PyPy: +1% to +14%.
+  - Benchmarks: `scripts/run_benchmarks.py` also runs Salamander on `hb_f1xd`, an MSX1 cartridge that the V9938 draws.
+  - CI: a nightly benchmark on main runs on a Raspberry Pi 5 runner on Gitea and mails the results.
+  - No change to the save-state format, the MachineConfig format or the C ABI.
+  - Docs: the README benchmark results are for v2.11.6 and add the HB-F1XD rows.
 - **v2.11.5** (2026-11-26): Z80, VDP, PSG and Sony FDC fixes from runs on a real HB-10 and HB-F1XD, and save-state format 26.
   - Z80, as the NEC, Sharp and Zilog chips in the HB-10 and HB-F1XD give, and as the Zilog manual gives for the NMOS Z80:
     - A repeating LDIR, LDDR, CPIR or CPDR sets MEMPTR to the address of its ED prefix + 1.

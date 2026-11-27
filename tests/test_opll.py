@@ -23,7 +23,16 @@ from msx.opll import (
     _EXP_TABLE,
     _FULLSIN_TABLE,
     _HALFSIN_TABLE,
+    _ML_TABLE,
+    _NOISE_JUMP14_HI,
+    _NOISE_JUMP14_LO,
+    _NOISE_JUMP14_MID,
+    _NOISE_JUMP_HI,
+    _NOISE_JUMP_LO,
+    _NOISE_JUMP_MID,
+    _NOISE_TAPS,
     _PERC_RELEASE_RATE,
+    _PM_TABLE,
     _RELEASE,
     _SUS_RELEASE_RATE,
     _TLL_TABLE,
@@ -654,12 +663,137 @@ def test_idle_tick_matches_the_full_tick(rhythm: bool) -> None:
     assert full._is_idle()
 
 
+def _noise_shift_18(noise: int) -> int:
+    for _ in range(18):
+        if noise & 1:
+            noise ^= _NOISE_TAPS
+        noise >>= 1
+    return noise
+
+
+def test_the_noise_jump_tables_match_18_lfsr_shifts() -> None:
+    # _idle_tick advances the noise by table lookup; it must equal the 18
+    # one-bit shifts of _update_output for every 23-bit value it can hold.
+    values = [1 << b for b in range(23)] + [0x7FFFFF, 0x400001, 0x2AAAAA, 0x555555]
+    noise = 1
+    for _ in range(2000):  # a run of the real sequence from the reset seed
+        values.append(noise)
+        noise = _noise_shift_18(noise)
+    for v in values:
+        jumped = (
+            _NOISE_JUMP_LO[v & 0xFF] ^ _NOISE_JUMP_MID[(v >> 8) & 0xFF] ^ _NOISE_JUMP_HI[v >> 16]
+        )
+        assert jumped == _noise_shift_18(v), hex(v)
+
+
+def test_the_14_shift_noise_jump_tables_match_14_lfsr_shifts() -> None:
+    # _update_output takes its first 14 noise shifts by table lookup; the
+    # Snare and Hi-Hat read the bit right after them, so the 14-shift state
+    # itself must match, not only the 18-shift total.
+    values = [1 << b for b in range(23)] + [0x7FFFFF, 0x400001, 0x2AAAAA, 0x555555]
+    noise = 1
+    for _ in range(2000):
+        values.append(noise)
+        noise = _noise_shift_18(noise)
+    for v in values:
+        expected = v
+        for _ in range(14):
+            if expected & 1:
+                expected ^= 0x800200
+            expected >>= 1
+        jumped = (
+            _NOISE_JUMP14_LO[v & 0xFF]
+            ^ _NOISE_JUMP14_MID[(v >> 8) & 0xFF]
+            ^ _NOISE_JUMP14_HI[v >> 16]
+        )
+        assert jumped == expected, hex(v)
+
+
+def _per_tick_increment(fnum: int, blk: int, ml: int, pm_on: int, col: int) -> int:
+    # The phase step as emu2413's calc_phase computes it each tick.
+    pm = _PM_TABLE[(fnum >> 6) & 7][col] if pm_on else 0
+    return (((fnum & 0x1FF) * 2 + pm) * _ML_TABLE[ml]) << blk >> 2
+
+
+def _assert_increments_current(o: Opll) -> None:
+    for slot in o._slot:
+        for col in range(8):
+            assert slot.pg_inc[col] == _per_tick_increment(
+                slot.fnum, slot.blk, slot.patch.ML, slot.patch.PM, col
+            ), (slot.number, col)
+
+
+def test_the_phase_increments_follow_fnum_block_and_patch() -> None:
+    # The cached increments must match the per-tick formula after every kind
+    # of change: F-number, block, instrument, a user-tone ML/PM write, rhythm
+    # mode, and a state load.
+    o = Opll()
+    _assert_increments_current(o)
+    o.write_reg(0x00, 0x4B)  # user modulator: PM on, ML 11
+    o.write_reg(0x01, 0x47)  # user carrier: PM on, ML 7
+    for ch in range(9):
+        o.write_reg(0x30 + ch, (ch % 3) << 4)  # instruments 0, 1, 2
+        o.write_reg(0x10 + ch, 0x40 + ch * 23)
+        o.write_reg(0x20 + ch, 0x10 | (ch & 7) << 1 | (ch & 1))
+    _assert_increments_current(o)
+    o.write_reg(0x00, 0x05)  # user modulator: PM off, ML 5
+    _assert_increments_current(o)
+    o.write_reg(0x0E, 0x20)  # rhythm mode: channels 6-8 take drum patches
+    _assert_increments_current(o)
+    o.generate_samples(735)
+    state = o.snapshot()
+    loaded = Opll()
+    restore_state(loaded, state, "opll")
+    _assert_increments_current(loaded)
+    assert loaded.generate_samples(735) == o.generate_samples(735)
+
+
 def test_a_fresh_chip_is_idle_after_its_first_call() -> None:
     # reset() requests every slot's update; the first call commits them.
     o = Opll()
     assert not o._is_idle()
     assert _max_abs(o.generate_samples(735)) == 0
     assert o._is_idle()
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 1023, 1024, 1025, 3000])
+@pytest.mark.parametrize("counters", ["fresh", "near_wrap"])
+def test_batched_idle_ticks_match_single_idle_ticks(count: int, counters: str) -> None:
+    # _idle_ticks(count) runs the vibrato phase in runs of one column; start
+    # 2 ticks before a column change (and before the 32-bit wrap) so every
+    # count crosses one.
+    batched = _released_chip(rhythm=True)
+    single = _released_chip(rhythm=True)
+    for o in (batched, single):
+        if counters == "near_wrap":
+            o._pm_phase = 0xFFFFFFFE
+            o._am_phase = 0xFFFFFFFD
+            o._eg_counter = 0xFFFFFFFC
+        else:
+            o._pm_phase = (o._pm_phase | 1023) - 1
+    batched._idle_ticks(count)
+    for _ in range(count):
+        single._idle_tick()
+    assert batched.snapshot() == single.snapshot()
+    assert batched._short_noise == single._short_noise
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 735, 4000])
+def test_a_silent_call_runs_the_same_ticks_as_the_sample_loop(n: int) -> None:
+    # An idle call skips the per-sample loop; it must leave the state and
+    # decimator phase where the loop of single ticks does, with silent output.
+    o = _released_chip(rhythm=False)
+    ref = _released_chip(rhythm=False)
+    assert o._is_idle()
+    phase = ref._resample_phase
+    for _ in range(n):
+        while CPU_CLOCK_HZ > phase:
+            phase += 72 * AUDIO_SAMPLE_RATE
+            ref._idle_tick()
+        phase -= CPU_CLOCK_HZ
+    ref._resample_phase = phase
+    assert o.generate_samples(n) == bytearray(n * 2)
+    assert o.snapshot() == ref.snapshot()
 
 
 def test_a_key_on_after_a_silent_call_takes_the_full_path() -> None:
