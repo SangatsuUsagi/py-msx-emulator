@@ -345,22 +345,26 @@ def _noise_steps(noise: int, steps: int) -> int:
     return noise
 
 
-def _build_noise_jump(shift: int, size: int) -> list[int]:
-    """_NOISE_SHIFTS_PER_TICK LFSR shifts of each value `v << shift`, v in [0, size)."""
+def _build_noise_jump(shift: int, size: int, steps: int) -> list[int]:
+    """`steps` LFSR shifts of each value `v << shift`, v in [0, size)."""
     table = [0] * size
     for v in range(size):
-        table[v] = _noise_steps(v << shift, _NOISE_SHIFTS_PER_TICK)
+        table[v] = _noise_steps(v << shift, steps)
     return table
 
 
 # The 18 LFSR shifts of one native tick, as one lookup per byte of the
 # 23-bit register: each shift is linear over GF(2) (a right shift XOR bit 0
 # times the taps), so 18 shifts of a value are the XOR of 18 shifts of its
-# bytes. _idle_tick and _idle_ticks use these; _update_output keeps its
-# 14/2/2 split.
-_NOISE_JUMP_LO = _build_noise_jump(0, 256)
-_NOISE_JUMP_MID = _build_noise_jump(8, 256)
-_NOISE_JUMP_HI = _build_noise_jump(16, 128)
+# bytes. _idle_tick and _idle_ticks use these.
+_NOISE_JUMP_LO = _build_noise_jump(0, 256, _NOISE_SHIFTS_PER_TICK)
+_NOISE_JUMP_MID = _build_noise_jump(8, 256, _NOISE_SHIFTS_PER_TICK)
+_NOISE_JUMP_HI = _build_noise_jump(16, 128, _NOISE_SHIFTS_PER_TICK)
+# The same for the first 14 shifts of _update_output's 14/2/2 split. Its two
+# 2-shift steps stay inline: unrolled, they are faster than 3 lookups.
+_NOISE_JUMP14_LO = _build_noise_jump(0, 256, 14)
+_NOISE_JUMP14_MID = _build_noise_jump(8, 256, 14)
+_NOISE_JUMP14_HI = _build_noise_jump(16, 128, 14)
 
 # _Slot.type: an operator's role. Bit 0 is set for the carrier and for a rhythm
 # voice (emu2413's slot type).
@@ -1112,7 +1116,8 @@ class Opll:
         tremolo) -- rather than 9 duplicated inline copies. They take every
         input as an argument, so no closure is built per tick.
         `_update_noise`'s LFSR step is likewise inlined at its 3 fixed
-        points (14/2/2 cycles) rather than called, but that specific
+        points (14/2/2 cycles) rather than called: the 14 shifts as one
+        lookup per byte (_NOISE_JUMP14_*), each 2 shifts unrolled. That specific
         14/2/2 split and interleaving with the rhythm-voice calculations is
         NOT collapsed -- it is load-bearing (see
         test_noise_lfsr_advances_18_shifts_per_native_tick).
@@ -1140,10 +1145,11 @@ class Opll:
             val = _pair(mod6, car6, lfo_am)
             out[9] = val
         total += val
-        for _ in range(14):  # inlined _update_noise(14)
-            if noise & 1:
-                noise ^= _NOISE_TAPS
-            noise >>= 1
+        noise = (  # _update_noise(14), as one jump-table lookup per byte
+            _NOISE_JUMP14_LO[noise & 0xFF]
+            ^ _NOISE_JUMP14_MID[(noise >> 8) & 0xFF]
+            ^ _NOISE_JUMP14_HI[(noise >> 16) & 0x7F]
+        )
 
         if not self._rhythm_mode:
             val = -_pair(slots[14], slots[15], lfo_am) >> 1
@@ -1173,10 +1179,12 @@ class Opll:
             val = _voice(sd, sd.wave_table[phase])
             out[11] = val
             total += val
-        for _ in range(2):  # inlined _update_noise(2)
-            if noise & 1:
-                noise ^= _NOISE_TAPS
-            noise >>= 1
+        if noise & 1:  # inlined _update_noise(2), unrolled
+            noise ^= _NOISE_TAPS
+        noise >>= 1
+        if noise & 1:
+            noise ^= _NOISE_TAPS
+        noise >>= 1
 
         if not self._rhythm_mode:
             val = -_pair(slots[16], slots[17], lfo_am) >> 1
@@ -1197,10 +1205,12 @@ class Opll:
             val = _voice(cym, cym.wave_table[phase])
             out[13] = val
             total += val
-        for _ in range(2):  # inlined _update_noise(2)
-            if noise & 1:
-                noise ^= _NOISE_TAPS
-            noise >>= 1
+        if noise & 1:  # inlined _update_noise(2), unrolled
+            noise ^= _NOISE_TAPS
+        noise >>= 1
+        if noise & 1:
+            noise ^= _NOISE_TAPS
+        noise >>= 1
 
         self._noise = noise
         return total

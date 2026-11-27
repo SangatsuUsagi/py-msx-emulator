@@ -24,6 +24,9 @@ from msx.opll import (
     _FULLSIN_TABLE,
     _HALFSIN_TABLE,
     _ML_TABLE,
+    _NOISE_JUMP14_HI,
+    _NOISE_JUMP14_LO,
+    _NOISE_JUMP14_MID,
     _NOISE_JUMP_HI,
     _NOISE_JUMP_LO,
     _NOISE_JUMP_MID,
@@ -681,6 +684,29 @@ def test_the_noise_jump_tables_match_18_lfsr_shifts() -> None:
             _NOISE_JUMP_LO[v & 0xFF] ^ _NOISE_JUMP_MID[(v >> 8) & 0xFF] ^ _NOISE_JUMP_HI[v >> 16]
         )
         assert jumped == _noise_shift_18(v), hex(v)
+
+
+def test_the_14_shift_noise_jump_tables_match_14_lfsr_shifts() -> None:
+    # _update_output takes its first 14 noise shifts by table lookup; the
+    # Snare and Hi-Hat read the bit right after them, so the 14-shift state
+    # itself must match, not only the 18-shift total.
+    values = [1 << b for b in range(23)] + [0x7FFFFF, 0x400001, 0x2AAAAA, 0x555555]
+    noise = 1
+    for _ in range(2000):
+        values.append(noise)
+        noise = _noise_shift_18(noise)
+    for v in values:
+        expected = v
+        for _ in range(14):
+            if expected & 1:
+                expected ^= 0x800200
+            expected >>= 1
+        jumped = (
+            _NOISE_JUMP14_LO[v & 0xFF]
+            ^ _NOISE_JUMP14_MID[(v >> 8) & 0xFF]
+            ^ _NOISE_JUMP14_HI[v >> 16]
+        )
+        assert jumped == expected, hex(v)
 
 
 def _per_tick_increment(fnum: int, blk: int, ml: int, pm_on: int, col: int) -> int:
