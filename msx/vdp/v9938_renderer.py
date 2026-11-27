@@ -21,7 +21,7 @@ from msx.vdp._v9938_defs import (
     display_width_of,
     even_odd_enabled_of,
 )
-from msx.vdp.renderer import _CB_ROWS
+from msx.vdp.renderer import _CB_ROWS, _ROW_BYTES
 from msx.vdp.vdp import FramebufferFormat, _channel_tables_indexed
 
 if TYPE_CHECKING:
@@ -169,35 +169,13 @@ def _g5_luts(tp: bool, border: int) -> tuple[bytes, bytes, bytes, bytes]:
     return _G5_LUT_CACHE[key]
 
 
-# Precomputed tile-row lookup: _ROW_BYTES[pat][fg][bg] → 8-byte slice.
-#
-# PORT-NOTE: three-level nested list of bytes objects, each level a separate
-#   heap-allocated PyObject with its own indirection/refcount, built once at
-#   import via triple-nested comprehension and indexed _ROW_BYTES[pat][fg][bg]
-#   in the hottest tile-rendering loops (_render_g1/_render_g2/_render_text/
-#   _render_mc in this file; the MSX1 equivalent is renderer.py's own
-#   _ROW_BYTES).
-# Rust equivalent: flatten to a single [u8; 256*16*16*8] (or
-#   [[u8;8]; 256*16*16]) const array indexed by pat*256 + fg*16 + bg (built at
-#   compile time via a const fn or build script) — a single contiguous
-#   cache-friendly lookup instead of three pointer chases.
-# C++ equivalent: a single flat std::array<uint8_t, 256*16*16*8> (or
-#   std::array<std::array<uint8_t,8>, 256*16*16>) computed once via a
-#   constexpr function or static initializer.
-# Kept as-is here because: eliminates the 8-iteration per-pixel Python loop
-#   in the tile renderers; Python has no cheaper way to express a flat
-#   compile-time-computed array of this size than nested lists.
-_ROW_BYTES: list[list[list[bytes]]] = [
-    [
-        [bytes((fg if (pat >> (7 - px)) & 1 else bg) for px in range(8)) for bg in range(16)]
-        for fg in range(16)
-    ]
-    for pat in range(256)
-]
+# Tile rows: _ROW_BYTES[pat][fg][bg] (8-byte slice, _render_g1) and
+# _CB_ROWS (_render_g2) are imported from msx/vdp/renderer.py, which holds
+# their PORT-NOTEs.
 
 # Precomputed text-row lookup: _TEXT6_BYTES[pat][fg][bg] → 6-byte slice.
-# Same nested-list-LUT shape and PORT-NOTE as _ROW_BYTES above (6-byte rows
-# instead of 8-byte).
+# Same nested-list-LUT shape and PORT-NOTE as renderer.py's _ROW_BYTES (6-byte
+# rows instead of 8-byte).
 _TEXT6_BYTES: list[list[list[bytes]]] = [
     [
         [bytes((fg if (pat >> (7 - px)) & 1 else bg) for px in range(6)) for bg in range(16)]
@@ -1028,11 +1006,14 @@ def _render_g2(
     # low 3 bits and tile * 8 clears them, so (off + py) & mask equals
     # (off & mask) + py. The masked offset is at most 0x1FFF and each base is
     # 8 KB-aligned (at most 0x1E000), so the sum needs no 0x1FFFF wrap.
+    # PORT-NOTE: as renderer.py's _render_g2, the scratch arrays and the
+    #   joined scanline are Python-only; a native port writes each 8-byte row
+    #   straight into the frame buffer.
     pat_addr = [0] * 32
     col_addr = [0] * 32
     parts = [b""] * 32
     join = b"".join
-    cached_row = -1
+    cached_row = -1  # matches no row, so the first scanline fills the cache
     for scan in range(y_start, ye):
         vline = (scan + vscroll) & 0xFF
         row = vline >> 3

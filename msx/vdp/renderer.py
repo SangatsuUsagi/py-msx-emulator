@@ -15,12 +15,18 @@ _H = 192
 # Precomputed tile-row lookup: _ROW_BYTES[pat][fg][bg] → 8-byte slice.
 # Eliminates the 8-iteration per-pixel Python loop in G1/G2 renderers.
 # Memory cost: 256 × 16 × 16 × 8 bytes ≈ 512 KB, built once at import time.
+# msx/vdp/v9938_renderer.py imports this table for its Graphic 1 renderer.
 #
 # PORT-NOTE: three-level nested list of bytes objects, each level a separate
-#   heap-allocated PyObject with its own indirection/refcount. Same shape as
-#   msx/vdp/v9938_renderer.py's _ROW_BYTES/_TEXT6_BYTES (MSX2 renderer) — see
-#   that file's PORT-NOTE for the full Rust/C++ sketch (flatten to a single
-#   const array indexed by pat*256 + fg*16 + bg).
+#   heap-allocated PyObject with its own indirection/refcount, indexed
+#   _ROW_BYTES[pat][fg][bg] in the hottest tile-rendering loops.
+# Rust equivalent: flatten to a single [u8; 256*16*16*8] (or
+#   [[u8;8]; 256*16*16]) const array indexed by pat*256 + fg*16 + bg (built at
+#   compile time via a const fn or build script) — a single contiguous
+#   cache-friendly lookup instead of three pointer chases.
+# C++ equivalent: a single flat std::array<uint8_t, 256*16*16*8> (or
+#   std::array<std::array<uint8_t,8>, 256*16*16>) computed once via a
+#   constexpr function or static initializer.
 # Kept as-is here because: eliminates the 8-iteration per-pixel Python loop
 #   in the G1/G2 renderers; Python has no cheaper way to express a flat
 #   compile-time-computed array of this size than nested lists.
@@ -38,9 +44,12 @@ _ROW_BYTES: list[list[list[bytes]]] = [
 # _ROW_BYTES regrouped by colour byte for Graphic 2: _CB_ROWS[bd][cb][pat] is
 # _ROW_BYTES[pat][fg][bg], with fg/bg the high/low nibble of the colour byte
 # cb and a 0 nibble replaced by the backdrop bd. It holds the same bytes
-# objects, so it adds only the 16 x 256 lists of references.
-# PORT-NOTE: a flat const array indexed by (bd * 256 + cb) * 256 + pat, or an
-#   index into _ROW_BYTES computed per colour byte.
+# objects, but its 16 x 256 lists of 256 references take about 9 MB on
+# 64-bit CPython and about 24 ms to build at import.
+# msx/vdp/v9938_renderer.py's _render_g2 uses it too, with bd = _colour0().
+# PORT-NOTE: flat, this table is 8 MiB of row data. Prefer an index into
+#   _ROW_BYTES computed once per colour byte (fg and bg resolved from cb and
+#   bd), so the native core needs only the 512 KB _ROW_BYTES.
 _CB_ROWS: list[list[list[bytes]]] = []
 for _bd in range(16):
     _by_cb: list[list[bytes]] = []
@@ -194,8 +203,7 @@ def _render_g2(vdp: VDP, buf: bytearray) -> None:
     # value (at most 0x1FFF) never needs the & 0x3FFF wrap. The colour byte
     # selects its fg/bg-resolved pattern table from _CB_ROWS. Each scanline
     # is joined from its 32 tile rows and stored with one slice assignment
-    # (192 per frame instead of 6144). All behaviour-preserving; the goal is
-    # fewer per-iteration operations.
+    # (192 per frame instead of 6144).
     # PORT-NOTE: pat_addr/col_addr/parts are fixed 32-entry scratch arrays;
     #   a native port writes each 8-byte row straight into the frame buffer.
     vram = vdp.vram

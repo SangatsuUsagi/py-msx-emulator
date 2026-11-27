@@ -332,6 +332,9 @@ def _dump_to_patch(dump: tuple[int, ...] | bytes, off: int = 0) -> tuple[_Patch,
 # The noise LFSR's feedback taps (emu2413: update_noise).
 _NOISE_TAPS = 0x800200
 
+# The noise LFSR shifts in one native tick: the 14 + 2 + 2 of _update_output.
+_NOISE_SHIFTS_PER_TICK = 18
+
 
 def _noise_steps(noise: int, steps: int) -> int:
     """The noise LFSR after `steps` shifts (emu2413: update_noise, repeated)."""
@@ -343,17 +346,18 @@ def _noise_steps(noise: int, steps: int) -> int:
 
 
 def _build_noise_jump(shift: int, size: int) -> list[int]:
-    """18 LFSR shifts of each value `v << shift`, v in [0, size)."""
+    """_NOISE_SHIFTS_PER_TICK LFSR shifts of each value `v << shift`, v in [0, size)."""
     table = [0] * size
     for v in range(size):
-        table[v] = _noise_steps(v << shift, 18)
+        table[v] = _noise_steps(v << shift, _NOISE_SHIFTS_PER_TICK)
     return table
 
 
 # The 18 LFSR shifts of one native tick, as one lookup per byte of the
 # 23-bit register: each shift is linear over GF(2) (a right shift XOR bit 0
 # times the taps), so 18 shifts of a value are the XOR of 18 shifts of its
-# bytes. _idle_tick uses these; _update_output keeps its 14/2/2 split.
+# bytes. _idle_tick and _idle_ticks use these; _update_output keeps its
+# 14/2/2 split.
 _NOISE_JUMP_LO = _build_noise_jump(0, 256)
 _NOISE_JUMP_MID = _build_noise_jump(8, 256)
 _NOISE_JUMP_HI = _build_noise_jump(16, 128)
@@ -410,23 +414,34 @@ class _Slot:
         self.eg_out = _EG_MUTE
         self.patch: _Patch = _null_patch()
         self.update_requests = 0
-        # Derived, not saved: (1 << eg_shift) - 1, set wherever eg_shift is.
+        # Derived, not saved: (1 << eg_shift) - 1. _set_eg_shift sets both.
         self.eg_mask = 0
         # Derived, not saved: the phase increment per PM table column (see
-        # _pg_increments), set wherever fnum, blk or patch change.
+        # _pg_increments). Opll._refresh_pg sets it wherever fnum, blk or
+        # patch change: _set_patch, _set_fnumber, _set_block, user patch
+        # registers 0x00/0x01 (ML, PM) and apply_state.
         self.pg_inc = _pg_increments(self.fnum, self.blk, self.patch)
+
+
+def _set_eg_shift(slot: _Slot, shift: int) -> None:
+    """Set the envelope rate shift and its derived mask together."""
+    slot.eg_shift = shift
+    slot.eg_mask = (1 << shift) - 1
 
 
 def _pg_increments(fnum: int, blk: int, patch: _Patch) -> list[int]:
     """The phase generator's increment for each of the 8 PM table columns
-    (emu2413: calc_phase, ((fnum * 2 + pm) * ml) << blk >> 2). Without
-    vibrato (PM 0) all 8 are the same."""
+    (emu2413: calc_phase, (((fnum & 0x1FF) * 2 + pm) * ml << blk) >> 2).
+    Without vibrato (PM 0) all 8 are the same."""
     base = (fnum & 0x1FF) * 2
     ml = _ML_TABLE[patch.ML]
+    # Row 0 of _PM_TABLE is all 0, the same as no vibrato.
+    # base + pm >= 0: PM row r has |pm| <= r and needs fnum >= 64 * r, so
+    # base >= 128 * r. A port can keep the sum unsigned.
+    pm_row = _PM_TABLE[(fnum >> 6) & 7] if patch.PM else _PM_TABLE[0]
     incs = [0] * 8
     for col in range(8):
-        pm = _PM_TABLE[(fnum >> 6) & 7][col] if patch.PM else 0
-        incs[col] = ((base + pm) * ml << blk) >> 2
+        incs[col] = (((base + pm_row[col]) * ml) << blk) >> 2
     return incs
 
 
@@ -721,8 +736,7 @@ class Opll:
         if req & (_UPDATE_RKS | _UPDATE_EG):
             p_rate = self._get_parameter_rate(slot)
             if p_rate == 0:
-                slot.eg_shift = 0
-                slot.eg_mask = 0
+                _set_eg_shift(slot, 0)
                 slot.eg_rate_h = 0
                 slot.eg_rate_l = 0
                 slot.update_requests = 0
@@ -730,10 +744,9 @@ class Opll:
             slot.eg_rate_h = min(15, p_rate + (slot.rks >> 2))
             slot.eg_rate_l = slot.rks & 3
             if slot.eg_state == _ATTACK:
-                slot.eg_shift = (13 - slot.eg_rate_h) if 0 < slot.eg_rate_h < 12 else 0
+                _set_eg_shift(slot, (13 - slot.eg_rate_h) if 0 < slot.eg_rate_h < 12 else 0)
             else:
-                slot.eg_shift = (13 - slot.eg_rate_h) if slot.eg_rate_h < 13 else 0
-            slot.eg_mask = (1 << slot.eg_shift) - 1
+                _set_eg_shift(slot, (13 - slot.eg_rate_h) if slot.eg_rate_h < 13 else 0)
         slot.update_requests = 0
 
     def _slot_on(self, i: int) -> None:
@@ -882,8 +895,9 @@ class Opll:
             select = self._mod if reg == 0x00 else self._car
             for ch in range(9):
                 if self._patch_number[ch] == 0:
-                    self._refresh_pg(select(ch))  # ML and PM changed
-            self._notify_user_patch_slots(select, _UPDATE_RKS | _UPDATE_EG)
+                    slot = select(ch)
+                    self._refresh_pg(slot)  # ML and PM changed
+                    self._request_update(slot, _UPDATE_RKS | _UPDATE_EG)
         elif reg == 0x02:
             p = self._patch[0]
             p.KL = (data >> 6) & 3
@@ -1251,7 +1265,7 @@ class Opll:
         self._noise = (
             _NOISE_JUMP_LO[noise & 0xFF]
             ^ _NOISE_JUMP_MID[(noise >> 8) & 0xFF]
-            ^ _NOISE_JUMP_HI[noise >> 16]
+            ^ _NOISE_JUMP_HI[(noise >> 16) & 0x7F]
         )
         return 0
 
@@ -1263,39 +1277,47 @@ class Opll:
         envelope counter each add 1 per tick, and each phase generator adds
         its cached increment for the tick's vibrato column. That column is
         bits 12:10 of the vibrato phase, so it changes every 1024 ticks, and
-        the phase sum is done once per run of one column. The short noise is
-        read from the phase outputs of the tick before, so the last tick runs
-        through _idle_tick. The noise LFSR still steps once per tick.
+        the phase sum is done once per run of one column: adding the increment
+        `run` times modulo _DP_WIDTH equals adding increment * run modulo
+        _DP_WIDTH. The short noise is read from the phase outputs of the tick
+        before, so the last tick runs through _idle_tick. The noise LFSR has
+        no closed form here: it still takes one 18-shift table jump
+        (_NOISE_JUMP_*) per tick.
         """
-        k = count - 1
-        if k > 0:
+        bulk = count - 1  # the ticks before the last one
+        if bulk > 0:
             pm_phase = self._pm_phase
             slots = self._slot
             done = 0
-            while done < k:
-                next_pm = pm_phase + done + 1
+            while done < bulk:
+                # The vibrato phase of tick done + 1, after its _update_ampm.
+                next_pm = (pm_phase + done + 1) & 0xFFFFFFFF
                 pm_col = (next_pm >> 10) & 7
+                # The column is bits 12:10, so it holds for 1024 ticks: the
+                # ticks left until bit 10 next changes.
                 run = 1024 - (next_pm & 1023)
-                if run > k - done:
-                    run = k - done
+                if run > bulk - done:
+                    run = bulk - done
                 for i in range(18):
                     slot = slots[i]
+                    # pg_inc <= 987_840 and run <= 1024, so the sum stays
+                    # below 2**31 before the mask (fits a signed 32-bit int).
                     slot.pg_phase = (slot.pg_phase + slot.pg_inc[pm_col] * run) & (_DP_WIDTH - 1)
                 done += run
             for i in range(18):
                 slot = slots[i]
                 slot.pg_out = slot.pg_phase >> _DP_BASE_BITS
-            self._pm_phase = (pm_phase + k) & 0xFFFFFFFF
-            am_phase = (self._am_phase + k) & 0xFFFFFFFF
+            self._pm_phase = (pm_phase + bulk) & 0xFFFFFFFF
+            am_phase = (self._am_phase + bulk) & 0xFFFFFFFF
             self._am_phase = am_phase
             self._lfo_am = _AM_TABLE[(am_phase >> 6) % _AM_TABLE_LEN]
-            self._eg_counter = (self._eg_counter + k) & 0xFFFFFFFF
+            self._eg_counter = (self._eg_counter + bulk) & 0xFFFFFFFF
             noise = self._noise
-            for _ in range(k):
+            for _ in range(bulk):
                 noise = (
                     _NOISE_JUMP_LO[noise & 0xFF]
                     ^ _NOISE_JUMP_MID[(noise >> 8) & 0xFF]
-                    ^ _NOISE_JUMP_HI[noise >> 16]
+                    ^ _NOISE_JUMP_HI[(noise >> 16) & 0x7F]
                 )
             self._noise = noise
         self._idle_tick()
@@ -1322,10 +1344,14 @@ class Opll:
         # loop gives each sample the fewest ticks that bring the phase to
         # CPU_CLOCK_HZ, so after n samples the chip has run the fewest ticks
         # T with phase + T * _PHASE_PER_TICK >= n * CPU_CLOCK_HZ.
+        # PORT-NOTE: n * CPU_CLOCK_HZ passes 2**31 at n = 600 (one NTSC frame
+        # is n = 735), so these intermediates need a signed 64-bit integer;
+        # only the new phase fits 32 bits.
         if self._is_idle():
             need = n * CPU_CLOCK_HZ - phase
-            ticks = -(-need // _PHASE_PER_TICK) if need > 0 else 0
-            if ticks > 0:
+            ticks = 0
+            if need > 0:
+                ticks = (need + _PHASE_PER_TICK - 1) // _PHASE_PER_TICK  # ceil(need / P)
                 self._idle_ticks(ticks)
             self._resample_phase = phase + ticks * _PHASE_PER_TICK - n * CPU_CLOCK_HZ
             return out
@@ -1520,8 +1546,7 @@ def _restore_slot_fields(s: _Slot, d: _SlotState) -> None:
     s.pg_keep = d["pg_keep"]
     s.pg_phase = d["pg_phase"]
     s.eg_state = d["eg_state"]
-    s.eg_shift = d["eg_shift"]
-    s.eg_mask = (1 << s.eg_shift) - 1
+    _set_eg_shift(s, d["eg_shift"])
     s.eg_rate_h = d["eg_rate_h"]
     s.eg_rate_l = d["eg_rate_l"]
     s.rks = d["rks"]
