@@ -93,6 +93,8 @@ sudo python3 tools/dskdd.py write msxdisk.dsk /dev/sdb --verify  # image -> disk
 
 Exit status: `0` success, `1` error, `2` the script imaged the disk, but some sectors stayed unreadable (zero-filled in the image, listed on stdout).
 
+When sectors stay unreadable, `read` also writes their numbers to `<image>.bad` beside the image, in the same `14, 20-21` form. The emulator reads that file when it mounts the image and ends a read of those sectors with a CRC error, so a copy-protection check that expects the error passes (see the floppy disk section of the [README](../README.md#floppy-disk-drive-wd2793)). A read with no unreadable sector deletes an old `<image>.bad`. `write` prints a note when `<image>.bad` exists: a normal drive writes every sector with a good CRC, so the written disk does not keep that protection.
+
 ## `bas2wav.py`
 
 Converts an ASCII BASIC program (a `.BAS` text file) to a WAV file of an MSX tape. Play the WAV into a real MSX to load the program, instead of typing it in. The WAV holds an MSX ASCII tape file at 1200 baud, the same format that `SAVE"CAS:NAME"` writes.

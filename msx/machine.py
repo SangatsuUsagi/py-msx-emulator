@@ -371,6 +371,25 @@ class Machine:
         self._error_text = b""
         return STATUS_OK
 
+    def set_disk_crc_errors(self, drive: int, sectors: list[int]) -> int:
+        """Replace the CRC-error sectors of the image in `drive` (0 = A) with
+        `sectors` (logical sector numbers) and return STATUS_OK. A read of
+        such a sector ends with a CRC error (fdc-disk-image). Returns
+        STATUS_NO_DRIVE for a machine without that drive, STATUS_NO_MEDIUM
+        for an empty drive and STATUS_BAD_ARGUMENT for a sector outside the
+        image, changing nothing."""
+        if self.fdc is None or not self._has_drive(drive):
+            return self._fail(STATUS_NO_DRIVE, f"no floppy drive {drive} on this machine")
+        image = self.fdc.drives[drive].image
+        if image is None:
+            return self._fail(STATUS_NO_MEDIUM, f"no disk in floppy drive {drive}")
+        try:
+            image.set_crc_error_sectors(sectors)
+        except ValueError as exc:
+            return self._fail(STATUS_BAD_ARGUMENT, str(exc))
+        self._error_text = b""
+        return STATUS_OK
+
     def last_error_text(self) -> bytes:
         """The UTF-8 message of the last call that failed with a status other
         than STATUS_OK (or an empty result from read_media, read_memory,

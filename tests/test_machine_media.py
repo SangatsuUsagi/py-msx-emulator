@@ -212,3 +212,61 @@ def test_a_bad_write_protect_flag_leaves_the_drive_unchanged() -> None:
     assert m.last_error_text() == b"write_protected 2 is not 0 or 1"
     assert m.fdc.drives[0].image is before
     assert m.fdc.drives[0].disk_changed is False
+
+
+# -- machine-core "The core API sets a mounted disk's CRC-error sectors" -------
+
+def _crc_error(m: Machine, drive: int, lsn: int) -> bool:
+    assert m.fdc is not None
+    image = m.fdc.drives[drive].image
+    assert image is not None
+    return image.has_crc_error(lsn)
+
+
+def test_set_disk_crc_errors_marks_the_sectors() -> None:
+    m = _fdc_machine()
+    assert m.mount_disk(0, _2DD, False) == STATUS_OK
+    assert m.set_disk_crc_errors(0, [14]) == STATUS_OK
+    assert m.last_error_text() == b""
+    assert _crc_error(m, 0, 14)
+    assert not _crc_error(m, 0, 15)
+    # A READ SECTOR of LSN 14 (track 0, side 1, sector 6) ends with CRC ERROR.
+    assert m.fdc is not None
+    wd = m.fdc.controller
+    assert isinstance(wd, WD2793)
+    wd.drive = m.fdc.drives[0]
+    wd.drive.side = 1
+    wd.set_track(0)
+    wd.set_sector(6)
+    wd.set_command(0x80)
+    for _ in range(SECTOR_SIZE):
+        wd.get_data()
+    assert wd.get_status() & 0x08
+
+
+def test_set_disk_crc_errors_rejects_a_sector_outside_the_image() -> None:
+    m = _fdc_machine()
+    m.mount_disk(0, _2DD, False)
+    assert m.set_disk_crc_errors(0, [14, 1440]) == STATUS_BAD_ARGUMENT
+    assert b"1440" in m.last_error_text()
+    assert not _crc_error(m, 0, 14)
+
+
+def test_set_disk_crc_errors_on_an_empty_drive_returns_a_status() -> None:
+    m = _fdc_machine()
+    assert m.set_disk_crc_errors(0, [14]) == STATUS_NO_MEDIUM
+    assert m.last_error_text() != b""
+
+
+def test_set_disk_crc_errors_on_a_missing_drive_returns_a_status() -> None:
+    m = _fdc_machine(drives=1)
+    assert m.set_disk_crc_errors(1, [14]) == STATUS_NO_DRIVE
+    assert make_machine(rom=_ROM).set_disk_crc_errors(0, []) == STATUS_NO_DRIVE
+
+
+def test_a_new_mount_starts_with_no_crc_error_sectors() -> None:
+    m = _fdc_machine()
+    m.mount_disk(0, _2DD, False)
+    m.set_disk_crc_errors(0, [14])
+    assert m.mount_disk(0, _2DD, False) == STATUS_OK
+    assert not _crc_error(m, 0, 14)

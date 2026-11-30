@@ -301,10 +301,21 @@ def test_an_earlier_version_with_a_float_is_rejected_as_a_version_mismatch() -> 
     decoded["out_time"] = 22458.33333141287   # an older format with a float
     target = _ran(1)
     before = state.save_state(target)
-    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 26"):
+    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 27"):
         state.load_state(target, json.dumps(decoded).encode("utf-8"))
     assert state.save_state(target) == before
 
+
+
+def test_a_snapshot_of_format_version_26_is_rejected() -> None:
+    # Format 27 added the CRC-error sector fields; no migration from 26.
+    decoded = json.loads(state.save_state(_ran(1)))
+    decoded["format_version"] = 26
+    target = _ran(1)
+    before = state.save_state(target)
+    with pytest.raises(ValueError, match="incompatible state file: version 26, expected 27"):
+        state.load_state(target, json.dumps(decoded).encode("utf-8"))
+    assert state.save_state(target) == before
 
 # ---------------------------------------------------------------------------
 # machine-state "A snapshot is bound to its machine configuration"

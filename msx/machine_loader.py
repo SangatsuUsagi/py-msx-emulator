@@ -1097,6 +1097,10 @@ def _build_fdc(config: _ResolvedConfig) -> "FloppyDisk":
         if disk is None:
             continue
         image = DskDiskImage(disk.data, write_protected=disk.write_protected)
+        try:
+            image.set_crc_error_sectors(disk.crc_error_sectors)
+        except ValueError as exc:
+            raise MachineLoadError(f"MachineConfig disk for drive {idx}: {exc}") from exc
         device.mount(image, drive=idx)
     return device
 

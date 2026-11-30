@@ -21,16 +21,84 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class DiskMedium:
-    """A disk image the host read from a .dsk file."""
+    """A disk image the host read from a .dsk file, with the CRC-error
+    sectors of its `.bad` sidecar file (ascending; empty with no sidecar)."""
 
     data: bytes
     write_protected: bool = False
+    crc_error_sectors: tuple[int, ...] = ()
+
+
+# The size of one sector of a .dsk image (the core's SECTOR_SIZE).
+_SECTOR_SIZE = 512
 
 
 def read_disk_medium(path: Path) -> DiskMedium:
-    """Read a .dsk file, write-protected when the file is not writable.
-    Raises OSError when it cannot be read."""
-    return DiskMedium(path.read_bytes(), not os.access(path, os.W_OK))
+    """Read a .dsk file, write-protected when the file is not writable, and
+    its `.bad` sidecar file when there is one. Raises OSError when the image
+    cannot be read, and ValueError naming the sidecar when the sidecar cannot
+    be read, is not valid, or names a sector outside the image."""
+    data = path.read_bytes()
+    sectors = read_crc_error_sidecar(path, len(data) // _SECTOR_SIZE)
+    return DiskMedium(data, not os.access(path, os.W_OK), tuple(sectors))
+
+
+def crc_error_sidecar_path(image_path: Path) -> Path:
+    """The sidecar file of `image_path`: the same name with `.bad` added."""
+    return image_path.with_name(image_path.name + ".bad")
+
+
+def read_crc_error_sidecar(image_path: Path, num_sectors: int) -> list[int]:
+    """The CRC-error sectors that `image_path`'s `.bad` sidecar lists,
+    ascending and without duplicates, or [] when there is no sidecar.
+
+    The sidecar is UTF-8 text. Text after `#` is a comment. Each line holds
+    decimal sector numbers `N` and ranges `N-M` (N <= M), separated by commas;
+    blank lines are ignored. This is the form that tools/dskdd.py prints and
+    writes.
+
+    Raises:
+        ValueError: The message names the sidecar. The sidecar cannot be
+            read, an entry is not valid, or a sector is not below
+            `num_sectors`.
+    """
+    sidecar = crc_error_sidecar_path(image_path)
+    try:
+        text = sidecar.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{sidecar}: cannot read: {exc}") from exc
+    sectors: set[int] = set()
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        content = line.split("#", 1)[0].strip()
+        if content == "":
+            continue
+        for entry in content.split(","):
+            first, last = _parse_sector_range(entry.strip())
+            if first < 0 or last < first:
+                raise ValueError(f"{sidecar}:{line_number}: invalid entry {entry.strip()!r}")
+            if last >= num_sectors:
+                raise ValueError(
+                    f"{sidecar}:{line_number}: sector {last} outside the image "
+                    f"(0..{num_sectors - 1})"
+                )
+            for lsn in range(first, last + 1):
+                sectors.add(lsn)
+    return sorted(sectors)
+
+
+def _parse_sector_range(entry: str) -> tuple[int, int]:
+    """`N` or `N-M` as (first, last); (-1, -1) when the entry is not valid."""
+    parts = entry.split("-")
+    if len(parts) > 2:
+        return -1, -1
+    for part in parts:
+        if part == "" or not all("0" <= ch <= "9" for ch in part):
+            return -1, -1
+    first = int(parts[0])
+    last = int(parts[-1])
+    return first, last
 
 
 class DiskFiles:
@@ -111,7 +179,9 @@ def swap_disk(
     working directory, with `~` expanded. Raises OSError or ValueError,
     leaving the drive and its recorded file as they were, when the file
     cannot be read, is not a valid image, the drive does not exist, or the
-    outgoing image cannot be written back (it then stays dirty)."""
+    outgoing image cannot be written back (it then stays dirty). The image's
+    `.bad` sidecar gives its CRC-error sectors (read_disk_medium); a bad
+    sidecar fails the swap before anything changes."""
     full_path = path.expanduser() if path is not None else None
     medium = read_disk_medium(full_path) if full_path is not None else None
     outgoing_path = disk_files.path(drive)
@@ -123,6 +193,9 @@ def swap_disk(
         status = machine.eject_disk(drive)
     else:
         status = machine.mount_disk(drive, medium.data, medium.write_protected)
+        if status == STATUS_OK and medium.crc_error_sectors:
+            # read_disk_medium checked the sectors against the image size.
+            status = machine.set_disk_crc_errors(drive, list(medium.crc_error_sectors))
     if status != STATUS_OK:
         message = machine.last_error_text().decode("utf-8")
         name = path if path is not None else f"drive {drive}"

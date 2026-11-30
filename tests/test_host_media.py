@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 
 from host.machine_config import sram_paths
-from host.media import DiskFiles, persist_dirty_media, read_disk_medium, swap_disk
+from host.media import (
+    DiskFiles,
+    persist_dirty_media,
+    read_crc_error_sidecar,
+    read_disk_medium,
+    swap_disk,
+)
 from msx.boundary import MediaId
 from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.disk_image import SECTOR_SIZE
@@ -256,3 +262,90 @@ def test_a_swap_makes_the_directory_of_the_outgoing_file(tmp_path: Path) -> None
     a.parent.rmdir()
     swap_disk(m, files, 0, None)
     assert a.read_bytes()[5 * SECTOR_SIZE:6 * SECTOR_SIZE] == b"\xAB" * SECTOR_SIZE
+
+
+# --- machine-core "The host loads CRC-error sectors from a sidecar file" -----
+
+def _crc_errors(m: Machine) -> tuple[int, ...]:
+    assert m.fdc is not None
+    image = m.fdc.drives[0].image
+    assert image is not None
+    return image.crc_error_sectors()
+
+
+def test_the_sidecar_marks_the_sectors(tmp_path: Path) -> None:
+    m = _fdc_machine()
+    dsk = _dsk(tmp_path / "disk.dsk")
+    (tmp_path / "disk.dsk.bad").write_text("# dskdd read\n14, 20-21\n")
+    swap_disk(m, DiskFiles(), 0, dsk)
+    assert _crc_errors(m) == (14, 20, 21)
+
+
+def test_no_sidecar_means_no_crc_error_sectors(tmp_path: Path) -> None:
+    m = _fdc_machine()
+    swap_disk(m, DiskFiles(), 0, _dsk(tmp_path / "disk.dsk"))
+    assert _crc_errors(m) == ()
+
+
+def test_an_invalid_sidecar_fails_the_swap_and_keeps_the_drive(tmp_path: Path) -> None:
+    m = _fdc_machine()
+    files = DiskFiles()
+    disk_a = _dsk(tmp_path / "a.dsk", fill=0x11)
+    swap_disk(m, files, 0, disk_a)
+    disk = _dsk(tmp_path / "disk.dsk", fill=0x22)
+    (tmp_path / "disk.dsk.bad").write_text("14, x\n")
+    with pytest.raises(ValueError, match=r"disk\.dsk\.bad"):
+        swap_disk(m, files, 0, disk)
+    assert m.read_media(MediaId.DRIVE_A)[:1] == b"\x11"
+    assert files.path(0) == disk_a
+
+
+def test_a_sector_outside_the_image_fails_the_startup(tmp_path: Path) -> None:
+    from host.machine_config import load_machine_config
+    from msx.machine_spec import MachineLoadError
+    from tests.test_fdc_wiring import _fdc_spec, _make_roms
+
+    _make_roms(tmp_path)
+    dsk = _dsk(tmp_path / "disk.dsk")
+    (tmp_path / "disk.dsk.bad").write_text("1440\n")
+    with pytest.raises(MachineLoadError, match=r"disk\.dsk\.bad"):
+        load_machine_config(_fdc_spec(tmp_path), fdd1=dsk)
+
+
+def test_a_startup_sidecar_reaches_the_disk_mount(tmp_path: Path) -> None:
+    from host.machine_config import load_machine_config
+    from tests.test_fdc_wiring import _fdc_spec, _make_roms
+
+    _make_roms(tmp_path)
+    dsk = _dsk(tmp_path / "disk.dsk")
+    (tmp_path / "disk.dsk.bad").write_text("14\n")
+    config = load_machine_config(_fdc_spec(tmp_path), fdd1=dsk).config
+    assert config.disks[0].crc_error_sectors == (14,)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["21-20", "-1", "1-2-3", "0x0E", "14,", " , 14", "1 4", "\uff11\uff14"],
+    ids=["reversed", "negative", "three-part", "hex", "trailing-comma",
+         "empty-entry", "space", "fullwidth-digits"],
+)
+def test_an_invalid_sidecar_entry_is_rejected(tmp_path: Path, text: str) -> None:
+    (tmp_path / "d.dsk.bad").write_text(text + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"d\.dsk\.bad:1"):
+        read_crc_error_sidecar(tmp_path / "d.dsk", 1440)
+
+
+def test_a_comment_only_sidecar_lists_nothing(tmp_path: Path) -> None:
+    (tmp_path / "d.dsk.bad").write_text("# nothing\n\n   # still nothing\n")
+    assert read_crc_error_sidecar(tmp_path / "d.dsk", 1440) == []
+
+
+def test_sidecar_lines_and_ranges_merge(tmp_path: Path) -> None:
+    (tmp_path / "d.dsk.bad").write_text("20-21, 14\n14  # again\n1439\n")
+    assert read_crc_error_sidecar(tmp_path / "d.dsk", 1440) == [14, 20, 21, 1439]
+
+
+def test_a_sidecar_that_is_not_utf8_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "d.dsk.bad").write_bytes(b"\xff\xfe14\n")
+    with pytest.raises(ValueError, match=r"d\.dsk\.bad"):
+        read_crc_error_sidecar(tmp_path / "d.dsk", 1440)

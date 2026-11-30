@@ -27,6 +27,11 @@ refuses to overwrite an existing image unless --overwrite is given.
 
 Exit status: 0 success, 1 error, 2 the disk was imaged but some sectors stayed
 unreadable -- those are zero-filled in the image and listed on stdout.
+
+When sectors stay unreadable, read also writes them to `<image>.bad`, a text
+file beside the image. The emulator reads that file when it mounts the image
+and gives a CRC error for those sectors, as a copy-protected disk does. A
+clean read deletes a stale `<image>.bad`.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ import os
 import stat
 import struct
 import sys
+import time
 from collections.abc import Callable
 from typing import BinaryIO
 
@@ -263,6 +269,34 @@ def format_sector_ranges(sectors: list[int]) -> str:
 # ---------------- commands ----------------
 
 
+def sidecar_path(image: str) -> str:
+    """The file that lists the image's unreadable sectors."""
+    return image + ".bad"
+
+
+def write_sidecar(image: str, device: str, bad: list[int]) -> str:
+    """Write the unreadable sectors to the image's .bad file and return its
+    path. The format is the one host/media.py read_crc_error_sidecar reads:
+    `#` comments, then comma-separated sectors and N-M ranges."""
+    path = sidecar_path(image)
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    with open(path, "w", encoding="utf-8") as out:
+        out.write(f"# dskdd.py read of {device} at {stamp}: unreadable sectors\n")
+        out.write(format_sector_ranges(bad) + "\n")
+    return path
+
+
+def remove_stale_sidecar(image: str) -> str | None:
+    """Delete the image's .bad file, which describes an earlier read, and
+    return its path, or None when there was none."""
+    path = sidecar_path(image)
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return None
+    return path
+
+
 def cmd_read(args: argparse.Namespace) -> int:
     device_size = validate_device(args.device, args.force)
 
@@ -297,12 +331,16 @@ def cmd_read(args: argparse.Namespace) -> int:
     if bad:
         print(f"warning: {len(bad)} of {sectors} sector(s) unreadable, zero-filled:")
         print(f"  {format_sector_ranges(bad)}")
+        print(f"listed in {write_sidecar(args.image, args.device, bad)} for the emulator")
         print(
             "the image is incomplete. For a disk this drive cannot read, try a "
             "flux-level tool such as Greaseweazle or FluxEngine."
         )
         return EXIT_INCOMPLETE
 
+    stale = remove_stale_sidecar(args.image)
+    if stale is not None:
+        print(f"removed {stale}: it listed the unreadable sectors of an earlier read")
     print(f"read complete: {args.image}")
     print(f"inspect it with: python3 dskftp.py {args.image}")
     return 0
@@ -328,6 +366,12 @@ def cmd_write(args: argparse.Namespace) -> int:
         print(
             f"  note  : image is smaller than the device; only the first "
             f"{image_size} bytes are overwritten."
+        )
+    if os.path.exists(sidecar_path(args.image)):
+        print(
+            f"  note  : {sidecar_path(args.image)} lists sectors with a CRC error on the "
+            "original disk. A normal drive writes them with a good CRC, so the copy "
+            "does not keep that protection."
         )
 
     if not args.yes:

@@ -468,3 +468,42 @@ def test_subclass_missing_one_hook_fails_at_construction(missing: str) -> None:
     drive = DiskDrive()
     with pytest.raises(TypeError, match=missing):
         partial(WD2793(drive=drive), [drive])
+
+
+# ---------------------------------------------------------------------------
+# CRC-error sectors (machine-state "The CRC-error sectors and a pending CRC
+# error are saved")
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize(
+    "value",
+    [None, "14", [True], [14.0], [1440], [-1], [20, 14], [14, 14]],
+    ids=["none", "str", "bool", "float", "past-end", "negative", "descending", "duplicate"],
+)
+def test_bad_crc_error_sectors_are_rejected(tmp_path: Path, kind: str, value: object) -> None:
+    fdc = _fdc(tmp_path, kind)
+    snap = _roundtrip(fdc.snapshot())
+    snap["drives"][0]["crc_error_sectors"] = value
+    with pytest.raises(SchemaError, match="crc_error_sectors"):
+        fdc.parse_state(snap, "fdc")
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_crc_error_sectors_with_no_disk_are_rejected(tmp_path: Path, kind: str) -> None:
+    fdc = _fdc(tmp_path, kind)
+    fdc.drives[1].mount(None)
+    snap = _roundtrip(fdc.snapshot())
+    snap["drives"][1]["crc_error_sectors"] = [14]
+    with pytest.raises(SchemaError, match="crc_error_sectors"):
+        fdc.parse_state(snap, "fdc")
+
+
+@pytest.mark.parametrize(("kind", "key"), [("wd2793", "crc_error_pending"),
+                                           ("tc8566af", "exec_crc_error")])
+def test_a_non_bool_pending_crc_error_is_rejected(tmp_path: Path, kind: str, key: str) -> None:
+    fdc = _fdc(tmp_path, kind)
+    snap = _roundtrip(fdc.snapshot())
+    snap["controller"][key] = 1
+    with pytest.raises(SchemaError, match=key):
+        fdc.parse_state(snap, "fdc")

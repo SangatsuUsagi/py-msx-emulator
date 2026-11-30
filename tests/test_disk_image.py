@@ -238,3 +238,40 @@ def test_clean_image_is_not_dirty(tmp_path: Path) -> None:
     img = dsk_image(_make_dsk(tmp_path / "d.dsk", fill=0x11))
     img.read_sector(0)
     assert img.dirty is False
+
+
+# --- CRC-error sectors (openspec fdc-disk-image) -------------------------
+
+def test_new_image_has_no_crc_error_sectors(tmp_path: Path) -> None:
+    img = dsk_image(_make_dsk(tmp_path / "d.dsk"))
+    assert img.crc_error_sectors() == ()
+    for lsn in range(img.num_sectors):
+        assert not img.has_crc_error(lsn)
+
+
+def test_marked_sector_keeps_its_bytes(tmp_path: Path) -> None:
+    p = tmp_path / "d.dsk"
+    data = bytearray(_2DD_BYTES)
+    data[14 * SECTOR_SIZE:15 * SECTOR_SIZE] = b"\xe5" * SECTOR_SIZE
+    p.write_bytes(data)
+    img = dsk_image(p)
+    img.set_crc_error_sectors([14])
+    assert img.read_sector(14) == b"\xe5" * SECTOR_SIZE
+    assert img.has_crc_error(14)
+    assert not img.has_crc_error(15)
+
+
+def test_crc_error_sector_outside_the_image_is_rejected(tmp_path: Path) -> None:
+    img = dsk_image(_make_dsk(tmp_path / "d.dsk"))
+    img.set_crc_error_sectors([14])
+    with pytest.raises(ValueError, match="1440"):
+        img.set_crc_error_sectors([20, 1440])
+    assert img.crc_error_sectors() == (14,)
+
+
+def test_write_sector_clears_the_crc_error_mark(tmp_path: Path) -> None:
+    img = dsk_image(_make_dsk(tmp_path / "d.dsk"))
+    img.set_crc_error_sectors([14, 20])
+    img.write_sector(14, b"\x00" * SECTOR_SIZE)
+    assert not img.has_crc_error(14)
+    assert img.crc_error_sectors() == (20,)

@@ -474,3 +474,37 @@ def test_format_on_head_1_blanks_side_1_and_echoes_the_head(tmp_path: Path) -> N
     assert [tc.read_data() for _ in range(7)] == [0, 0, 0, 0, 1, 0, 0]
     assert drive.image.read_sector(drive.lsn(2, 1, 1)) == b"\xf6" * SECTOR_SIZE
     assert drive.image.read_sector(drive.lsn(2, 0, 1)) == bytes(SECTOR_SIZE)
+
+
+# -- Requirement: READ DATA of a CRC-error sector ends with a data error ----
+
+def _read_data(tc: TC8566AF, r: int) -> tuple[bytes, bytes]:
+    tc.write_data(CMD_READ_DATA)
+    for b in (0, 0, 0, r, 2, r, 0x1B, 0xFF):  # drive 0, C 0, H 0
+        tc.write_data(b)
+    data = bytes(tc.read_data() for _ in range(SECTOR_SIZE))
+    result = bytes(tc.read_data() for _ in range(7))
+    return data, result
+
+
+def test_read_data_of_a_crc_error_sector_reports_a_data_error(tmp_path: Path) -> None:
+    tc, drive = _ctrl(tmp_path)
+    assert drive.image is not None
+    drive.image.write_sector(2, b"\xe5" * SECTOR_SIZE)  # C 0 H 0 R 3 -> LSN 2
+    drive.image.set_crc_error_sectors([2])
+    data, result = _read_data(tc, 3)
+    assert data == b"\xe5" * SECTOR_SIZE
+    assert result == bytes([0x40, 0x20, 0x20, 0, 0, 3, 2])
+
+
+def test_read_data_of_an_unmarked_sector_after_a_data_error_is_normal(
+    tmp_path: Path,
+) -> None:
+    tc, drive = _ctrl(tmp_path)
+    assert drive.image is not None
+    drive.image.set_crc_error_sectors([2])
+    _read_data(tc, 3)
+    _data, result = _read_data(tc, 4)
+    assert result[0] & 0xC0 == 0
+    assert result[1] == 0 and result[2] == 0
+    assert result[5] == 5
