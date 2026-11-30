@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import mmap
 import os
 import stat
 import struct
@@ -49,6 +50,15 @@ WRITE_CHUNK_SIZE = 64 * 1024
 # cylinder of a 2DD disk (2 heads x 9 sectors) at a time and fall back to
 # sector-by-sector retries only for the cylinder that failed.
 READ_CHUNK_SECTORS = 18
+
+# read opens the device with O_DIRECT, so every read goes to the drive in the
+# size asked for. Through the page cache the kernel reads 4 KB (8 sectors) at a
+# time, so one bad sector (for example a copy-protection CRC error) failed its
+# 7 neighbours too, and the per-sector retries could not recover them.
+if sys.platform == "linux":
+    _O_DIRECT = os.O_DIRECT
+else:
+    _O_DIRECT = 0
 
 EXIT_INCOMPLETE = 2
 
@@ -131,14 +141,21 @@ def show_progress(done: int, total: int) -> None:
 
 
 def read_sectors(fd: int, offset: int, length: int) -> bytes | None:
-    """Positional read, or None if the device errored or returned a short read."""
+    """Positional read, or None if the device errored or returned a short read.
+
+    O_DIRECT needs a buffer aligned to the logical block size; an anonymous
+    mmap is page-aligned."""
+    buf = mmap.mmap(-1, length)
     try:
-        data = os.pread(fd, length, offset)
-    except OSError:
-        return None
-    if len(data) != length:
-        return None
-    return data
+        try:
+            count = os.preadv(fd, [buf], offset)
+        except OSError:
+            return None
+        if count != length:
+            return None
+        return bytes(buf)
+    finally:
+        buf.close()
 
 
 def _read_sector_with_retry(fd: int, sector: int, retries: int) -> bytes | None:
@@ -254,7 +271,7 @@ def cmd_read(args: argparse.Namespace) -> int:
     print(f"  image : {args.image}  ({sectors} sectors, {sectors * SECTOR_SIZE} bytes)")
 
     try:
-        fd = os.open(args.device, os.O_RDONLY)
+        fd = os.open(args.device, os.O_RDONLY | _O_DIRECT)
     except OSError as exc:
         raise Failure(f"cannot open {args.device}: {exc}") from exc
     try:
