@@ -216,22 +216,33 @@ def write_disk(image_path: str, device_path: str, image_size: int) -> None:
 
 
 def first_difference(image_path: str, device_path: str, image_size: int) -> int | None:
-    """Byte offset where the device stops matching the image, or None if equal."""
-    with open(image_path, "rb") as src, open(device_path, "rb") as dst:
-        offset = 0
-        while True:
-            want = src.read(WRITE_CHUNK_SIZE)
-            if not want:
-                return None
-            got = dst.read(len(want))
-            if len(got) != len(want):
-                return offset + len(got)
-            if want != got:
-                for i in range(len(want)):
-                    if want[i] != got[i]:
-                        return offset + i
-            offset += len(want)
-            show_progress(offset, image_size)
+    """Byte offset where the device stops matching the image, or None if equal.
+
+    The device is read with O_DIRECT, as in read: through the page cache the
+    read-back could return the pages that write_disk just wrote, not the disk.
+    A chunk that cannot be read counts as a mismatch at its first byte."""
+    try:
+        fd = os.open(device_path, os.O_RDONLY | _O_DIRECT)
+    except OSError as exc:
+        raise Failure(f"cannot open {device_path}: {exc}") from exc
+    try:
+        with open(image_path, "rb") as src:
+            offset = 0
+            while True:
+                want = src.read(WRITE_CHUNK_SIZE)
+                if not want:
+                    return None
+                got = read_sectors(fd, offset, len(want))
+                if got is None:
+                    return offset
+                if want != got:
+                    for i in range(len(want)):
+                        if want[i] != got[i]:
+                            return offset + i
+                offset += len(want)
+                show_progress(offset, image_size)
+    finally:
+        os.close(fd)
 
 
 def format_sector_ranges(sectors: list[int]) -> str:

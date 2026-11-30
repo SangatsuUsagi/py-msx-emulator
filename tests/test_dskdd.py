@@ -76,3 +76,40 @@ def test_read_disk_zero_fills_only_the_failing_sector(
     want = bytearray(image)
     want[bad_sector * SECTOR:(bad_sector + 1) * SECTOR] = bytes(SECTOR)
     assert out.getvalue() == bytes(want)
+
+
+def test_first_difference_equal_images(tmp_path: Path) -> None:
+    image = tmp_path / "img.dsk"
+    device = tmp_path / "dev.dsk"
+    image.write_bytes(_image(160))
+    device.write_bytes(_image(160))
+    assert dskdd.first_difference(str(image), str(device), 160 * SECTOR) is None
+
+
+def test_first_difference_finds_the_first_changed_byte(tmp_path: Path) -> None:
+    image = tmp_path / "img.dsk"
+    device = tmp_path / "dev.dsk"
+    data = _image(160)
+    image.write_bytes(data)
+    changed = bytearray(data)
+    changed[150 * SECTOR + 7] ^= 0xFF
+    device.write_bytes(bytes(changed))
+    assert dskdd.first_difference(str(image), str(device), 160 * SECTOR) == 150 * SECTOR + 7
+
+
+def test_first_difference_counts_an_unreadable_chunk_as_a_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image = tmp_path / "img.dsk"
+    device = tmp_path / "dev.dsk"
+    image.write_bytes(_image(160))
+    device.write_bytes(_image(160))
+    chunk = dskdd.WRITE_CHUNK_SIZE
+
+    def fake_read(fd: int, offset: int, length: int) -> bytes | None:
+        if offset == chunk:
+            return None
+        return _image(160)[offset:offset + length]
+
+    monkeypatch.setattr(dskdd, "read_sectors", fake_read)
+    assert dskdd.first_difference(str(image), str(device), 160 * SECTOR) == chunk

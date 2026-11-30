@@ -89,7 +89,7 @@ sudo python3 tools/dskdd.py write msxdisk.dsk /dev/sdb --verify  # image -> disk
 | `read <device> <image>`  | `--sectors N` (default: whole device), `--retries N` (default: 2), `--overwrite`, `--force` |
 | `write <image> <device>` | `--yes` (skip confirmation), `--verify` (read back and compare), `--force`                  |
 
-`read` opens the device with `O_DIRECT`, so the kernel does not read through its page cache in 4 KB (8-sector) blocks. A sector that the drive cannot read (for example a copy-protection sector with a CRC error) thus does not make its neighbors fail too. `read` reads one cylinder (18 sectors) at a time. When a cylinder fails, it reads each sector of that cylinder again, up to `--retries` more times.
+`read` opens the device with `O_DIRECT`, so the kernel does not read through its page cache in 4 KB (8-sector) blocks. A sector that the drive cannot read (for example a copy-protection sector with a CRC error) thus does not make its neighbors fail too. `read` reads one cylinder (18 sectors) at a time. When a cylinder fails, it reads each sector of that cylinder again, up to `--retries` more times. `write --verify` also reads the device back with `O_DIRECT`, so it compares the image with the disk, not with the data that the kernel still holds in its cache.
 
 Exit status: `0` success, `1` error, `2` the script imaged the disk, but some sectors stayed unreadable (zero-filled in the image, listed on stdout).
 
