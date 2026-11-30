@@ -488,11 +488,16 @@ class MediaImage:
 
 @dataclass(frozen=True)
 class DiskMount:
-    """A disk image to mount in floppy drive `drive` (0 = A) at build time."""
+    """A disk image to mount in floppy drive `drive` (0 = A) at build time.
+
+    `crc_error_sectors` lists the logical sectors whose data field fails its
+    CRC on the real disk (fdc-disk-image); a number outside the image fails
+    the build with STATUS_BAD_CONFIG."""
 
     drive: int
     data: bytes
     write_protected: bool = False
+    crc_error_sectors: tuple[int, ...] = ()
 
 
 @dataclass

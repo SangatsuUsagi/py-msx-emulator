@@ -338,3 +338,31 @@ def test_fdc_register_read_in_the_page_after_the_configured_page(
     mem.set_sub_slot_reg(0x00)  # all pages -> sub-slot 0
     assert mem.read(0xBFF8) == mem.read(0x7FF8)  # WD2793 STATUS via page 2
     assert mem.read(0x8000) == 0xFF  # no DISK ROM in page 2
+
+
+def test_a_build_time_disk_carries_its_crc_error_sectors(tmp_path: Path) -> None:
+    # machine-core "A build-time disk carries its CRC-error sectors".
+    _make_roms(tmp_path)
+    config = load_machine_config(_fdc_spec(tmp_path)).config
+    config.disks = (DiskMount(0, bytes(_2DD), crc_error_sectors=(14,)),)
+    machine = build_machine(config)
+    assert machine.fdc is not None
+    image = machine.fdc.drives[0].image
+    assert image is not None
+    assert image.crc_error_sectors() == (14,)
+
+
+def test_a_build_time_crc_error_sector_outside_the_image_fails_the_build(
+    tmp_path: Path,
+) -> None:
+    # machine-core "A build-time sector outside the image fails the build".
+    from msx.boundary import STATUS_BAD_CONFIG
+    from msx.machine_loader import create_machine
+
+    _make_roms(tmp_path)
+    config = load_machine_config(_fdc_spec(tmp_path)).config
+    config.disks = (DiskMount(0, bytes(_2DD), crc_error_sectors=(1440,)),)
+    result = create_machine(config)
+    assert result.status == STATUS_BAD_CONFIG
+    assert result.machine is None
+    assert b"1440" in result.error_text

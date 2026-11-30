@@ -155,15 +155,32 @@ _TAPE_ITEMS = {
 def test_the_psg_pin67_read_form_is_the_seventh_minor_increase() -> None:
     # machine-c-abi "The PSG pin 6/7 read form is the seventh minor
     # increase": MachineConfig format 8 adds a document key and no
-    # declaration.
-    assert _version_macros() == (1, 7)
+    # declaration. Later increases keep it.
+    assert _version_macros()[0] == 1
+    assert _version_macros()[1] >= 7
+
+
+def test_the_crc_error_sectors_are_the_eighth_minor_increase() -> None:
+    # machine-c-abi "The CRC-error sectors are the eighth minor increase".
+    version, items = _read_baseline()
+    assert version == "version 1.8"
+    assert _version_macros() == (1, 8)
+    assert (
+        "int32_t msx_core_set_disk_crc_errors(msx_core *core, int32_t drive, "
+        "const int32_t *sectors, size_t count);"
+    ) in items
+    assert (
+        "typedef struct msx_disk_mount { int32_t drive; const uint8_t *data; size_t len; "
+        "int32_t write_protected; const int32_t *crc_error_sectors; size_t crc_error_count; "
+        "} msx_disk_mount;"
+    ) in items
 
 
 def test_the_cassette_additions_are_a_minor_change() -> None:
     # machine-c-abi "The additions are a minor change": the 1.1 items are the
-    # 1.2 baseline (unchanged in 1.3 to 1.7) without the cassette items.
+    # 1.2 baseline (still held in 1.3 to 1.8) without the cassette items.
     version, items = _read_baseline()
-    assert version == "version 1.7"
+    assert version == "version 1.8"
     assert _TAPE_ITEMS <= items
     assert _classify(items - _TAPE_ITEMS, _abi_items(_text())) == "minor"
 

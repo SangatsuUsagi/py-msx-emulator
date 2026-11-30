@@ -4,6 +4,11 @@ A ``.dsk`` file is a linear dump of 512-byte sectors; sector count is the file
 size divided by 512. The image is built from the bytes the host read and held
 in memory; a sector write marks it dirty, and the host writes ``data()`` back
 to the file (see host/media.py). This module opens no files.
+
+The image also holds a set of CRC-error sectors: sectors whose data field
+fails its CRC on the real disk (a copy-protection sector). The host gives the
+set (host/media.py reads it from the ``<image>.bad`` file); a mark leaves the
+sector's bytes as they are, and a write of the sector clears it.
 """
 from __future__ import annotations
 
@@ -53,6 +58,9 @@ class DskDiskImage:
             )
         self._data = bytearray(data)
         self._dirty = False
+        # PORT-NOTE: a set of LSNs; a port keeps a sorted array or a bitset
+        #   of num_sectors bits.
+        self._crc_errors: set[int] = set()
         self._write_protected = write_protected
         self.sectors_per_track, self.sides = self._read_geometry()
 
@@ -110,8 +118,31 @@ class DskDiskImage:
         off = lsn * SECTOR_SIZE
         return bytes(self._data[off:off + SECTOR_SIZE])
 
+    def crc_error_sectors(self) -> tuple[int, ...]:
+        """The CRC-error sectors (LSNs), ascending."""
+        return tuple(sorted(self._crc_errors))
+
+    def set_crc_error_sectors(self, lsns: list[int] | tuple[int, ...]) -> None:
+        """Replace the CRC-error sectors with ``lsns``.
+
+        Raises:
+            ValueError: If an LSN is outside the image; the set is then
+                unchanged.
+        """
+        for lsn in lsns:
+            if lsn < 0 or lsn >= self.num_sectors:
+                raise ValueError(
+                    f"CRC-error sector {lsn} out of range (0..{self.num_sectors - 1})"
+                )
+        self._crc_errors = set(lsns)
+
+    def has_crc_error(self, lsn: int) -> bool:
+        """True when the data field of sector ``lsn`` fails its CRC."""
+        return lsn in self._crc_errors
+
     def write_sector(self, lsn: int, data: bytes) -> None:
-        """Write 512 bytes to logical sector ``lsn`` (0-based).
+        """Write 512 bytes to logical sector ``lsn`` (0-based), and clear
+        its CRC-error mark.
 
         Raises:
             PermissionError: If the image is write-protected.
@@ -127,6 +158,8 @@ class DskDiskImage:
         off = lsn * SECTOR_SIZE
         self._data[off:off + SECTOR_SIZE] = data
         self._dirty = True
+        # The controller writes the data field with a correct CRC.
+        self._crc_errors.discard(lsn)
 
     @property
     def dirty(self) -> bool:

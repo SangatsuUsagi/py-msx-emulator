@@ -99,8 +99,12 @@ ST0_EQUIPMENT_CHECK: int = 0x10
 ST0_NOT_READY: int = 0x08
 
 # ST1 bits.
+ST1_DATA_ERROR: int = 0x20  # DE: a CRC error in the ID field or the data field
 ST1_NO_DATA: int = 0x04
 ST1_NOT_WRITABLE: int = 0x02
+
+# ST2 bits.
+ST2_DATA_ERROR_IN_DATA_FIELD: int = 0x20  # DD
 
 # ST3 bits.
 ST3_WRITE_PROTECTED: int = 0x40
@@ -167,6 +171,7 @@ class TC8566AFState(TypedDict):
     exec_needed: int
     exec_ctr: list[int]  # C, H, R, N
     format_fill: int
+    exec_crc_error: bool  # the READ DATA in progress ends with a data error
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -212,6 +217,10 @@ class TC8566AF:
     _exec_buffer: bytearray = field(default_factory=bytearray)
     _exec_index: int = 0
     _exec_is_write: bool = False
+    # The READ DATA in progress reads a sector whose data field fails its
+    # CRC: the Execution Phase ends with a data error. Latched when the
+    # command starts, so a save state taken in the middle keeps the result.
+    _exec_crc_error: bool = False
     # Target _exec_buffer length that completes the Execution Phase: fixed at
     # SECTOR_SIZE for WRITE DATA, 4 * sectors-per-cylinder (one C,H,R,N
     # descriptor group per sector) for FORMAT.
@@ -259,6 +268,7 @@ class TC8566AF:
         self._exec_buffer = bytearray()
         self._exec_index = 0
         self._exec_is_write = False
+        self._exec_crc_error = False
 
     # -- drive / motor -------------------------------------------------------
 
@@ -312,7 +322,10 @@ class TC8566AF:
                 value = self._exec_buffer[self._exec_index]
                 self._exec_index += 1
                 if self._exec_index >= len(self._exec_buffer):
-                    self._start_result_phase()
+                    if self._exec_crc_error:
+                        self._data_error_result()
+                    else:
+                        self._start_result_phase()
                 return value
             return 0xFF
         if self._phase is Phase.RESULT:
@@ -501,6 +514,7 @@ class TC8566AF:
         self._exec_buffer = bytearray(data)
         self._exec_index = 0
         self._exec_is_write = False
+        self._exec_crc_error = drive.sector_has_crc_error(drive.track, (hd_ds >> 2) & 0x01, r)
         self._exec_ctr = (c, h, r, n)
         self._phase = Phase.EXECUTION
 
@@ -564,12 +578,24 @@ class TC8566AF:
         self._phase = Phase.RESULT
 
     def _abnormal_result(
-        self, index: int, st0_extra: int, st1: int, c: int, h: int, r: int, n: int
+        self, index: int, st0_extra: int, st1: int, c: int, h: int, r: int, n: int,
+        st2: int = 0,
     ) -> None:
         st0 = (index & 0x03) | ST0_ABNORMAL | st0_extra
-        self._result_buffer = bytearray([st0 & 0xFF, st1 & 0xFF, 0, c, h, r, n])
+        self._result_buffer = bytearray([st0 & 0xFF, st1 & 0xFF, st2 & 0xFF, c, h, r, n])
         self._result_index = 0
         self._phase = Phase.RESULT
+
+    def _data_error_result(self) -> None:
+        """End READ DATA of a CRC-error sector: abnormal termination with
+        DE and DD, and R not advanced (TC8566AF data sheet, READ DATA; the
+        same as openMSX TC8566AF::executionPhaseRead)."""
+        c, h, r, n = self._exec_ctr
+        self._exec_crc_error = False
+        self._abnormal_result(
+            self._selected_drive_index, 0, ST1_DATA_ERROR, c, h, r, n,
+            st2=ST2_DATA_ERROR_IN_DATA_FIELD,
+        )
 
     def _start_result_phase(self) -> None:
         c, h, r, n = self._exec_ctr
@@ -602,6 +628,7 @@ class TC8566AF:
             "exec_needed": self._exec_needed,
             "exec_ctr": list(self._exec_ctr),
             "format_fill": self._format_fill,
+            "exec_crc_error": self._exec_crc_error,
         }
 
     def parse_state(self, obj: object, label: str) -> TC8566AFState:
@@ -649,6 +676,7 @@ class TC8566AF:
             ),
             "exec_ctr": check_int_list(fields["exec_ctr"], f"{label}.exec_ctr", 4, 0, 0xFF),
             "format_fill": check_int(fields["format_fill"], f"{label}.format_fill", 0, 0xFF),
+            "exec_crc_error": check_bool(fields["exec_crc_error"], f"{label}.exec_crc_error"),
         }
 
     def apply_state(self, state: TC8566AFState) -> None:
@@ -672,3 +700,4 @@ class TC8566AF:
         self._exec_needed = state["exec_needed"]
         self._exec_ctr = (c, h, r, n)
         self._format_fill = state["format_fill"]
+        self._exec_crc_error = state["exec_crc_error"]

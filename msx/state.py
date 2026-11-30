@@ -146,7 +146,11 @@ if TYPE_CHECKING:
 #   are set only while F and 5S are clear"). cpu.ld_a_ir_pending added --
 #   set by LD A,I / LD A,R until the next instruction starts (cpu-z80
 #   "LD A,I and LD A,R read P/V 0 when an interrupt is accepted after them").
-CURRENT_FORMAT_VERSION: int = 26
+# Version 27: CRC-error sectors (fdc-disk-image). Each drive's
+#   crc_error_sectors, the WD2793 crc_error_pending and the TC8566AF
+#   exec_crc_error added (machine-state "The CRC-error sectors and a pending
+#   CRC error are saved").
+CURRENT_FORMAT_VERSION: int = 27
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
