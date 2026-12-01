@@ -87,7 +87,7 @@ _GAMEPAD_FUNCTIONS: dict[str, str] = {
 }
 
 # Public view of the joystick.buttons key set, so tools that emit or check that
-# block (scripts/list_joystick_buttons.py) cannot drift from the validator.
+# block cannot drift from the validator.
 GAMEPAD_FUNCTION_KEYS: tuple[str, ...] = tuple(_GAMEPAD_FUNCTIONS)
 
 # MSX Joy1 functions configurable under keyboard_joystick.buttons. The
