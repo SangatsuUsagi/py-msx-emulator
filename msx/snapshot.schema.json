@@ -2014,13 +2014,17 @@
         },
         "stop_flag": {
           "type": "boolean"
+        },
+        "stop_flag_pending": {
+          "type": "boolean"
         }
       },
       "required": [
         "drive_reg",
         "motor_off_cycles_left",
         "side_reg",
-        "stop_flag"
+        "stop_flag",
+        "stop_flag_pending"
       ],
       "additionalProperties": false
     },

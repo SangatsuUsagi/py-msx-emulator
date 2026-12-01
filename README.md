@@ -277,7 +277,7 @@ Some copy-protected disks have a sector whose data field fails its CRC on purpos
   - Only the Type I commands (RESTORE, SEEK, STEP) take time. Their step rate, head settle, and verify run on the machine clock, and the head-load (HLD) output is modelled. The Type II and III commands (sector, address, and track transfers) have no timing model. The DRQ of each byte paces the transfer, and there is no revolution-based ID search.
   - READ TRACK is a bare stub.
   - WRITE TRACK discards the stream content and formats by byte count only. It does not interpret real gap bytes or address marks.
-  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. Bit 7 stays 1 for 1.96 s after a write turns the motor off. This value comes from reads about 0.1 s apart on a real HB-F1XD. A read in a tight loop gave about 4 s, which is not explained yet.
+  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. After a write turns the motor off, bit 2 reads 0 after 1.96 s and bit 7 stays 1 for 4.04 s, as on a real HB-F1XD. The real bit 2 time spreads from about 1.85 s to 2.10 s, and the emulator does not model this spread.
 
 ### Floppy disk drive (TC8566AF)
 

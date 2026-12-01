@@ -86,9 +86,11 @@ class SonyPhilipsConnectionState(TypedDict):
 
     side_reg: int
     drive_reg: int
-    # CPU cycles left of the motor-off delay (0: no delay running).
+    # CPU cycles left until bit 7 falls (0: no delay running).
     motor_off_cycles_left: int
     stop_flag: bool
+    # The delay will set stop_flag at its flag time (start + 1.96 s).
+    stop_flag_pending: bool
 
 
 class TC8566AFConnectionState(TypedDict):
@@ -147,9 +149,13 @@ SONY_SIDE_ONE_BITS: int = 0xC0
 SONY_MOTOR_BIT: int = 0x80
 SONY_STOP_BIT: int = 0x04
 SONY_DRIVE_NONE: int = 0x03     # bits 1-0 = 11: no drive selected
-# Bit 7 of a 0x3FFD read stays 1 this long after a write clears it (real
-# HB-F1XD, DSKCHG5: 17 and 18 reads about 0.115 s apart, so about 1.96 s).
-SONY_MOTOR_OFF_DELAY_CYCLES: int = CPU_CLOCK_HZ * 1960 // 1000
+# The motor-off delay has two stages (real HB-F1XD): bit 2 falls (the stop
+# flag is set) 1.96 s after a write clears bit 7, if that write selected a
+# drive (DSKCHG5: 17 and 18 reads about 0.115 s apart; FDCSTOP S1/S2), and
+# bit 7 falls 2.08 s after that (FDCSTOP2 K0: 2.081 s in three runs).
+SONY_STOP_FLAG_DELAY_CYCLES: int = CPU_CLOCK_HZ * 1960 // 1000
+SONY_MOTOR_BIT_HOLD_CYCLES: int = CPU_CLOCK_HZ * 2080 // 1000
+SONY_MOTOR_OFF_DELAY_CYCLES: int = SONY_STOP_FLAG_DELAY_CYCLES + SONY_MOTOR_BIT_HOLD_CYCLES
 
 
 class FloppyDiskState(Generic[S]):
@@ -469,9 +475,12 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._clock = CoreClock()
         self.side_reg = 0
         self.drive_reg = 0
-        # Motor-off delay: bit 7 reads 1 until _motor_off_until.
+        # Motor-off delay: bit 7 reads 1 until _motor_off_until; the flag
+        # time is SONY_MOTOR_BIT_HOLD_CYCLES before it.
         self._motor_stopping = False
         self._motor_off_until = 0
+        # The delay sets _stop_flag at the flag time.
+        self._stop_flag_pending = False
         # Bit 2 reads 0 while set.
         self._stop_flag = False
 
@@ -480,12 +489,15 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._clock = clock
 
     def _snapshot_connection_style(self) -> SonyPhilipsConnectionState:
-        # Pure: a delay that has ended shows as the flag, not as cycles left.
+        # Pure: a flag time that has passed shows as the flag, and a delay
+        # that has ended as 0 cycles left (the order of _catch_up_motor).
         left = 0
         flag = self._stop_flag
-        if self._motor_delay_ended():
+        pending = self._stop_flag_pending
+        if self._stop_flag_due():
             flag = True
-        elif self._motor_stopping:
+            pending = False
+        if self._motor_stopping and not self._motor_delay_ended():
             # Subtract only after the compare: with an unsigned cycle count
             # (a port) the difference must not go below 0.
             left = self._motor_off_until - self._clock.cycle
@@ -494,6 +506,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             "drive_reg": self.drive_reg,
             "motor_off_cycles_left": left,
             "stop_flag": flag,
+            "stop_flag_pending": pending,
         }
 
     def _parse_connection_style(self, obj: object, label: str) -> SonyPhilipsConnectionState:
@@ -508,6 +521,9 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
                 SONY_MOTOR_OFF_DELAY_CYCLES,
             ),
             "stop_flag": check_bool(fields["stop_flag"], f"{label}.stop_flag"),
+            "stop_flag_pending": check_bool(
+                fields["stop_flag_pending"], f"{label}.stop_flag_pending"
+            ),
         }
 
     def _apply_connection_style(self, state: SonyPhilipsConnectionState) -> None:
@@ -516,6 +532,8 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         left = state["motor_off_cycles_left"]
         self._motor_stopping = left > 0
         self._motor_off_until = self._clock.cycle + left
+        # A pending flag needs a running delay to give its time.
+        self._stop_flag_pending = state["stop_flag_pending"] and left > 0
         self._stop_flag = state["stop_flag"]
         self._select_drive(self.drive_reg)
 
@@ -533,6 +551,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self.write_mem(REG_SIDE, 0x00)
         self.write_mem(REG_DRIVE, 0x00)
         self._motor_stopping = False
+        self._stop_flag_pending = False
         self._stop_flag = False
 
     def read_mem(self, addr: int) -> int:
@@ -576,18 +595,30 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         return value
 
     def _motor_delay_ended(self) -> bool:
-        """The motor-off delay was running and its time has come."""
+        """The motor-off delay was running and bit 7's time has come."""
         return self._motor_stopping and self._clock.cycle >= self._motor_off_until
 
+    def _stop_flag_due(self) -> bool:
+        """The delay has a pending flag and the flag time has come."""
+        # Add on the clock side, not subtract from the deadline: with an
+        # unsigned cycle count (a port) the difference must not go below 0.
+        return (
+            self._stop_flag_pending
+            and self._clock.cycle + SONY_MOTOR_BIT_HOLD_CYCLES >= self._motor_off_until
+        )
+
     def _catch_up_motor(self) -> None:
-        # The motor-off delay ends: bit 7 falls and the stop flag is set.
+        # In time order: at the flag time the pending flag is set (bit 2
+        # falls), and at the end of the delay bit 7 falls.
+        if self._stop_flag_due():
+            self._stop_flag_pending = False
+            self._stop_flag = True
         if self._motor_delay_ended():
             self._motor_stopping = False
-            self._stop_flag = True
 
     def _drive_read_value(self) -> int:
         # 0x3FFD as read, after _catch_up_motor (a rule fitted to a real
-        # HB-F1XD, DSKCHG4/DSKCHG5): bit 7 = written bit 7 or the delay
+        # HB-F1XD, DSKCHG4/DSKCHG5, FDCSTOP): bit 7 = written bit 7 or the delay
         # running, bit 2 = 1 with no drive selected (bits 1-0 = 11), else
         # NOT written bit 2 AND NOT the stop flag.
         res = (self.drive_reg & SONY_DRIVE_KEPT_BITS) | SONY_DRIVE_ONE_BITS
@@ -603,14 +634,19 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # stop flag unless no drive was selected before it (real HB-F1XD:
         # FDCLATCH W03 then W80 reads BC, DSKCHG5 3F left by DOS then W00
         # reads 38); a write that clears bit 7 after it was set starts the
-        # motor-off delay, and a write that sets bit 7 ends it.
+        # motor-off delay, with the flag pending if that write selects a
+        # drive (FDCSTOP S1: W80 W03 sets no flag); a further motor-off
+        # write keeps both (the disk ROM's 3C 3D 3F), and a write that
+        # sets bit 7 ends both.
         self._catch_up_motor()
         from_none = (self.drive_reg & SONY_DRIVE_NONE) == SONY_DRIVE_NONE
         if value & SONY_MOTOR_BIT:
             self._motor_stopping = False
+            self._stop_flag_pending = False
         elif self.drive_reg & SONY_MOTOR_BIT:
             self._motor_stopping = True
             self._motor_off_until = self._clock.cycle + SONY_MOTOR_OFF_DELAY_CYCLES
+            self._stop_flag_pending = (value & SONY_DRIVE_NONE) != SONY_DRIVE_NONE
         if not from_none:
             self._stop_flag = False
 

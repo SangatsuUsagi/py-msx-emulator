@@ -512,7 +512,7 @@ Both connection styles cover 0x4000-0xBFFF. The DISK ROM shows at 0x4000-0x7FFF 
 | 0x7FFE        | not connected                                 | reads a fixed value                                                    |
 | 0x7FFF        | INTRQ/DRQ status                              | reads a fixed value                                                    |
 
-On `SonyPhilipsInterface`, bit 2 of 0x7FFD does not show a disk swap. The DISK ROM finds a swap when it reads the FAT again. Bit 2 reads 1 when no drive is selected (bits 1-0 = 11). Otherwise it reads 1 only when the written bit 2 and the stop flag are both 0. After a write turns the motor off, bit 7 stays 1 for 1.96 s, and the stop flag sets when this delay ends. A write clears the stop flag, unless no drive was selected before it. A read of 0x7FFC gives bits 5-1 of 0x7FFD. These rules come from a real HB-F1XD.
+On `SonyPhilipsInterface`, bit 2 of 0x7FFD does not show a disk swap. The DISK ROM finds a swap when it reads the FAT again. Bit 2 reads 1 when no drive is selected (bits 1-0 = 11). Otherwise it reads 1 only when the written bit 2 and the stop flag are both 0. After a write turns the motor off, the stop flag sets after 1.96 s, and bit 7 stays 1 for 2.08 s more, 4.04 s in all. The stop flag sets only if the write that turned the motor off selected a drive. A write clears the stop flag, unless no drive was selected before it. A read of 0x7FFC gives bits 5-1 of 0x7FFD. These rules come from a real HB-F1XD.
 
 The `fdc:` block in the machine YAML declares the controller and the connection style of a machine. The shipped floppy machines differ only in data:
 
