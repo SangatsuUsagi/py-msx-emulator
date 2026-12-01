@@ -8,7 +8,7 @@
   - TMS9918A GRAPHIC 2 and V9938 GRAPHIC 2/3: the renderer gets the pattern and colour addresses once for each tile, takes each 8-dot row from a table, and stores each scanline with one copy.
   - The audio, the video and the machine state do not change: the golden hashes are the same.
   - Speed on the Apple MacBook Pro (M5 Pro) with CPython, against v2.11.5: Salamander +27%, Dragon Slayer VI with FM-PAC +18%, Salamander on the HB-F1XD +30%. With PyPy: +1% to +14%.
-  - Benchmarks: `scripts/run_benchmarks.py` also runs Salamander on `hb_f1xd`, an MSX1 cartridge that the V9938 draws.
+  - Benchmarks: the benchmark also runs Salamander on `hb_f1xd`, an MSX1 cartridge that the V9938 draws.
   - CI: a nightly benchmark on main runs on a Raspberry Pi 5 runner on Gitea and mails the results.
   - No change to the save-state format, the MachineConfig format or the C ABI.
   - Docs: the README benchmark results are for v2.11.6 and add the HB-F1XD rows.
