@@ -136,16 +136,18 @@ def test_swap_does_not_change_bit_2(tmp_path: Path) -> None:
     assert iface.read_mem(0x7FFD) == 0xBC
 
 
-# --- Sony/Philips drive register bits 7 and 2 (real HB-F1XD, DSKCHG4/5) ----
+# --- Sony/Philips drive register two-stage motor-off delay ------------------
+# (real HB-F1XD: DSKCHG4/5, FDCLATCH, FDCSTOP to FDCSTOP4)
 
-def test_bit_7_stays_1_for_1_96_s_after_a_motor_off_write(tmp_path: Path) -> None:
+def test_bit_2_falls_at_1_96_s_and_bit_7_at_4_04_s(tmp_path: Path) -> None:
     iface = _iface(tmp_path)
     iface.write_mem(0x7FFD, 0x80)
     iface.write_mem(0x7FFD, 0x00)
-    _advance(iface, 1.9)
-    assert iface.read_mem(0x7FFD) == 0xBC
-    _advance(iface, 0.1)
-    assert iface.read_mem(0x7FFD) == 0x38
+    reads = []
+    for step in (1.9, 0.1, 2.0, 0.1):
+        _advance(iface, step)
+        reads.append(iface.read_mem(0x7FFD))
+    assert reads == [0xBC, 0xB8, 0xB8, 0x38]
 
 
 def test_a_motor_on_write_cancels_the_delay(tmp_path: Path) -> None:
@@ -154,10 +156,25 @@ def test_a_motor_on_write_cancels_the_delay(tmp_path: Path) -> None:
     iface.write_mem(0x7FFD, 0x00)
     iface.write_mem(0x7FFD, 0x80)
     _advance(iface, 2.0)
-    assert iface.read_mem(0x7FFD) == 0xBC
+    first = iface.read_mem(0x7FFD)
+    _advance(iface, 2.1)
+    assert (first, iface.read_mem(0x7FFD)) == (0xBC, 0xBC)
 
 
 def test_a_write_with_no_drive_selected_keeps_the_flag(tmp_path: Path) -> None:
+    # As after the disk ROM's motor-off sequence (3C, 3D, 3F).
+    iface = _iface(tmp_path)
+    iface.write_mem(0x7FFD, 0x80)
+    iface.write_mem(0x7FFD, 0x00)
+    iface.write_mem(0x7FFD, 0x03)
+    _advance(iface, 2.1)
+    iface.write_mem(0x7FFD, 0x00)
+    first = iface.read_mem(0x7FFD)
+    iface.write_mem(0x7FFD, 0x00)
+    assert (first, iface.read_mem(0x7FFD)) == (0xB8, 0xBC)
+
+
+def test_a_motor_off_write_with_no_drive_selected_sets_no_flag(tmp_path: Path) -> None:
     iface = _iface(tmp_path)
     iface.write_mem(0x7FFD, 0x80)
     iface.write_mem(0x7FFD, 0x03)
@@ -165,7 +182,7 @@ def test_a_write_with_no_drive_selected_keeps_the_flag(tmp_path: Path) -> None:
     iface.write_mem(0x7FFD, 0x00)
     first = iface.read_mem(0x7FFD)
     iface.write_mem(0x7FFD, 0x00)
-    assert (first, iface.read_mem(0x7FFD)) == (0x38, 0x3C)
+    assert (first, iface.read_mem(0x7FFD)) == (0xBC, 0xBC)  # real HB-F1XD (FDCSTOP S1)
 
 
 def test_selecting_a_drive_before_the_delay_ends_gives_bit_2_1(tmp_path: Path) -> None:
@@ -180,7 +197,9 @@ def test_bit_2_reads_1_while_no_drive_is_selected(tmp_path: Path) -> None:
     iface.write_mem(0x7FFD, 0x80)
     iface.write_mem(0x7FFD, 0x03)
     _advance(iface, 2.1)
-    assert iface.read_mem(0x7FFD) == 0x3F
+    first = iface.read_mem(0x7FFD)
+    _advance(iface, 2.0)
+    assert (first, iface.read_mem(0x7FFD)) == (0xBF, 0x3F)
 
 
 def test_bit_2_reads_the_written_bit_2_inverted(tmp_path: Path) -> None:
@@ -204,7 +223,7 @@ def test_reads_do_not_clear_bit_2(tmp_path: Path) -> None:
     iface.write_mem(0x7FFD, 0x80)
     iface.write_mem(0x7FFD, 0x00)
     _advance(iface, 2.0)
-    assert [iface.read_mem(0x7FFD) for _ in range(3)] == [0x38] * 3
+    assert [iface.read_mem(0x7FFD) for _ in range(3)] == [0xB8] * 3
 
 
 def test_reset_clears_the_delay_and_the_flag(tmp_path: Path) -> None:

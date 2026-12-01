@@ -141,7 +141,7 @@ def test_sony_motor_off_delay_roundtrips(tmp_path: Path, saves_dir: Path) -> Non
     assert machine.fdc is not None
     machine.fdc.write_mem(REG_DRIVE, 0x80)
     machine.fdc.write_mem(REG_DRIVE, 0x00)
-    machine.clock.cycle += CPU_CLOCK_HZ  # 1 s into the 1.96 s delay
+    machine.clock.cycle += CPU_CLOCK_HZ  # 1 s into the delay, the flag pending
 
     save_state(machine, _RGB_MSX2, "test")
     machine.fdc.write_mem(REG_DRIVE, 0x80)  # changes the state the load replaces
@@ -150,6 +150,9 @@ def test_sony_motor_off_delay_roundtrips(tmp_path: Path, saves_dir: Path) -> Non
 
     assert machine.fdc.read_mem(REG_DRIVE) & 0x80
     machine.clock.cycle += CPU_CLOCK_HZ * 11 // 10
+    value = machine.fdc.read_mem(REG_DRIVE)
+    assert value & 0x80 and value & 0x04 == 0
+    machine.clock.cycle += CPU_CLOCK_HZ * 2
     value = machine.fdc.read_mem(REG_DRIVE)
     assert value & 0x80 == 0 and value & 0x04 == 0
 
