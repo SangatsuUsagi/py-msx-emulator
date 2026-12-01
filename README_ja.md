@@ -890,7 +890,7 @@ python -m pytest -k "psg"
   - レポート用のジョブが、radon の複雑度ランクが C かそれより悪い関数と、使われていない可能性のあるコード（vulture）を一覧にします。このジョブで CI が失敗することはありません。
   - main 以外のブランチでは、test ジョブが Python 3.12 でカバレッジを取りながら pytest を実行し、main から変えた行のカバレッジ（diff-cover）を報告します。このレポートでも CI が失敗することはありません。
   - nightly のワークフローが、Z80 の命令テスト（zexdoc、zexall、z80test）と SingleStepTests/z80 の全ケースを、PyPy で CPU コアだけに対して実行します（[tools/README_tools_ja.md](tools/README_tools_ja.md) を参照）。
-  - nightly のベンチマーク用ワークフローが、Raspberry Pi 5 の runner で `scripts/run_benchmarks.py` を実行し、結果をメールで送ります。
+  - nightly のベンチマーク用ワークフローが、Raspberry Pi 5 の runner で ベンチマークを実行し、結果をメールで送ります。
 - **GitHub**（`.github/workflows/tests.yaml`）：pytest は Python 3.10、3.12、3.13 で実行します。使うのは C-BIOS 0.29a と、[tools/README_tools_ja.md](tools/README_tools_ja.md) に挙げたオープンライセンスの golden テスト用メディアだけです。HB-10、HB-F1XD、FM-PAC の ROM はライセンス上アップロードできないため、それらを必要とするテストは GitHub ではスキップされます。テープとディスクの golden テストケースもこれに含まれます。
 
 ---
