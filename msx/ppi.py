@@ -78,14 +78,13 @@ class PPI:
 
     def _write_control(self, value: int) -> None:
         if value & 0x80:
-            # Mode-set word: leaves the existing output latches unchanged.
-            # Intel 8255 datasheets disagree on whether a mode change resets
-            # output latches to 0; this follows openMSX's I8255 core (shared
-            # across its MSX/SC-3000/SVI machines) rather than clearing them.
+            # Mode-set word: clears Port A (the slot register) and Port C,
+            # as a real HB-10 does (extras/HB-10/PPIMODE.BAS, 2026-12-02).
+            # The word is stored first, so the motor is driven under the
+            # new Port C direction.
             self._control = value
-            # The mode-set word drives the stored latch again (openMSX
-            # I8255::writeControlPort calls outputPortC).
-            self._drive_motor()
+            self.memory.set_slot_register(0x00)
+            self._set_port_c(0x00)
         else:
             # Port C bit set/reset: bits 3-1 select the bit index, bit 0 the value.
             bit = (value >> 1) & 0x07

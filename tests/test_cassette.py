@@ -28,15 +28,16 @@ from msx.machine_loader import build_machine
 from msx.psg import PSG
 from tests.factories import _msx1_spec
 
-# DI; slot 3 RAM on pages 2-3; the PPI mode-set word 0x82 (Port C output,
-# latch 0, so the motor starts); select PSG register 14; then read it into a
-# 256-byte ring at 0xC000 forever.
+# DI; the PPI mode-set word 0x82 (Port C output, latch cleared to 0, so the
+# motor starts; it also clears the slot register, so it comes first); slot 3
+# RAM on pages 2-3; select PSG register 14; then read it into a 256-byte ring
+# at 0xC000 forever.
 _READ_LOOP = bytes([
     0xF3,              # DI
-    0x3E, 0xF0,        # LD A,0F0h
-    0xD3, 0xA8,        # OUT (0A8h),A
     0x3E, 0x82,        # LD A,82h
     0xD3, 0xAB,        # OUT (0ABh),A
+    0x3E, 0xF0,        # LD A,0F0h
+    0xD3, 0xA8,        # OUT (0A8h),A
     0x3E, 0x0E,        # LD A,0Eh
     0xD3, 0xA0,        # OUT (0A0h),A
     0x21, 0x00, 0xC0,  # LD HL,0C000h
@@ -48,7 +49,7 @@ _READ_LOOP = bytes([
 
 # As _READ_LOOP up to the register select, then two reads into B and C.
 _TWO_READS = bytes([
-    0xF3, 0x3E, 0xF0, 0xD3, 0xA8, 0x3E, 0x82, 0xD3, 0xAB, 0x3E, 0x0E, 0xD3, 0xA0,
+    0xF3, 0x3E, 0x82, 0xD3, 0xAB, 0x3E, 0xF0, 0xD3, 0xA8, 0x3E, 0x0E, 0xD3, 0xA0,
     0xDB, 0xA2,        # IN A,(0A2h)
     0x47,              # LD B,A
     0xDB, 0xA2,        # IN A,(0A2h)
@@ -225,6 +226,32 @@ def test_a_mode_set_word_drives_the_latch() -> None:
     ppi.write_port(0xAB, 0x9B)
     ppi.write_port(0xAA, 0x00)
     assert not deck.motor  # power-on: off, and input mode drives nothing
+    ppi.write_port(0xAB, 0x82)
+    assert deck.motor
+
+
+def test_a_mode_set_word_clears_bit_4_and_starts_the_motor() -> None:
+    machine = _machine()
+    ppi, deck = machine.ppi, machine.cassette
+    assert ppi is not None and deck is not None
+    ppi.write_port(0xAB, 0x82)
+    ppi.write_port(0xAA, 0x50)
+    assert not deck.motor
+    ppi.write_port(0xAB, 0x82)
+    assert deck.motor
+    assert ppi.read_port(0xAA) == 0x00
+
+
+def test_a_mode_set_word_with_the_upper_half_as_input_keeps_the_motor() -> None:
+    # Real HB-10, extras/HB-10/PPIMODE.BAS part B steps 2 and 3: no relay click.
+    machine = _machine()
+    ppi, deck = machine.ppi, machine.cassette
+    assert ppi is not None and deck is not None
+    ppi.write_port(0xAB, 0x82)
+    ppi.write_port(0xAA, 0x4A)
+    assert deck.motor
+    ppi.write_port(0xAB, 0x8A)
+    assert deck.motor
     ppi.write_port(0xAB, 0x82)
     assert deck.motor
 
