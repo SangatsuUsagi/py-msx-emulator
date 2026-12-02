@@ -180,14 +180,54 @@ def test_port_ab_bit_reset_clears_single_port_c_bit() -> None:
     assert not (ppi.read_port(0xAA) & (1 << 6))
 
 
-def test_port_ab_mode_word_leaves_port_c_unchanged() -> None:
-    # Real 8255 datasheets disagree on whether a mode-set control word
-    # (bit 7 = 1) resets output latches; this follows openMSX's I8255 core
-    # (shared across its MSX/SC-3000/SVI machines), which leaves them alone.
+def test_port_ab_bit_set_reset_keeps_slot_register() -> None:
     ppi = make_ppi()
-    ppi.write_port(0xAA, 0x43)   # CAPS LED (bit 6) + row 3 on Port C
-    ppi.write_port(0xAB, 0x82)   # bit7=1 mode-set word → latch unchanged
-    assert ppi.read_port(0xAA) == 0x43
+    ppi.write_port(0xA8, 0xF0)
+    ppi.write_port(0xAB, 0x0D)   # bit set/reset command, bit7=0
+    assert ppi.read_port(0xA8) == 0xF0
+
+
+def test_port_ab_mode_word_clears_port_c() -> None:
+    # Real HB-10, extras/HB-10/PPIMODE.BAS part A: &HAA 5A -> 00.
+    ppi = make_ppi()
+    ppi.write_port(0xAA, 0x5A)
+    ppi.write_port(0xAB, 0x82)
+    assert ppi.read_port(0xAA) == 0x00
+    assert ppi.control == 0x82
+
+
+def test_port_ab_mode_word_clears_slot_register() -> None:
+    rom = bytearray(32768)
+    rom[0x0000] = 0x12
+    rom[0x4000] = 0x34
+    mem = Memory(rom=bytes(rom), ram=bytearray(32768), mapper1=FlatMapper(None),
+                 slot_register=0xFF)
+    ppi = PPI(memory=mem)
+    assert mem.read(0x0000) != 0x12   # page 0 on slot 3 before the word
+    ppi.write_port(0xAB, 0x82)
+    assert ppi.read_port(0xA8) == 0x00
+    assert mem.slot_register == 0x00   # every page selects primary slot 0
+    assert mem.read(0x0000) == 0x12
+    assert mem.read(0x4000) == 0x34
+
+
+def test_port_ab_mode_word_with_port_c_upper_input_also_clears_port_c() -> None:
+    # Real HB-10, extras/HB-10/PPIMODE.BAS part B step 2.
+    ppi = make_ppi()
+    ppi.write_port(0xAA, 0x4A)
+    ppi.write_port(0xAB, 0x8A)
+    assert ppi.read_port(0xAA) == 0x00
+
+
+def test_port_ab_mode_word_selects_keyboard_row_0() -> None:
+    state = InputLines()
+    state.matrix[0] = 0xFE
+    state.matrix[3] = 0xF7
+    ppi = make_ppi(input_state=state)
+    ppi.write_port(0xAA, 0x03)
+    assert ppi.read_port(0xA9) == 0xF7
+    ppi.write_port(0xAB, 0x82)
+    assert ppi.read_port(0xA9) == 0xFE
 
 
 # --- allium/ppi.allium: rows 9-10 are real matrix rows (numeric keypad), not

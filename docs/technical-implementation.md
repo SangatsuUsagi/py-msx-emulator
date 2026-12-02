@@ -549,7 +549,7 @@ The position is a T-state count into the tape. It grows by one per T-state while
 
 A read must see the time of its own instruction, so while a tape is mounted, the frame loop counts the cycles after each instruction (`_run_lines_exact` in `msx/machine.py`), not once per scanline. The choice depends on "mounted", not on "motor on": a mount happens only between frames, so the arm in use does not depend on where the host breaks a frame. The tape result therefore does not depend on host stepping, breakpoints or the frontend speed. One side effect: while a tape is mounted, the PSG and key-click events get exact instruction times, so the audio can differ a little from a run with no tape.
 
-The motor follows Port C bit 4 (0 = on) while the PPI drives Port C as output (control bit 3 = 0). A mode-set word drives the latch again, so the BIOS mode word 0x82 starts the motor if the latch holds 0.
+The motor follows Port C bit 4 (0 = on) while the PPI drives Port C as output (control bit 3 = 0). A mode-set word clears the latch (bit 4 = 0), so the BIOS mode word 0x82 starts the motor. A real HB-10 clears the latch the same way. A mode-set word with control bit 3 = 1 drives nothing, so the motor keeps its state.
 
 A reset keeps the tape, the position and the motor. The save state holds the tape identity (the size and SHA1 of the edge list), the position and the motor, never the edge list. A load counts the position from the restored cycle count, and it rejects a state whose tape identity differs from the mounted tape.
 
