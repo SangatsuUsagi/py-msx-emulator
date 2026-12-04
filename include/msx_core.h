@@ -371,7 +371,10 @@ int32_t msx_core_mount_disk(msx_core *core, int32_t drive, const uint8_t *data,
 int32_t msx_core_eject_disk(msx_core *core, int32_t drive);
 int32_t msx_core_disk_mounted(msx_core *core, int32_t drive);
 /* Replaces the CRC-error sectors of the mounted image; the core copies the
- * list. Empty drive: MSX_STATUS_NO_MEDIUM. Out of range: MSX_STATUS_BAD_ARGUMENT. */
+ * list. Order and duplicates do not matter; count 0 (sectors may be NULL)
+ * clears it. msx_core_mount_disk gives a new image none. Drive the machine
+ * lacks: MSX_STATUS_NO_DRIVE. Empty drive: MSX_STATUS_NO_MEDIUM. A sector
+ * outside the image: MSX_STATUS_BAD_ARGUMENT and no change. */
 int32_t msx_core_set_disk_crc_errors(msx_core *core, int32_t drive, const int32_t *sectors,
                                      size_t count);
 

@@ -13,6 +13,7 @@ sector's bytes as they are, and a write of the sector clears it.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 
 SECTOR_SIZE: int = 512
 
@@ -122,7 +123,7 @@ class DskDiskImage:
         """The CRC-error sectors (LSNs), ascending."""
         return tuple(sorted(self._crc_errors))
 
-    def set_crc_error_sectors(self, lsns: list[int] | tuple[int, ...]) -> None:
+    def set_crc_error_sectors(self, lsns: Sequence[int]) -> None:
         """Replace the CRC-error sectors with ``lsns``.
 
         Raises:

@@ -373,8 +373,9 @@ class Machine:
 
     def set_disk_crc_errors(self, drive: int, sectors: list[int]) -> int:
         """Replace the CRC-error sectors of the image in `drive` (0 = A) with
-        `sectors` (logical sector numbers) and return STATUS_OK. A read of
-        such a sector ends with a CRC error (fdc-disk-image). Returns
+        `sectors` (logical sector numbers; order and duplicates do not
+        matter, and an empty list clears them) and return STATUS_OK. A read
+        of such a sector ends with a CRC error (fdc-disk-image). Returns
         STATUS_NO_DRIVE for a machine without that drive, STATUS_NO_MEDIUM
         for an empty drive and STATUS_BAD_ARGUMENT for a sector outside the
         image, changing nothing."""
