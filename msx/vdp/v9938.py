@@ -975,9 +975,12 @@ class V9938:
         kind = self._kind_of_line(line)
         if kind != self._line_kind:
             if self._cmd_remaining > 0:
-                # Rescale the remaining T-states to the new line kind's cost.
+                # Rescale the remaining T-states to the new line kind's cost,
+                # rounded up: a truncated 1 would become 0, and tick() then
+                # never clears CE (the command never ends).
                 cost16 = _cost16_of(self._cmd_code)
-                self._cmd_remaining = self._cmd_remaining * cost16[kind] // cost16[self._line_kind]
+                old = cost16[self._line_kind]
+                self._cmd_remaining = (self._cmd_remaining * cost16[kind] + old - 1) // old
             self._line_kind = kind
         dh = self.vblank_start_line
         if line == dh:
