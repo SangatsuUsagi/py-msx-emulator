@@ -10,8 +10,8 @@ from host.machine_config import sram_paths
 from host.media import (
     DiskFiles,
     persist_dirty_media,
-    read_crc_error_sidecar,
     read_disk_medium,
+    read_sidecar,
     swap_disk,
 )
 from msx.boundary import MediaId
@@ -266,6 +266,10 @@ def test_a_swap_makes_the_directory_of_the_outgoing_file(tmp_path: Path) -> None
 
 # --- machine-core "The host loads CRC-error sectors from a sidecar file" -----
 
+def _sidecar_lsns(image_path: Path, num_sectors: int) -> list[int]:
+    return [sector.lsn for sector in read_sidecar(image_path, num_sectors)]
+
+
 def _crc_errors(m: Machine) -> tuple[int, ...]:
     assert m.fdc is not None
     image = m.fdc.drives[0].image
@@ -332,23 +336,23 @@ def test_a_startup_sidecar_reaches_the_disk_mount(tmp_path: Path) -> None:
 def test_an_invalid_sidecar_entry_is_rejected(tmp_path: Path, text: str) -> None:
     (tmp_path / "d.dsk.bad").write_text(text + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match=r"d\.dsk\.bad:1"):
-        read_crc_error_sidecar(tmp_path / "d.dsk", 1440)
+        _sidecar_lsns(tmp_path / "d.dsk", 1440)
 
 
 def test_a_comment_only_sidecar_lists_nothing(tmp_path: Path) -> None:
     (tmp_path / "d.dsk.bad").write_text("# nothing\n\n   # still nothing\n")
-    assert read_crc_error_sidecar(tmp_path / "d.dsk", 1440) == []
+    assert _sidecar_lsns(tmp_path / "d.dsk", 1440) == []
 
 
 def test_sidecar_lines_and_ranges_merge(tmp_path: Path) -> None:
     (tmp_path / "d.dsk.bad").write_text("20-21, 14\n14  # again\n1439\n")
-    assert read_crc_error_sidecar(tmp_path / "d.dsk", 1440) == [14, 20, 21, 1439]
+    assert _sidecar_lsns(tmp_path / "d.dsk", 1440) == [14, 20, 21, 1439]
 
 
 def test_a_sidecar_that_is_not_utf8_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "d.dsk.bad").write_bytes(b"\xff\xfe14\n")
     with pytest.raises(ValueError, match=r"d\.dsk\.bad"):
-        read_crc_error_sidecar(tmp_path / "d.dsk", 1440)
+        _sidecar_lsns(tmp_path / "d.dsk", 1440)
 
 
 # --- machine-core "A sidecar sector reads as its data file or as 0xE5" -------
@@ -554,3 +558,10 @@ def test_a_write_back_with_no_sidecar_writes_the_image(tmp_path: Path) -> None:
     _write(m, 14, 0xE5)
     persist_dirty_media(m, disk_files=files)
     assert _file_sector(dsk, 14) == b"\xE5" * SECTOR_SIZE
+
+
+def test_two_numbers_separated_by_a_space_are_an_invalid_entry(tmp_path: Path) -> None:
+    """`14 15` is not sector 14 with a data file `15`."""
+    (tmp_path / "d.dsk.bad").write_text("14 15\n")
+    with pytest.raises(ValueError, match=r"d\.dsk\.bad:1: invalid entry '14 15'"):
+        _sidecar_lsns(tmp_path / "d.dsk", 1440)

@@ -74,13 +74,13 @@ def _disk_identity(image: DskDiskImage) -> tuple[int, str]:
 
 def _check_ascending_sectors(value: object, label: str, num_sectors: int) -> list[int]:
     """A list of LSNs in 0..num_sectors-1, strictly ascending (an empty list
-    when no disk is mounted, num_sectors 0)."""
+    when no disk is mounted, num_sectors 0). Raises SchemaError otherwise."""
     if not isinstance(value, list):
         raise SchemaError(f"{label} must be a list of ints, got {value!r}")
+    if num_sectors == 0 and value:
+        raise SchemaError(f"{label} must be empty with no disk mounted")
     result: list[int] = []
     for i, item in enumerate(value):
-        if num_sectors == 0:
-            raise SchemaError(f"{label} must be empty with no disk mounted")
         lsn = check_int(item, f"{label}[{i}]", 0, num_sectors - 1)
         if result and lsn <= result[-1]:
             raise SchemaError(f"{label} must be strictly ascending, got {value!r}")

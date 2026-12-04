@@ -534,7 +534,7 @@ class WD2793:
             self.status_reg |= RECORD_NOT_FOUND
             self._end_command()
             return
-        assert self.drive is not None
+        assert self.drive is not None  # the sector came from this drive
         self._crc_error_pending = self.drive.sector_has_crc_error(
             self.drive.track, self.drive.side, self.sector_reg
         )

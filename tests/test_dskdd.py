@@ -118,7 +118,7 @@ def test_first_difference_counts_an_unreadable_chunk_as_a_mismatch(
 # --- the .bad sidecar (openspec emulate-crc-error-sectors) -------------------
 
 def test_write_sidecar_lists_the_ranges(tmp_path: Path) -> None:
-    from host.media import read_crc_error_sidecar
+    from host.media import read_sidecar
 
     image = tmp_path / "disk.dsk"
     image.write_bytes(_image(1440))
@@ -127,7 +127,7 @@ def test_write_sidecar_lists_the_ranges(tmp_path: Path) -> None:
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("# dskdd.py read of /dev/sdb")
     assert lines[1] == "14, 20-21"
-    assert read_crc_error_sidecar(image, 1440) == [14, 20, 21]
+    assert [s.lsn for s in read_sidecar(image, 1440)] == [14, 20, 21]
 
 
 def test_remove_stale_sidecar_deletes_it(tmp_path: Path) -> None:

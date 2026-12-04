@@ -77,14 +77,6 @@ def crc_error_sidecar_path(image_path: Path) -> Path:
     return image_path.with_name(image_path.name + ".bad")
 
 
-def read_crc_error_sidecar(image_path: Path, num_sectors: int) -> list[int]:
-    """The CRC-error sectors that `image_path`'s `.bad` sidecar lists,
-    ascending and without duplicates, or [] when there is no sidecar
-    (read_sidecar without the bytes). Raises ValueError as read_sidecar does.
-    """
-    return [sector.lsn for sector in read_sidecar(image_path, num_sectors)]
-
-
 def read_sidecar(image_path: Path, num_sectors: int) -> list[SidecarSector]:
     """The CRC-error sectors that `image_path`'s `.bad` sidecar lists, with
     the bytes each reads as, ascending and without duplicates, or [] when
@@ -94,8 +86,9 @@ def read_sidecar(image_path: Path, num_sectors: int) -> list[SidecarSector]:
     ignored. A line holds either decimal sector numbers `N` and ranges `N-M`
     (N <= M), separated by commas (the form that tools/dskdd.py prints and
     writes), or one sector and a data file name, separated by white space:
-    `14 HPR-0006.bin`. The name is relative to the image's directory and has
-    no white space, `,` or `#`. A sector with a data file reads as the file's
+    `14 HPR-0006.bin`. The name is relative to the image's directory, has
+    no white space, `,` or `#`, and is not all digits (`14 15` is an invalid
+    entry, not sector 14 with a file `15`). A sector with a data file reads as the file's
     512 bytes (_read_sector_file); any other listed sector as 0xE5 fill.
 
     Raises:
@@ -119,19 +112,13 @@ def read_sidecar(image_path: Path, num_sectors: int) -> list[SidecarSector]:
         if content == "":
             continue
         tokens = content.split()
-        if "," not in content and len(tokens) == 2:
-            lsn = _parse_data_file_sector(tokens[0], where, num_sectors)
-            data = _read_sector_file(image_path.parent / tokens[1], where)
+        if _is_data_file_line(content, tokens):
+            lsn, data = _parse_data_file_line(tokens, image_path.parent, where, num_sectors)
             if lsn in file_data and file_data[lsn] != data:
                 raise ValueError(f"{where}: sector {lsn} has two data files with different bytes")
             file_data[lsn] = data
-            continue
-        for entry in content.split(","):
-            first, last = _parse_sector_range(entry.strip())
-            if first < 0 or last < first:
-                raise ValueError(f"{where}: invalid entry {entry.strip()!r}")
-            _check_sector(last, where, num_sectors)
-            for lsn in range(first, last + 1):
+        else:
+            for lsn in _parse_sector_list_line(content, where, num_sectors):
                 listed.add(lsn)
     fill = bytes([_FILL_BYTE]) * _SECTOR_SIZE
     sectors: list[SidecarSector] = []
@@ -146,15 +133,36 @@ def _check_sector(lsn: int, where: str, num_sectors: int) -> None:
         raise ValueError(f"{where}: sector {lsn} outside the image (0..{num_sectors - 1})")
 
 
-def _parse_data_file_sector(token: str, where: str, num_sectors: int) -> int:
-    """The sector of a data file line: one decimal number, not a range."""
-    first, last = _parse_sector_range(token)
-    if first < 0 or last < first:
-        raise ValueError(f"{where}: invalid entry {token!r}")
-    if first != last or "-" in token:
-        raise ValueError(f"{where}: a data file needs one sector, not the range {token!r}")
-    _check_sector(first, where, num_sectors)
-    return first
+def _is_data_file_line(content: str, tokens: list[str]) -> bool:
+    """True for a `N FILE` line: two tokens, no comma, and a second token
+    that is not a decimal number."""
+    if "," in content or len(tokens) != 2:
+        return False
+    return not _is_decimal(tokens[1])
+
+
+def _parse_data_file_line(
+    tokens: list[str], image_dir: Path, where: str, num_sectors: int
+) -> tuple[int, bytes]:
+    """The sector of a `N FILE` line (one number, not a range) and the 512
+    bytes of its data file."""
+    if "-" in tokens[0]:
+        raise ValueError(f"{where}: a data file needs one sector, not the range {tokens[0]!r}")
+    lsn, _ = _parse_sector_range(tokens[0], where)
+    _check_sector(lsn, where, num_sectors)
+    return lsn, _read_sector_file(image_dir / tokens[1], where)
+
+
+def _parse_sector_list_line(content: str, where: str, num_sectors: int) -> list[int]:
+    """The sectors of a line of numbers `N` and ranges `N-M`, separated by
+    commas."""
+    sectors: list[int] = []
+    for entry in content.split(","):
+        first, last = _parse_sector_range(entry.strip(), where)
+        _check_sector(last, where, num_sectors)
+        for lsn in range(first, last + 1):
+            sectors.append(lsn)
+    return sectors
 
 
 def _read_sector_file(path: Path, where: str) -> bytes:
@@ -183,17 +191,25 @@ def _read_sector_file(path: Path, where: str) -> bytes:
     return first
 
 
-def _parse_sector_range(entry: str) -> tuple[int, int]:
-    """`N` or `N-M` as (first, last); (-1, -1) when the entry is not valid."""
+def _parse_sector_range(entry: str, where: str) -> tuple[int, int]:
+    """`N` or `N-M` (N <= M) as (first, last). Raises ValueError naming
+    `where` when the entry is not valid."""
     parts = entry.split("-")
-    if len(parts) > 2:
-        return -1, -1
+    valid = len(parts) <= 2
     for part in parts:
-        if part == "" or not all("0" <= ch <= "9" for ch in part):
-            return -1, -1
-    first = int(parts[0])
-    last = int(parts[-1])
-    return first, last
+        if not _is_decimal(part):
+            valid = False
+    if valid:
+        first = int(parts[0])
+        last = int(parts[-1])
+        if first <= last:
+            return first, last
+    raise ValueError(f"{where}: invalid entry {entry!r}")
+
+
+def _is_decimal(text: str) -> bool:
+    """True when `text` is one or more ASCII digits."""
+    return text != "" and all("0" <= ch <= "9" for ch in text)
 
 
 class DiskFiles:
@@ -304,7 +320,9 @@ def swap_disk(
     cannot be read, is not a valid image, the drive does not exist, or the
     outgoing image cannot be written back (it then stays dirty). The image's
     `.bad` sidecar gives its CRC-error sectors (read_disk_medium); a bad
-    sidecar fails the swap before anything changes."""
+    sidecar fails the swap before anything changes. Setting the sectors
+    after the mount cannot fail: read_disk_medium has already checked them
+    against the image size, and the drive exists (the mount succeeded)."""
     full_path = path.expanduser() if path is not None else None
     medium = read_disk_medium(full_path) if full_path is not None else None
     outgoing_path = disk_files.path(drive)

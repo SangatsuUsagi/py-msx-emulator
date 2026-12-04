@@ -636,7 +636,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # reads 38); a write that clears bit 7 after it was set starts the
         # motor-off delay, with the flag pending if that write selects a
         # drive (FDCSTOP S1: W80 W03 sets no flag); a further motor-off
-        # write keeps both (the disk ROM's 3C 3D 3F), and a write that
+        # write keeps both (the disk ROM writes 0x3C, 0x3D, 0x3F in turn), and a write that
         # sets bit 7 ends both.
         self._catch_up_motor()
         from_none = (self.drive_reg & SONY_DRIVE_NONE) == SONY_DRIVE_NONE

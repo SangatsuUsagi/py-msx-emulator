@@ -57,7 +57,7 @@ WRITE_CHUNK_SIZE = 64 * 1024
 # sector-by-sector retries only for the cylinder that failed.
 READ_CHUNK_SECTORS = 18
 
-# read opens the device with O_DIRECT, so every read goes to the drive in the
+# read and write --verify open the device with O_DIRECT, so every read goes to the drive in the
 # size asked for. Through the page cache the kernel reads 4 KB (8 sectors) at a
 # time, so one bad sector (for example a copy-protection CRC error) failed its
 # 7 neighbours too, and the per-sector retries could not recover them.
@@ -151,8 +151,7 @@ def read_sectors(fd: int, offset: int, length: int) -> bytes | None:
 
     O_DIRECT needs a buffer aligned to the logical block size; an anonymous
     mmap is page-aligned."""
-    buf = mmap.mmap(-1, length)
-    try:
+    with mmap.mmap(-1, length) as buf:
         try:
             count = os.preadv(fd, [buf], offset)
         except OSError:
@@ -160,8 +159,6 @@ def read_sectors(fd: int, offset: int, length: int) -> bytes | None:
         if count != length:
             return None
         return bytes(buf)
-    finally:
-        buf.close()
 
 
 def _read_sector_with_retry(fd: int, sector: int, retries: int) -> bytes | None:
@@ -276,7 +273,7 @@ def sidecar_path(image: str) -> str:
 
 def write_sidecar(image: str, device: str, bad: list[int]) -> str:
     """Write the unreadable sectors to the image's .bad file and return its
-    path. The format is the one host/media.py read_crc_error_sidecar reads:
+    path. The format is the one host/media.py read_sidecar reads:
     `#` comments, then comma-separated sectors and N-M ranges."""
     path = sidecar_path(image)
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -367,9 +364,10 @@ def cmd_write(args: argparse.Namespace) -> int:
             f"  note  : image is smaller than the device; only the first "
             f"{image_size} bytes are overwritten."
         )
-    if os.path.exists(sidecar_path(args.image)):
+    sidecar = sidecar_path(args.image)
+    if os.path.exists(sidecar):
         print(
-            f"  note  : {sidecar_path(args.image)} lists sectors with a CRC error on the "
+            f"  note  : {sidecar} lists sectors with a CRC error on the "
             "original disk. A normal drive writes them with a good CRC, so the copy "
             "does not keep that protection."
         )
