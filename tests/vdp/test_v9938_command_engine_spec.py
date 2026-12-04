@@ -436,7 +436,23 @@ def test_rescale_when_the_line_kind_changes() -> None:
     vdp._cmd_remaining = 100000
     vdp.begin_scanline(212)
     assert vdp._line_kind == _COST_BLANK
-    assert vdp._cmd_remaining == 73446
+    assert vdp._cmd_remaining == 73447
+
+
+def test_a_rescale_never_ends_a_command_at_0() -> None:
+    """Scenario: A rescale never ends a command at 0."""
+    vdp = _make_vdp()
+    _on_line(vdp, 211, lines_212=True)
+    _dispatch(vdp, cmd_code=0xD, sx=0, sy=0, dx=0, dy=256, nx=8, ny=1)
+    assert vdp._line_kind == _COST_SPRITES_ON
+    vdp._cmd_remaining = 1
+    vdp.begin_scanline(212)
+    assert vdp._line_kind == _COST_BLANK
+    assert vdp._cmd_remaining == 1
+    assert vdp._status2 & 0x01
+    vdp.tick(1)
+    assert not vdp._status2 & 0x01
+    assert not vdp._cmd_active
 
 
 def test_no_rescale_on_the_same_line_kind() -> None:
