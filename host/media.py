@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from msx.boundary import STATUS_OK, drive_media_id
+from msx.boundary import DRIVE_MEDIA_IDS, STATUS_OK, drive_media_id
 
 if TYPE_CHECKING:
     from msx.core_api import CoreApi
@@ -33,14 +33,43 @@ class DiskMedium:
 _SECTOR_SIZE = 512
 
 
+@dataclass(frozen=True)
+class SidecarSector:
+    """A CRC-error sector of a `.bad` sidecar and the 512 bytes it reads
+    as: its data file's, or 0xE5 fill when the line names no file."""
+
+    lsn: int
+    data: bytes
+
+
+# The bytes of a sidecar sector whose line names no data file: the format
+# filler that a real drive returns for the CRC-error sector of a disk that
+# checks only the error.
+_FILL_BYTE = 0xE5
+
+# tools/SECDUMP.BAS's SECDMP.BIN: BSAVE"SECDMP.BIN",&HD000,&HD5FF writes the
+# header 0xFE, start, end, exec (16-bit little-endian) and three 512-byte reads.
+_SECDUMP_HEADER = bytes([0xFE, 0x00, 0xD0, 0xFF, 0xD5, 0x00, 0xD0])
+_SECDUMP_READS = 3
+
+
 def read_disk_medium(path: Path) -> DiskMedium:
     """Read a .dsk file, write-protected when the file is not writable, and
-    its `.bad` sidecar file when there is one. Raises OSError when the image
-    cannot be read, and ValueError naming the sidecar when the sidecar cannot
-    be read, is not valid, or names a sector outside the image."""
+    its `.bad` sidecar file when there is one. Each sidecar sector gets the
+    bytes the sidecar gives it (read_sidecar). Raises OSError when the image
+    cannot be read, and ValueError naming the sidecar when the sidecar or a
+    data file it names cannot be read, is not valid, or names a sector
+    outside the image."""
     data = path.read_bytes()
-    sectors = read_crc_error_sidecar(path, len(data) // _SECTOR_SIZE)
-    return DiskMedium(data, not os.access(path, os.W_OK), tuple(sectors))
+    sectors = read_sidecar(path, len(data) // _SECTOR_SIZE)
+    if sectors:
+        patched = bytearray(data)
+        for sector in sectors:
+            offset = sector.lsn * _SECTOR_SIZE
+            patched[offset:offset + _SECTOR_SIZE] = sector.data
+        data = bytes(patched)
+    lsns = tuple(sector.lsn for sector in sectors)
+    return DiskMedium(data, not os.access(path, os.W_OK), lsns)
 
 
 def crc_error_sidecar_path(image_path: Path) -> Path:
@@ -50,17 +79,30 @@ def crc_error_sidecar_path(image_path: Path) -> Path:
 
 def read_crc_error_sidecar(image_path: Path, num_sectors: int) -> list[int]:
     """The CRC-error sectors that `image_path`'s `.bad` sidecar lists,
-    ascending and without duplicates, or [] when there is no sidecar.
+    ascending and without duplicates, or [] when there is no sidecar
+    (read_sidecar without the bytes). Raises ValueError as read_sidecar does.
+    """
+    return [sector.lsn for sector in read_sidecar(image_path, num_sectors)]
 
-    The sidecar is UTF-8 text. Text after `#` is a comment. Each line holds
-    decimal sector numbers `N` and ranges `N-M` (N <= M), separated by commas;
-    blank lines are ignored. This is the form that tools/dskdd.py prints and
-    writes.
+
+def read_sidecar(image_path: Path, num_sectors: int) -> list[SidecarSector]:
+    """The CRC-error sectors that `image_path`'s `.bad` sidecar lists, with
+    the bytes each reads as, ascending and without duplicates, or [] when
+    there is no sidecar.
+
+    The sidecar is UTF-8 text. Text after `#` is a comment; blank lines are
+    ignored. A line holds either decimal sector numbers `N` and ranges `N-M`
+    (N <= M), separated by commas (the form that tools/dskdd.py prints and
+    writes), or one sector and a data file name, separated by white space:
+    `14 HPR-0006.bin`. The name is relative to the image's directory and has
+    no white space, `,` or `#`. A sector with a data file reads as the file's
+    512 bytes (_read_sector_file); any other listed sector as 0xE5 fill.
 
     Raises:
         ValueError: The message names the sidecar. The sidecar cannot be
-            read, an entry is not valid, or a sector is not below
-            `num_sectors`.
+            read, an entry is not valid, a sector is not below
+            `num_sectors`, a data file is not valid, or two data files give
+            one sector different bytes.
     """
     sidecar = crc_error_sidecar_path(image_path)
     try:
@@ -69,23 +111,76 @@ def read_crc_error_sidecar(image_path: Path, num_sectors: int) -> list[int]:
         return []
     except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"{sidecar}: cannot read: {exc}") from exc
-    sectors: set[int] = set()
+    listed: set[int] = set()
+    file_data: dict[int, bytes] = {}
     for line_number, line in enumerate(text.splitlines(), start=1):
+        where = f"{sidecar}:{line_number}"
         content = line.split("#", 1)[0].strip()
         if content == "":
+            continue
+        tokens = content.split()
+        if "," not in content and len(tokens) == 2:
+            lsn = _parse_data_file_sector(tokens[0], where, num_sectors)
+            data = _read_sector_file(image_path.parent / tokens[1], where)
+            if lsn in file_data and file_data[lsn] != data:
+                raise ValueError(f"{where}: sector {lsn} has two data files with different bytes")
+            file_data[lsn] = data
             continue
         for entry in content.split(","):
             first, last = _parse_sector_range(entry.strip())
             if first < 0 or last < first:
-                raise ValueError(f"{sidecar}:{line_number}: invalid entry {entry.strip()!r}")
-            if last >= num_sectors:
-                raise ValueError(
-                    f"{sidecar}:{line_number}: sector {last} outside the image "
-                    f"(0..{num_sectors - 1})"
-                )
+                raise ValueError(f"{where}: invalid entry {entry.strip()!r}")
+            _check_sector(last, where, num_sectors)
             for lsn in range(first, last + 1):
-                sectors.add(lsn)
-    return sorted(sectors)
+                listed.add(lsn)
+    fill = bytes([_FILL_BYTE]) * _SECTOR_SIZE
+    sectors: list[SidecarSector] = []
+    for lsn in sorted(listed | set(file_data)):
+        sectors.append(SidecarSector(lsn, file_data.get(lsn, fill)))
+    return sectors
+
+
+def _check_sector(lsn: int, where: str, num_sectors: int) -> None:
+    """Raise ValueError when `lsn` is not below `num_sectors`."""
+    if lsn >= num_sectors:
+        raise ValueError(f"{where}: sector {lsn} outside the image (0..{num_sectors - 1})")
+
+
+def _parse_data_file_sector(token: str, where: str, num_sectors: int) -> int:
+    """The sector of a data file line: one decimal number, not a range."""
+    first, last = _parse_sector_range(token)
+    if first < 0 or last < first:
+        raise ValueError(f"{where}: invalid entry {token!r}")
+    if first != last or "-" in token:
+        raise ValueError(f"{where}: a data file needs one sector, not the range {token!r}")
+    _check_sector(first, where, num_sectors)
+    return first
+
+
+def _read_sector_file(path: Path, where: str) -> bytes:
+    """The 512 bytes of a sidecar data file: a raw 512-byte file, or the
+    SECDMP.BIN of tools/SECDUMP.BAS (its header and three reads, which must
+    be equal; the first read is used)."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"{where}: cannot read data file {path}: {exc}") from exc
+    if len(data) == _SECTOR_SIZE:
+        return data
+    dump_size = len(_SECDUMP_HEADER) + _SECDUMP_READS * _SECTOR_SIZE
+    if len(data) != dump_size:
+        raise ValueError(
+            f"{where}: data file {path} is {len(data)} bytes, not {_SECTOR_SIZE} "
+            f"or a SECDMP.BIN ({dump_size})"
+        )
+    if data[:len(_SECDUMP_HEADER)] != _SECDUMP_HEADER:
+        raise ValueError(f"{where}: data file {path} has no SECDMP.BIN header")
+    body = data[len(_SECDUMP_HEADER):]
+    first = body[:_SECTOR_SIZE]
+    for index in range(1, _SECDUMP_READS):
+        if body[index * _SECTOR_SIZE:(index + 1) * _SECTOR_SIZE] != first:
+            raise ValueError(f"{where}: data file {path}: read {index + 1} differs from read 1")
+    return first
 
 
 def _parse_sector_range(entry: str) -> tuple[int, int]:
@@ -144,11 +239,39 @@ def media_paths(
 
 def _write_back(machine: CoreApi, media_id: int, path: Path) -> None:
     """Write a dirty medium to its file and clear its dirty flag. The id came
-    from dirty_media(), so the bytes are there."""
+    from dirty_media(), so the bytes are there. A disk image keeps the
+    file's own bytes in its unchanged sidecar sectors (restore_sidecar_bytes).
+    """
     data = machine.read_media(media_id)
+    if media_id in DRIVE_MEDIA_IDS:
+        data = restore_sidecar_bytes(data, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     machine.mark_persisted(media_id)
+
+
+def restore_sidecar_bytes(data: bytes, path: Path) -> bytes:
+    """The image bytes to write back to `path`: `data`, except that each
+    sidecar sector whose bytes are still the bytes the sidecar gives it
+    (read_disk_medium put them there) gets the bytes of the file at `path`
+    back. A sector the program wrote keeps the written bytes. With no
+    sidecar, no file, or a sidecar or file that is no longer valid, `data`
+    is returned as it is."""
+    try:
+        sectors = read_sidecar(path, len(data) // _SECTOR_SIZE)
+        if not sectors:
+            return data
+        on_disk = path.read_bytes()
+    except (OSError, ValueError):
+        return data
+    if len(on_disk) != len(data):
+        return data
+    restored = bytearray(data)
+    for sector in sectors:
+        offset = sector.lsn * _SECTOR_SIZE
+        if data[offset:offset + _SECTOR_SIZE] == sector.data:
+            restored[offset:offset + _SECTOR_SIZE] = on_disk[offset:offset + _SECTOR_SIZE]
+    return bytes(restored)
 
 
 def persist_dirty_media(

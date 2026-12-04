@@ -529,6 +529,8 @@ Three paths swap disks at runtime:
 
 All three call `swap_disk()` in `host/media.py`. It reads the new file and its `.bad` file, if there is one, writes a dirty outgoing image back to its file, and then calls `Machine.mount_disk()` and `Machine.set_disk_crc_errors()`, or `Machine.eject_disk()` for an eject. Both call the `swap()` of the floppy interface. On success, it records the new file in the `DiskFiles` table that the three paths share.
 
+`read_disk_medium()` puts the bytes of each `.bad` sector into the image before the mount: the data file that its line names, or 0xE5 fill. The core gets only the bytes and the sector numbers. When the host writes a dirty image back, `restore_sidecar_bytes()` puts the file's own bytes back in each `.bad` sector that still holds those bytes, so a mount does not change the dump on disk.
+
 `machine.fdc` is `None` on machines with no floppy interface.
 
 ---
