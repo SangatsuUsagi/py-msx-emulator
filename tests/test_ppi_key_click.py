@@ -47,9 +47,17 @@ def test_write_leaving_bit7_unchanged_records_nothing() -> None:
     assert ppi.click._events == before
 
 
-def test_mode_set_word_records_nothing() -> None:
+def test_mode_set_word_with_bit7_set_records_the_fall_to_0() -> None:
     ppi = make_ppi()
     ppi.write_port(0xAA, 0x80)
+    ppi._clock.cycle = 300
+    ppi.write_port(0xAB, 0x82)
+    assert ppi.click._events[-1] == (300, 0)
+
+
+def test_mode_set_word_with_bit7_clear_records_nothing() -> None:
+    ppi = make_ppi()
+    ppi.write_port(0xAA, 0x50)
     before = list(ppi.click._events)
     ppi.write_port(0xAB, 0x82)
     assert ppi.click._events == before

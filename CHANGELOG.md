@@ -2,13 +2,27 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.12.0** (2026-12-05): Copy-protected disks with data-field CRC errors, and PPI, Sony FDC and V9938 fixes.
+  - FDC: an optional `<image>.bad` file beside a `.dsk` lists sectors whose data field fails its CRC. A read of such a sector returns its bytes and then ends with a CRC error, on the WD2793 (status bit 3) and on the TC8566AF (ST1 DE, ST2 DD). A write of the sector clears the error until the next mount. ID-field CRC errors and other protection methods are not emulated.
+  - A `.bad` line `N FILE` gives sector N the bytes of a 512-byte file, or of the `SECDMP.BIN` that the new `tools/SECDUMP.BAS` reads on a real HB-F1XD. A listed sector without a file reads as 0xE5, the format filler. When the image is written back, an unchanged listed sector keeps the bytes of the `.dsk` file.
+  - Checked on owned protected disks: The Print Shop II, Balance of Power, Phantasie II and III, and Urusei Yatsura: Koi no Survival Birthday get past their protection check.
+  - `tools/dskdd.py`: `read` and `write --verify` open the device with `O_DIRECT`, so one unreadable sector no longer fails its neighbours. `read` writes the sectors that stay unreadable to `<image>.bad`.
+  - V9938: the command time rescale at a change of line kind rounds up. Before, 1 T-state left could become 0, CE never cleared, and a disk game could hang at random.
+  - PPI: a mode-set word clears Port A (the slot register) and Port C, as a real HB-10 does. The BIOS mode word 0x82 therefore starts the cassette motor.
+  - Sony FDC (0x7FFD): after a motor-off write, bit 7 stays 1 for 4.04 s, 2.08 s after the stop flag sets, as on a real HB-F1XD. The stop flag sets only if that write selected a drive.
+  - Tests: an RPC key auto-release test holds the key for 1000 ms, so a slow CI thread still sees it pressed.
+  - The golden hashes are the same. The performance is the same as v2.11.6 (nightly benchmark on the Raspberry Pi 5).
+  - C ABI 1.8: adds `msx_core_set_disk_crc_errors`.
+  - **Breaking:** the save-state format version is 27. It adds the CRC-error sectors of each drive, the pending CRC error of the WD2793 and the TC8566AF, and the pending Sony FDC stop flag. Save states from v2.11.6 and earlier cannot be loaded.
+  - No change to the MachineConfig format.
+  - Docs: the README and the tools README describe the `.bad` file, `SECDUMP.BAS` and `dskdd.py` changes. The technical implementation guide describes the host side of the `.bad` file.
 - **v2.11.6** (2026-11-27): Faster FM-PAC (YM2413) synthesis and GRAPHIC 2/3 rendering, and a fourth benchmark game.
   - YM2413: each operator keeps its phase increment for the 8 vibrato steps and its envelope rate mask. The noise register takes its shifts for each tick by table lookup.
   - YM2413: on a silent chip, a sample request skips the sample loop and runs its ticks in closed form. An FM-PAC that a title does not use now costs little.
   - TMS9918A GRAPHIC 2 and V9938 GRAPHIC 2/3: the renderer gets the pattern and colour addresses once for each tile, takes each 8-dot row from a table, and stores each scanline with one copy.
   - The audio, the video and the machine state do not change: the golden hashes are the same.
   - Speed on the Apple MacBook Pro (M5 Pro) with CPython, against v2.11.5: Salamander +27%, Dragon Slayer VI with FM-PAC +18%, Salamander on the HB-F1XD +30%. With PyPy: +1% to +14%.
-  - Benchmarks: `scripts/run_benchmarks.py` also runs Salamander on `hb_f1xd`, an MSX1 cartridge that the V9938 draws.
+  - Benchmarks: the benchmark also runs Salamander on `hb_f1xd`, an MSX1 cartridge that the V9938 draws.
   - CI: a nightly benchmark on main runs on a Raspberry Pi 5 runner on Gitea and mails the results.
   - No change to the save-state format, the MachineConfig format or the C ABI.
   - Docs: the README benchmark results are for v2.11.6 and add the HB-F1XD rows.

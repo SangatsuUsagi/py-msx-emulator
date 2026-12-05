@@ -975,9 +975,19 @@ class V9938:
         kind = self._kind_of_line(line)
         if kind != self._line_kind:
             if self._cmd_remaining > 0:
-                # Rescale the remaining T-states to the new line kind's cost.
+                # Rescale the remaining T-states to the new line kind's cost,
+                # rounded up: a truncated 1 would become 0, and tick() then
+                # never clears CE (the command never ends).
+                # PORT-NOTE: the product needs 64 bits (_cmd_remaining up to
+                #   about 34 M times a cost up to 525); the quotient fits the
+                #   32-bit field. _cmd_remaining > 0, so truncating and floor
+                #   division agree.
                 cost16 = _cost16_of(self._cmd_code)
-                self._cmd_remaining = self._cmd_remaining * cost16[kind] // cost16[self._line_kind]
+                old_cost = cost16[self._line_kind]
+                new_cost = cost16[kind]
+                self._cmd_remaining = (
+                    self._cmd_remaining * new_cost + old_cost - 1
+                ) // old_cost
             self._line_kind = kind
         dh = self.vblank_start_line
         if line == dh:

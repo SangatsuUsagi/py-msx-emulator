@@ -57,6 +57,8 @@ class DiskDriveState(TypedDict):
     disk_changed: bool
     disk_size: int | None
     disk_sha1: str | None
+    # The mounted image's CRC-error sectors, ascending (empty with no disk).
+    crc_error_sectors: list[int]
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -68,6 +70,22 @@ _STATE_KEYS: frozenset[str] = frozenset(DiskDriveState.__annotations__)
 def _disk_identity(image: DskDiskImage) -> tuple[int, str]:
     """What the snapshot records of a mounted disk: its size and SHA1."""
     return image.num_sectors * SECTOR_SIZE, image.content_sha1()
+
+
+def _check_ascending_sectors(value: object, label: str, num_sectors: int) -> list[int]:
+    """A list of LSNs in 0..num_sectors-1, strictly ascending (an empty list
+    when no disk is mounted, num_sectors 0). Raises SchemaError otherwise."""
+    if not isinstance(value, list):
+        raise SchemaError(f"{label} must be a list of ints, got {value!r}")
+    if num_sectors == 0 and value:
+        raise SchemaError(f"{label} must be empty with no disk mounted")
+    result: list[int] = []
+    for i, item in enumerate(value):
+        lsn = check_int(item, f"{label}[{i}]", 0, num_sectors - 1)
+        if result and lsn <= result[-1]:
+            raise SchemaError(f"{label} must be strictly ascending, got {value!r}")
+        result.append(lsn)
+    return result
 
 
 class DiskDrive:
@@ -142,6 +160,16 @@ class DiskDrive:
             return None
         return self.image.read_sector(lsn)
 
+    def sector_has_crc_error(self, track: int, side: int, sector: int) -> bool:
+        """True when the sector exists and the image marks its data field
+        as failing its CRC (see DskDiskImage.has_crc_error)."""
+        if self.image is None:
+            return False
+        lsn = self.lsn(track, side, sector)
+        if lsn < 0 or lsn >= self.image.num_sectors:
+            return False
+        return self.image.has_crc_error(lsn)
+
     def write_sector(self, track: int, side: int, sector: int, data: bytes) -> bool:
         """Write a sector; return False if no disk / write-protected / out of range."""
         if self.image is None or self.image.write_protected:
@@ -170,17 +198,20 @@ class DiskDrive:
     def snapshot(self) -> DiskDriveState:
         """Capture head position and the mounted image's identity (not its
         content -- see DiskDriveState)."""
+        crc_error_sectors: list[int] = []
         if self.image is None:
             disk_size: int | None = None
             disk_sha1: str | None = None
         else:
             disk_size, disk_sha1 = _disk_identity(self.image)
+            crc_error_sectors = list(self.image.crc_error_sectors())
         return {
             "track": self.track,
             "side": self.side,
             "disk_changed": self.disk_changed,
             "disk_size": disk_size,
             "disk_sha1": disk_sha1,
+            "crc_error_sectors": crc_error_sectors,
         }
 
     def parse_state(self, obj: object, label: str) -> DiskDriveState:
@@ -217,12 +248,17 @@ class DiskDrive:
                     f"{label}: disk mismatch: running ({current[0]} bytes, sha1 {current[1]}), "
                     f"saved ({saved[0]} bytes, sha1 {saved[1]})"
                 )
+        num_sectors = 0 if self.image is None else self.image.num_sectors
+        crc_error_sectors = _check_ascending_sectors(
+            fields["crc_error_sectors"], f"{label}.crc_error_sectors", num_sectors
+        )
         return {
             "track": track,
             "side": side,
             "disk_changed": disk_changed,
             "disk_size": disk_size,
             "disk_sha1": disk_sha1,
+            "crc_error_sectors": crc_error_sectors,
         }
 
     def apply_state(self, state: DiskDriveState) -> None:
@@ -230,3 +266,5 @@ class DiskDrive:
         self.track = state["track"]
         self.side = state["side"]
         self.disk_changed = state["disk_changed"]
+        if self.image is not None:
+            self.image.set_crc_error_sectors(state["crc_error_sectors"])

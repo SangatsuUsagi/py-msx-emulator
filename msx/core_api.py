@@ -23,6 +23,8 @@ returns an integer status (msx/boundary.py STATUS_*):
   more than MAX_BREAKPOINTS / MAX_WATCHPOINTS entries;
 - the flag setters and mount_disk's write_protected: 0 or 1, else
   STATUS_BAD_ARGUMENT;
+- set_disk_crc_errors: STATUS_NO_DRIVE, STATUS_NO_MEDIUM for an empty
+  drive, STATUS_BAD_ARGUMENT for a sector outside the image;
 - read_media: b"" for an id the machine lacks (any integer);
 - read_memory, read_vram: b"" for a length outside 0-0x10000 /
   0-vram_size;
@@ -116,6 +118,7 @@ class CoreApi(Protocol):
     def mount_disk(self, drive: int, data: bytes, write_protected: bool) -> int: ...
     def eject_disk(self, drive: int) -> int: ...
     def disk_mounted(self, drive: int) -> bool: ...
+    def set_disk_crc_errors(self, drive: int, sectors: list[int]) -> int: ...
 
     # -- save states -------------------------------------------------------------
 

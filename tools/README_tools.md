@@ -7,6 +7,7 @@ Standalone command-line utilities for use with the emulator: disk image manageme
 | [`dskftp.py`](#dskftppy)                                             | Interactive ftp-style shell to edit the files in a `.dsk` image                             |
 | [`dskblank.py`](#dskblankpy)                                         | Create a blank, unformatted `.dsk` image                                                    |
 | [`dskdd.py`](#dskddpy)                                               | Copy raw sectors between a `.dsk` image and a physical USB floppy drive (Linux only)        |
+| [`SECDUMP.BAS`](#secdumpbas)                                         | MSX BASIC program for a real HB-F1XD: read the bytes of a CRC-error sector for `.bad`       |
 | [`bas2wav.py`](#bas2wavpy)                                           | Convert an ASCII BASIC program to a tape WAV that a real MSX loads with `LOAD"CAS:"`        |
 | [`wav2cas.py`](#wav2caspy)                                           | Convert a WAV of an MSX tape to a `.cas` file for the emulator's `--tape`                   |
 | [`run_z80_exercisers.py`](#run_z80_exerciserspy)                     | Run Z80 instruction exercisers (zexdoc, zexall, z80test) on the bare CPU core               |
@@ -89,7 +90,31 @@ sudo python3 tools/dskdd.py write msxdisk.dsk /dev/sdb --verify  # image -> disk
 | `read <device> <image>`  | `--sectors N` (default: whole device), `--retries N` (default: 2), `--overwrite`, `--force` |
 | `write <image> <device>` | `--yes` (skip confirmation), `--verify` (read back and compare), `--force`                  |
 
+`read` opens the device with `O_DIRECT`, so the kernel does not read through its page cache in 4 KB (8-sector) blocks. A sector that the drive cannot read (for example a copy-protection sector with a CRC error) thus does not make its neighbors fail too. `read` reads one cylinder (18 sectors) at a time. When a cylinder fails, it reads each sector of that cylinder again, up to `--retries` more times. `write --verify` also reads the device back with `O_DIRECT`. It thus compares the image with the disk, not with the data that the kernel still holds in its cache.
+
 Exit status: `0` success, `1` error, `2` the script imaged the disk, but some sectors stayed unreadable (zero-filled in the image, listed on stdout).
+
+When sectors stay unreadable, `read` also writes their numbers to `<image>.bad` beside the image, in the same `14, 20-21` form. The emulator reads that file when it mounts the image. A read of those sectors then ends with a CRC error, so a copy-protection check that expects the error passes (see the floppy disk section of the [README](../README.md#floppy-disk-drive-wd2793)). The sectors read as 0xE5 bytes. For a check of the sector's content, add its bytes on a `.bad` line (see [`SECDUMP.BAS`](#secdumpbas)).
+
+A new `read` writes `<image>.bad` again, so add such lines after the last `read`. A read with no unreadable sector deletes an old `<image>.bad`. `write` prints a note when `<image>.bad` exists. A normal drive writes every sector with a good CRC, so the written disk does not keep that protection.
+
+## `SECDUMP.BAS`
+
+An MSX BASIC program for a real SONY HB-F1XD. It reads one sector with the WD2793 three times, also when the data field fails its CRC, and keeps every byte that the controller gives. A USB floppy drive gives no bytes for such a sector. Use it when a protected disk checks the content of its CRC-error sector. Put the bytes on the image's `.bad` line, and the emulator reads them there.
+
+1. Copy `SECDUMP.BAS` to an MSX disk (for example with `dskftp.py`), or make a tape WAV of it with `bas2wav.py`.
+2. On the HB-F1XD, load it with `RUN"SECDUMP.BAS"` (disk) or `RUN"CAS:"` (tape).
+3. Put the protected disk, write-protected, in drive A. Give the sector number (Enter = 14).
+4. Check the result of each read. `st 08 n 512` is a data-field CRC error with 512 bytes, and the count of bytes that differ between the reads must be 0.
+5. At the save prompt, put in a formatted disk that is not write-protected (not the original), then press D. The program writes the three reads to `SECDMP.BIN` (1543 bytes). Use `NAME` to rename it before the next dump.
+6. Copy `SECDMP.BIN` beside the image (for example with `dskftp.py get`), and name it after the sector on a line of `<image>.bad`:
+
+```text
+# dskdd.py read of /dev/sdb: unreadable sectors
+14 SECDMP.BIN
+```
+
+Each sector needs its own line, and several images can name the same file. A listed sector with no file reads as 0xE5 bytes. If the reads in the file differ, the emulator refuses the mount.
 
 ## `bas2wav.py`
 

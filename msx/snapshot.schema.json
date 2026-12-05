@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 26
+      "const": 27
     },
     "machine_type": {
       "enum": [
@@ -424,9 +424,18 @@
               "type": "null"
             }
           ]
+        },
+        "crc_error_sectors": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
         }
       },
       "required": [
+        "crc_error_sectors",
         "disk_changed",
         "disk_sha1",
         "disk_size",
@@ -2005,13 +2014,17 @@
         },
         "stop_flag": {
           "type": "boolean"
+        },
+        "stop_flag_pending": {
+          "type": "boolean"
         }
       },
       "required": [
         "drive_reg",
         "motor_off_cycles_left",
         "side_reg",
-        "stop_flag"
+        "stop_flag",
+        "stop_flag_pending"
       ],
       "additionalProperties": false
     },
@@ -2117,6 +2130,9 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "exec_crc_error": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2126,6 +2142,7 @@
         "control_reg0",
         "control_reg1",
         "exec_buffer",
+        "exec_crc_error",
         "exec_ctr",
         "exec_index",
         "exec_is_write",
@@ -2568,11 +2585,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "crc_error_pending": {
+          "type": "boolean"
         }
       },
       "required": [
         "buffer",
         "command_reg",
+        "crc_error_pending",
         "data_reg",
         "drq",
         "hld",

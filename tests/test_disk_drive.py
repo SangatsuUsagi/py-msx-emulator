@@ -123,3 +123,24 @@ def test_format_track_custom_fill_byte(tmp_path: Path) -> None:
     drive = DiskDrive(dsk_image(_make_dsk(tmp_path / "d.dsk", fill=0x00)))
     assert drive.format_track(0, 0, fill=0x33) is True
     assert drive.read_sector(0, 0, 1) == b"\x33" * SECTOR_SIZE
+
+
+def test_track_format_clears_the_crc_error_marks_on_that_track(tmp_path: Path) -> None:
+    # LSN 14 is track 0, side 1, sector 6 on 2DD (9 sectors, 2 sides).
+    image = dsk_image(_make_dsk(tmp_path / "d.dsk"))
+    image.set_crc_error_sectors([14, 20])
+    drive = DiskDrive(image)
+    assert drive.sector_has_crc_error(0, 1, 6)
+    assert drive.format_track(0, 1) is True
+    assert not drive.sector_has_crc_error(0, 1, 6)
+    # LSN 20 is track 1, side 0, sector 3: another track keeps its mark.
+    assert drive.sector_has_crc_error(1, 0, 3)
+
+
+def test_sector_has_crc_error_with_no_disk_or_no_sector(tmp_path: Path) -> None:
+    assert DiskDrive().sector_has_crc_error(0, 1, 6) is False
+    image = dsk_image(_make_dsk(tmp_path / "d.dsk"))
+    image.set_crc_error_sectors([14])
+    drive = DiskDrive(image)
+    assert drive.sector_has_crc_error(0, 1, 10) is False
+    assert drive.sector_has_crc_error(80, 1, 6) is False

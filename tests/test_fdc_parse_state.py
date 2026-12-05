@@ -21,6 +21,7 @@ from msx.fdc.interface import (
     REG_SIDE,
     REG_STATUS_CMD,
     REG_TRACK,
+    SONY_MOTOR_OFF_DELAY_CYCLES,
     TC_REG_CONTROL0,
     TC_REG_DATA,
     FloppyDisk,
@@ -295,7 +296,19 @@ _WD2793_CASES: list[tuple[str, Mutation, str]] = [
         lambda s: s["connection_style"].update(motor_off_cycles_left=-1),
         "motor_off_cycles_left",
     ),
+    (
+        "motor_off_cycles_left_over_the_delay",
+        lambda s: s["connection_style"].update(
+            motor_off_cycles_left=SONY_MOTOR_OFF_DELAY_CYCLES + 1
+        ),
+        "motor_off_cycles_left",
+    ),
     ("stop_flag", lambda s: s["connection_style"].update(stop_flag=1), "stop_flag"),
+    (
+        "stop_flag_pending",
+        lambda s: s["connection_style"].update(stop_flag_pending=1),
+        "stop_flag_pending",
+    ),
 ]
 
 
@@ -468,3 +481,42 @@ def test_subclass_missing_one_hook_fails_at_construction(missing: str) -> None:
     drive = DiskDrive()
     with pytest.raises(TypeError, match=missing):
         partial(WD2793(drive=drive), [drive])
+
+
+# ---------------------------------------------------------------------------
+# CRC-error sectors (machine-state "The CRC-error sectors and a pending CRC
+# error are saved")
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize(
+    "value",
+    [None, "14", [True], [14.0], [1440], [-1], [20, 14], [14, 14]],
+    ids=["none", "str", "bool", "float", "past-end", "negative", "descending", "duplicate"],
+)
+def test_bad_crc_error_sectors_are_rejected(tmp_path: Path, kind: str, value: object) -> None:
+    fdc = _fdc(tmp_path, kind)
+    snap = _roundtrip(fdc.snapshot())
+    snap["drives"][0]["crc_error_sectors"] = value
+    with pytest.raises(SchemaError, match="crc_error_sectors"):
+        fdc.parse_state(snap, "fdc")
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_crc_error_sectors_with_no_disk_are_rejected(tmp_path: Path, kind: str) -> None:
+    fdc = _fdc(tmp_path, kind)
+    fdc.drives[1].mount(None)
+    snap = _roundtrip(fdc.snapshot())
+    snap["drives"][1]["crc_error_sectors"] = [14]
+    with pytest.raises(SchemaError, match="crc_error_sectors"):
+        fdc.parse_state(snap, "fdc")
+
+
+@pytest.mark.parametrize(("kind", "key"), [("wd2793", "crc_error_pending"),
+                                           ("tc8566af", "exec_crc_error")])
+def test_a_non_bool_pending_crc_error_is_rejected(tmp_path: Path, kind: str, key: str) -> None:
+    fdc = _fdc(tmp_path, kind)
+    snap = _roundtrip(fdc.snapshot())
+    snap["controller"][key] = 1
+    with pytest.raises(SchemaError, match=key):
+        fdc.parse_state(snap, "fdc")

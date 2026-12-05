@@ -258,6 +258,8 @@ __marimo__/
 
 # MSX floppy disk images (user-supplied; create with scripts/make_blank_dsk.py)
 *.dsk
+# CRC-error sector lists that tools/dskdd.py writes beside an image
+*.dsk.bad
 
 # Project-local MCP server registration (personal socket override)
 .mcp.json

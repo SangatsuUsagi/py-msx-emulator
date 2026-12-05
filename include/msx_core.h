@@ -53,7 +53,7 @@ extern "C" {
 #endif
 
 #define MSX_CORE_ABI_VERSION_MAJOR 1
-#define MSX_CORE_ABI_VERSION_MINOR 7
+#define MSX_CORE_ABI_VERSION_MINOR 8
 #define MSX_CORE_ABI_VERSION ((MSX_CORE_ABI_VERSION_MAJOR << 16) | MSX_CORE_ABI_VERSION_MINOR)
 #define MSX_CORE_ABI_COMPATIBLE(v)                         \
     ((((v) >> 16) == MSX_CORE_ABI_VERSION_MAJOR) &&        \
@@ -220,6 +220,8 @@ typedef struct msx_disk_mount {
     const uint8_t *data;
     size_t len;
     int32_t write_protected;
+    const int32_t *crc_error_sectors; /* logical sectors; out of range: MSX_STATUS_BAD_CONFIG */
+    size_t crc_error_count;
 } msx_disk_mount;
 
 typedef struct msx_machine_config {
@@ -368,6 +370,13 @@ int32_t msx_core_mount_disk(msx_core *core, int32_t drive, const uint8_t *data,
                             size_t len, int32_t write_protected);
 int32_t msx_core_eject_disk(msx_core *core, int32_t drive);
 int32_t msx_core_disk_mounted(msx_core *core, int32_t drive);
+/* Replaces the CRC-error sectors of the mounted image; the core copies the
+ * list. Order and duplicates do not matter; count 0 (sectors may be NULL)
+ * clears it. msx_core_mount_disk gives a new image none. Drive the machine
+ * lacks: MSX_STATUS_NO_DRIVE. Empty drive: MSX_STATUS_NO_MEDIUM. A sector
+ * outside the image: MSX_STATUS_BAD_ARGUMENT and no change. */
+int32_t msx_core_set_disk_crc_errors(msx_core *core, int32_t drive, const int32_t *sectors,
+                                     size_t count);
 
 /* -- Save states -------------------------------------------------------------- */
 

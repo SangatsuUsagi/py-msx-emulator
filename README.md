@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5277%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5377%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -10,7 +10,7 @@ A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and dri
 
 Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. See [Spec-driven architecture](#spec-driven-architecture) for details. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
-The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.7, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
+The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.8, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
 The emulator needs BIOS ROMs, which the repository does not include. The free [C-BIOS](https://cbios.sourceforge.net/) works for the generic machines. [QUICK_START.md](QUICK_START.md) explains the setup.
 
@@ -270,12 +270,22 @@ A generic FDC (Floppy Disk Controller) layer with four parts: disk image, drive,
 
 Loading a save state does not swap disks. Each drive must already hold the disk that it held at the save: the same `.dsk` file, with the same contents. Otherwise the emulator refuses the load and changes nothing. For a multi-disk game, swap to that disk with F6 first, or, with `--resume`, list it first after `--fdd1`.
 
+Some copy-protected disks have a sector whose data field fails its CRC on purpose, and the program checks that a read of it fails. A `.dsk` image cannot hold this. The emulator therefore reads an optional text file beside the image, `<image>.bad` (for example `disk.dsk.bad`), each time it mounts the image. The file lists logical sector numbers (from 0) and `N-M` ranges, separated by commas. Text after `#` is a comment.
+
+A read of a listed sector returns its bytes and then ends with a CRC error, on the WD2793 and on the TC8566AF. A write of the sector clears the error until the next mount. An invalid file stops the mount with an error. `tools/dskdd.py read` writes the file for the sectors that stay unreadable on a USB floppy drive. Keep the file beside the `.dsk`: without it, the image reads like a disk with no protection. The emulator emulates only a data-field CRC error, not ID-field CRC errors or other protection methods.
+
+A USB floppy drive cannot read the bytes of such a sector, so the image holds zeros there. A listed sector therefore reads as 512 bytes of 0xE5. This is the format filler that a real drive returns on a disk that checks only the error.
+
+Some programs also check the content of the sector. For them, put the sector's bytes in a file and name it after one sector number on its own line, for example `14 HPR-0006.bin`. The name is relative to the directory of the `.dsk`, has no spaces, `,` or `#`, and is not a number. The file holds 512 bytes, or it is the `SECDMP.BIN` that `tools/SECDUMP.BAS` writes on a real MSX (see [tools/README_tools.md](tools/README_tools.md)). Each sector needs its own line, and several images can name the same file. Add these lines after the last `dskdd.py read`, which replaces the file.
+
+The emulator changes only the mounted copy. When it writes the image back, a listed sector that the program did not write keeps the bytes of the `.dsk` file.
+
 - Implementation: `msx/fdc/wd2793.py`, `msx/fdc/interface.py`
 - Known limitations:
   - Only the Type I commands (RESTORE, SEEK, STEP) take time. Their step rate, head settle, and verify run on the machine clock, and the head-load (HLD) output is modelled. The Type II and III commands (sector, address, and track transfers) have no timing model. The DRQ of each byte paces the transfer, and there is no revolution-based ID search.
   - READ TRACK is a bare stub.
   - WRITE TRACK discards the stream content and formats by byte count only. It does not interpret real gap bytes or address marks.
-  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. Bit 7 stays 1 for 1.96 s after a write turns the motor off. This value comes from reads about 0.1 s apart on a real HB-F1XD. A read in a tight loop gave about 4 s, which is not explained yet.
+  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. After a write turns the motor off, bit 2 reads 0 after 1.96 s. Bit 7 stays 1 for 4.04 s. The real bit 2 time spreads from about 1.85 s to 2.10 s, and the emulator does not model this spread.
 
 ### Floppy disk drive (TC8566AF)
 
@@ -376,7 +386,7 @@ The frontend also gives the hardware palette, mono audio at 44100 Hz through the
 
 ### State save/load
 
-A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 26. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 27. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
 
 - Implementation: `msx/state.py` (snapshot encoding), `msx/snapshot.schema.json` (layout), `host/state_files.py` (files)
 
@@ -852,7 +862,7 @@ To use a custom machine definition, add a new YAML file to `config/machines/` an
 
 ## Running tests
 
-The test suite has 5277 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 5377 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -881,7 +891,7 @@ Two CI workflows run ruff and mypy on Python 3.10, then pytest. After pytest, bo
   - A report job lists the functions of complexity C or worse (radon) and possibly unused code (vulture). It never fails the run.
   - On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either.
   - A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
-  - A nightly benchmark workflow runs `scripts/run_benchmarks.py` on a Raspberry Pi 5 runner and mails the results.
+  - A nightly benchmark workflow runs the benchmark on a Raspberry Pi 5 runner and mails the results.
 - **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
@@ -965,7 +975,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (5277 tests)
+├── tests/                 # Test suite (5377 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history

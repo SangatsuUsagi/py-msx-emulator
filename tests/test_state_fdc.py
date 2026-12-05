@@ -15,6 +15,7 @@ from msx.fdc.disk_image import DskDiskImage
 from msx.fdc.interface import REG_DRIVE, FloppyDiskState
 from msx.fdc.tc8566af import TC8566AF
 from msx.fdc.wd2793 import WD2793
+from msx.machine import Machine
 from msx.machine_spec import FdcDef, MachineSpec, RomEntry
 from tests.disk_factories import dsk_image
 from tests.factories import load_state_file, restore_state
@@ -140,7 +141,7 @@ def test_sony_motor_off_delay_roundtrips(tmp_path: Path, saves_dir: Path) -> Non
     assert machine.fdc is not None
     machine.fdc.write_mem(REG_DRIVE, 0x80)
     machine.fdc.write_mem(REG_DRIVE, 0x00)
-    machine.clock.cycle += CPU_CLOCK_HZ  # 1 s into the 1.96 s delay
+    machine.clock.cycle += CPU_CLOCK_HZ  # 1 s into the delay, the flag pending
 
     save_state(machine, _RGB_MSX2, "test")
     machine.fdc.write_mem(REG_DRIVE, 0x80)  # changes the state the load replaces
@@ -149,6 +150,9 @@ def test_sony_motor_off_delay_roundtrips(tmp_path: Path, saves_dir: Path) -> Non
 
     assert machine.fdc.read_mem(REG_DRIVE) & 0x80
     machine.clock.cycle += CPU_CLOCK_HZ * 11 // 10
+    value = machine.fdc.read_mem(REG_DRIVE)
+    assert value & 0x80 and value & 0x04 == 0
+    machine.clock.cycle += CPU_CLOCK_HZ * 2
     value = machine.fdc.read_mem(REG_DRIVE)
     assert value & 0x80 == 0 and value & 0x04 == 0
 
@@ -382,3 +386,68 @@ def test_fdc_identity_mismatch_is_reported_as_an_fdc_state_load_error(
         load_state_file(target)
     assert exc_info.value.producer == "fdc"
     assert isinstance(exc_info.value.__cause__, SnapshotMismatchError)
+
+
+# ---------------------------------------------------------------------------
+# CRC-error sectors (machine-state "The CRC-error sectors and a pending CRC
+# error are saved")
+# ---------------------------------------------------------------------------
+
+def _crc_machine(
+    tmp_path: Path, spec: MachineSpec, lsns: list[int]
+) -> tuple[Machine, DskDiskImage]:
+    _make_roms(tmp_path)
+    dsk = tmp_path / "game.dsk"
+    _make_disk(dsk, fill=0x5A)
+    machine = build_machine_from_spec(spec, fdd1=dsk)
+    assert machine.fdc is not None
+    image = machine.fdc.drives[0].image
+    assert image is not None
+    image.set_crc_error_sectors(lsns)
+    return machine, image
+
+
+def test_crc_error_sectors_roundtrip(tmp_path: Path, saves_dir: Path) -> None:
+    machine, image = _crc_machine(tmp_path, _wd2793_spec(tmp_path), [14, 20])
+    save_state(machine, _RGB_MSX2, "test")
+    image.set_crc_error_sectors([])
+    load_state_file(machine)
+    assert image.crc_error_sectors() == (14, 20)
+
+
+def test_wd2793_read_saved_in_the_middle_still_ends_with_crc_error(
+    tmp_path: Path, saves_dir: Path
+) -> None:
+    machine, _image = _crc_machine(tmp_path, _wd2793_spec(tmp_path), [2])
+    assert machine.fdc is not None
+    ctrl = cast(WD2793, machine.fdc.controller)
+    ctrl.set_track(0)
+    ctrl.set_sector(3)  # track 0 side 0 sector 3 -> LSN 2
+    ctrl.set_command(0x80)  # READ SECTOR
+    for _ in range(100):
+        ctrl.get_data()
+    save_state(machine, _RGB_MSX2, "test")
+    ctrl.set_command(0xD0)  # FORCE INTERRUPT: the read is gone
+    load_state_file(machine)
+    for _ in range(512 - 100):
+        ctrl.get_data()
+    assert ctrl.get_status() & 0x08  # CRC ERROR
+
+
+def test_tc8566af_read_saved_in_the_middle_still_reports_a_data_error(
+    tmp_path: Path, saves_dir: Path
+) -> None:
+    machine, _image = _crc_machine(tmp_path, _tc8566af_spec(tmp_path), [2])
+    assert machine.fdc is not None
+    ctrl = cast(TC8566AF, machine.fdc.controller)
+    for value in (0x46, 0, 0, 0, 3, 2, 3, 0x1B, 0xFF):  # READ DATA, R 3 -> LSN 2
+        ctrl.write_data(value)
+    for _ in range(100):
+        ctrl.read_data()
+    save_state(machine, _RGB_MSX2, "test")
+    ctrl.abort()
+    load_state_file(machine)
+    for _ in range(512 - 100):
+        ctrl.read_data()
+    result = bytes(ctrl.read_data() for _ in range(7))
+    assert result == bytes([0x40, 0x20, 0x20, 0, 0, 3, 2])

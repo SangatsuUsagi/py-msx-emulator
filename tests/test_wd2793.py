@@ -9,6 +9,7 @@ from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.disk_image import SECTOR_SIZE
 from msx.fdc.wd2793 import (
     BUSY,
+    CRC_ERROR,
     NOT_READY,
     RECORD_NOT_FOUND,
     S_DRQ,
@@ -320,3 +321,44 @@ def test_type1_status_reports_a_write_protected_disk(tmp_path: Path) -> None:
     wd.set_command(0x00)  # RESTORE
     finish_type1(wd)
     assert wd.get_status() == (TRACK00 | WRITE_PROTECTED)
+
+
+# --- CRC-error sectors (openspec fdc-wd2793) ------------------------------
+
+def _read_sector(wd: WD2793, sector: int, count: int = SECTOR_SIZE) -> bytes:
+    wd.set_track(0)
+    wd.set_sector(sector)
+    wd.set_command(0x80)  # READ SECTOR
+    return bytes(wd.get_data() for _ in range(count))
+
+
+def test_crc_error_sector_reads_its_bytes_and_ends_with_crc_error(tmp_path: Path) -> None:
+    wd, _, image = _ctrl(tmp_path)
+    payload = bytes((i * 3) & 0xFF for i in range(SECTOR_SIZE))
+    image.write_sector(2, payload)  # track 0 side 0 sector 3 -> LSN 2
+    image.set_crc_error_sectors([2])
+    assert _read_sector(wd, 3) == payload
+    assert wd.get_irq() is True
+    status = wd.get_status()
+    assert status & CRC_ERROR
+    assert not status & RECORD_NOT_FOUND
+    assert not status & BUSY
+
+
+def test_unmarked_sector_after_a_crc_error_ends_with_crc_error_clear(tmp_path: Path) -> None:
+    wd, _, image = _ctrl(tmp_path)
+    image.set_crc_error_sectors([2])
+    _read_sector(wd, 3)
+    assert wd.get_status() & CRC_ERROR
+    _read_sector(wd, 4)
+    assert wd.get_irq() is True
+    assert not wd.get_status() & CRC_ERROR
+
+
+def test_crc_error_is_not_set_before_the_last_byte(tmp_path: Path) -> None:
+    wd, _, image = _ctrl(tmp_path)
+    image.set_crc_error_sectors([2])
+    _read_sector(wd, 3, SECTOR_SIZE - 1)
+    status = wd.get_status()
+    assert status & BUSY
+    assert not status & CRC_ERROR

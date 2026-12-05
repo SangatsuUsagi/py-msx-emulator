@@ -135,6 +135,8 @@ class WD2793State(TypedDict):
     hld: bool
     # Cycles from the controller going idle with the head loaded to the save.
     hld_idle_cycles: int
+    # The READ SECTOR in progress ends with CRC ERROR.
+    crc_error_pending: bool
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -189,6 +191,10 @@ class WD2793:
     # clock in a native core).
     _hld_base_cycle: int = 0
     _hld_base_age: int = 0
+    # The READ SECTOR in progress reads a sector whose data field fails its
+    # CRC: CRC_ERROR is set after the last byte. Latched at the start of the
+    # command, so a save state taken in the middle keeps the result.
+    _crc_error_pending: bool = False
 
     def __post_init__(self) -> None:
         self.reset()
@@ -209,12 +215,14 @@ class WD2793:
         self._step_dir = 1
         self._phase = Type1Phase.NONE
         self._hld = False
+        self._crc_error_pending = False
         self.set_command(0x03)
 
     # -- Register writes ---------------------------------------------------
 
     def set_command(self, value: int) -> None:
         self._stop_running_command()
+        self._crc_error_pending = False
         value &= 0xFF
         self.command_reg = value
         self._intrq = False  # a new command clears INTRQ
@@ -307,6 +315,11 @@ class WD2793:
             self._index += 1
             self.data_reg = value
             if self._index >= len(self._buffer):
+                # WD279X data sheet, READ SECTOR: a CRC error at the end of
+                # the data field sets status bit 3 and ends the command.
+                if self._crc_error_pending:
+                    self.status_reg |= CRC_ERROR
+                    self._crc_error_pending = False
                 self._end_command()  # last byte consumed
             return value
         return self.data_reg & 0xFF
@@ -521,6 +534,10 @@ class WD2793:
             self.status_reg |= RECORD_NOT_FOUND
             self._end_command()
             return
+        assert self.drive is not None  # the sector came from this drive
+        self._crc_error_pending = self.drive.sector_has_crc_error(
+            self.drive.track, self.drive.side, self.sector_reg
+        )
         self._buffer = bytearray(data)
         self._index = 0
         self._mode = Mode.READ
@@ -604,6 +621,7 @@ class WD2793:
         self._drq = False
         self._buffer = bytearray()
         self._index = 0
+        self._crc_error_pending = False
         self.status_reg &= ~(BUSY | S_DRQ)
 
     def _stop_running_command(self) -> None:
@@ -647,6 +665,7 @@ class WD2793:
             "type1_cycles_left": cycles_left,
             "hld": self._hld,
             "hld_idle_cycles": min(SAFE_INT_MAX, self._idle_cycles(self._clock.cycle)),
+            "crc_error_pending": self._crc_error_pending,
         }
 
     def parse_state(self, obj: object, label: str) -> WD2793State:
@@ -680,6 +699,9 @@ class WD2793:
             "hld_idle_cycles": check_int(
                 fields["hld_idle_cycles"], f"{label}.hld_idle_cycles", 0, SAFE_INT_MAX
             ),
+            "crc_error_pending": check_bool(
+                fields["crc_error_pending"], f"{label}.crc_error_pending"
+            ),
         }
 
     def apply_state(self, state: WD2793State) -> None:
@@ -701,3 +723,4 @@ class WD2793:
         self._hld = state["hld"]
         self._hld_base_cycle = self._clock.cycle
         self._hld_base_age = state["hld_idle_cycles"]
+        self._crc_error_pending = state["crc_error_pending"]

@@ -1387,8 +1387,13 @@ def _load_disks(
                 file=sys.stderr,
             )
         elif path is not None:
-            medium = read_disk_medium(path)
-            disks.append(DiskMount(index, medium.data, medium.write_protected))
+            try:
+                medium = read_disk_medium(path)
+            except ValueError as exc:  # raised only for the .bad sidecar
+                raise MachineLoadError(f"--fdd{index + 1}: {exc}") from exc
+            disks.append(DiskMount(
+                index, medium.data, medium.write_protected, medium.crc_error_sectors
+            ))
             files[index] = path
     return tuple(disks), files
 

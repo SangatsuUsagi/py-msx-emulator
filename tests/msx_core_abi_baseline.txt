@@ -1,4 +1,4 @@
-version 1.7
+version 1.8
 const msx_trace_event *msx_core_drain_trace(msx_core *core, size_t *count);
 int32_t msx_core_abi_version(void);
 int32_t msx_core_apply_input(msx_core *core, const msx_input_frame *frame_input);
@@ -23,6 +23,7 @@ int32_t msx_core_samples_per_frame(msx_core *core);
 int32_t msx_core_seek_tape(msx_core *core, int64_t position);
 int32_t msx_core_set_break_halt_di(msx_core *core, int32_t enabled);
 int32_t msx_core_set_breakpoints(msx_core *core, const int32_t *addrs, size_t count);
+int32_t msx_core_set_disk_crc_errors(msx_core *core, int32_t drive, const int32_t *sectors, size_t count);
 int32_t msx_core_set_frame_breakpoint(msx_core *core, int64_t frame);
 int32_t msx_core_set_sp_range(msx_core *core, int32_t low, int32_t high);
 int32_t msx_core_set_sprites_hidden(msx_core *core, int32_t hidden);
@@ -156,7 +157,7 @@ msx_bytes msx_core_save_state(msx_core *core);
 typedef struct msx_bytes { const uint8_t *data; size_t len; } msx_bytes;
 typedef struct msx_core msx_core;
 typedef struct msx_cpu_registers { int32_t AF, BC, DE, HL; int32_t AF_, BC_, DE_, HL_; int32_t IX, IY, SP, PC; int32_t I, R; int32_t IFF1, IFF2, IM; } msx_cpu_registers;
-typedef struct msx_disk_mount { int32_t drive; const uint8_t *data; size_t len; int32_t write_protected; } msx_disk_mount;
+typedef struct msx_disk_mount { int32_t drive; const uint8_t *data; size_t len; int32_t write_protected; const int32_t *crc_error_sectors; size_t crc_error_count; } msx_disk_mount;
 typedef struct msx_frame_output { int32_t video_width; int32_t video_height; msx_bytes video_pixels; msx_bytes audio; int64_t frame_number; int32_t stop_reason; int32_t frame_complete; } msx_frame_output;
 typedef struct msx_input_frame { uint8_t key_matrix[11]; int32_t joy1; int32_t joy2; int32_t mouse_dx; int32_t mouse_dy; int32_t mouse_buttons; } msx_input_frame;
 typedef struct msx_machine_config { const uint8_t *document; size_t document_len; const msx_rom_image *roms; size_t rom_count; const msx_media_image *media; size_t media_count; const msx_disk_mount *disks; size_t disk_count; msx_rtc_time rtc_initial_time; } msx_machine_config;

@@ -27,16 +27,23 @@ refuses to overwrite an existing image unless --overwrite is given.
 
 Exit status: 0 success, 1 error, 2 the disk was imaged but some sectors stayed
 unreadable -- those are zero-filled in the image and listed on stdout.
+
+When sectors stay unreadable, read also writes them to `<image>.bad`, a text
+file beside the image. The emulator reads that file when it mounts the image
+and gives a CRC error for those sectors, as a copy-protected disk does. A
+clean read deletes a stale `<image>.bad`.
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import mmap
 import os
 import stat
 import struct
 import sys
+import time
 from collections.abc import Callable
 from typing import BinaryIO
 
@@ -49,6 +56,15 @@ WRITE_CHUNK_SIZE = 64 * 1024
 # cylinder of a 2DD disk (2 heads x 9 sectors) at a time and fall back to
 # sector-by-sector retries only for the cylinder that failed.
 READ_CHUNK_SECTORS = 18
+
+# read and write --verify open the device with O_DIRECT, so every read goes to the drive in the
+# size asked for. Through the page cache the kernel reads 4 KB (8 sectors) at a
+# time, so one bad sector (for example a copy-protection CRC error) failed its
+# 7 neighbours too, and the per-sector retries could not recover them.
+if sys.platform == "linux":
+    _O_DIRECT = os.O_DIRECT
+else:
+    _O_DIRECT = 0
 
 EXIT_INCOMPLETE = 2
 
@@ -131,14 +147,18 @@ def show_progress(done: int, total: int) -> None:
 
 
 def read_sectors(fd: int, offset: int, length: int) -> bytes | None:
-    """Positional read, or None if the device errored or returned a short read."""
-    try:
-        data = os.pread(fd, length, offset)
-    except OSError:
-        return None
-    if len(data) != length:
-        return None
-    return data
+    """Positional read, or None if the device errored or returned a short read.
+
+    O_DIRECT needs a buffer aligned to the logical block size; an anonymous
+    mmap is page-aligned."""
+    with mmap.mmap(-1, length) as buf:
+        try:
+            count = os.preadv(fd, [buf], offset)
+        except OSError:
+            return None
+        if count != length:
+            return None
+        return bytes(buf)
 
 
 def _read_sector_with_retry(fd: int, sector: int, retries: int) -> bytes | None:
@@ -199,22 +219,33 @@ def write_disk(image_path: str, device_path: str, image_size: int) -> None:
 
 
 def first_difference(image_path: str, device_path: str, image_size: int) -> int | None:
-    """Byte offset where the device stops matching the image, or None if equal."""
-    with open(image_path, "rb") as src, open(device_path, "rb") as dst:
-        offset = 0
-        while True:
-            want = src.read(WRITE_CHUNK_SIZE)
-            if not want:
-                return None
-            got = dst.read(len(want))
-            if len(got) != len(want):
-                return offset + len(got)
-            if want != got:
-                for i in range(len(want)):
-                    if want[i] != got[i]:
-                        return offset + i
-            offset += len(want)
-            show_progress(offset, image_size)
+    """Byte offset where the device stops matching the image, or None if equal.
+
+    The device is read with O_DIRECT, as in read: through the page cache the
+    read-back could return the pages that write_disk just wrote, not the disk.
+    A chunk that cannot be read counts as a mismatch at its first byte."""
+    try:
+        fd = os.open(device_path, os.O_RDONLY | _O_DIRECT)
+    except OSError as exc:
+        raise Failure(f"cannot open {device_path}: {exc}") from exc
+    try:
+        with open(image_path, "rb") as src:
+            offset = 0
+            while True:
+                want = src.read(WRITE_CHUNK_SIZE)
+                if not want:
+                    return None
+                got = read_sectors(fd, offset, len(want))
+                if got is None:
+                    return offset
+                if want != got:
+                    for i in range(len(want)):
+                        if want[i] != got[i]:
+                            return offset + i
+                offset += len(want)
+                show_progress(offset, image_size)
+    finally:
+        os.close(fd)
 
 
 def format_sector_ranges(sectors: list[int]) -> str:
@@ -233,6 +264,34 @@ def format_sector_ranges(sectors: list[int]) -> str:
 
 
 # ---------------- commands ----------------
+
+
+def sidecar_path(image: str) -> str:
+    """The file that lists the image's unreadable sectors."""
+    return image + ".bad"
+
+
+def write_sidecar(image: str, device: str, bad: list[int]) -> str:
+    """Write the unreadable sectors to the image's .bad file and return its
+    path. The format is the one host/media.py read_sidecar reads:
+    `#` comments, then comma-separated sectors and N-M ranges."""
+    path = sidecar_path(image)
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    with open(path, "w", encoding="utf-8") as out:
+        out.write(f"# dskdd.py read of {device} at {stamp}: unreadable sectors\n")
+        out.write(format_sector_ranges(bad) + "\n")
+    return path
+
+
+def remove_stale_sidecar(image: str) -> str | None:
+    """Delete the image's .bad file, which describes an earlier read, and
+    return its path, or None when there was none."""
+    path = sidecar_path(image)
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return None
+    return path
 
 
 def cmd_read(args: argparse.Namespace) -> int:
@@ -254,7 +313,7 @@ def cmd_read(args: argparse.Namespace) -> int:
     print(f"  image : {args.image}  ({sectors} sectors, {sectors * SECTOR_SIZE} bytes)")
 
     try:
-        fd = os.open(args.device, os.O_RDONLY)
+        fd = os.open(args.device, os.O_RDONLY | _O_DIRECT)
     except OSError as exc:
         raise Failure(f"cannot open {args.device}: {exc}") from exc
     try:
@@ -269,12 +328,16 @@ def cmd_read(args: argparse.Namespace) -> int:
     if bad:
         print(f"warning: {len(bad)} of {sectors} sector(s) unreadable, zero-filled:")
         print(f"  {format_sector_ranges(bad)}")
+        print(f"listed in {write_sidecar(args.image, args.device, bad)} for the emulator")
         print(
             "the image is incomplete. For a disk this drive cannot read, try a "
             "flux-level tool such as Greaseweazle or FluxEngine."
         )
         return EXIT_INCOMPLETE
 
+    stale = remove_stale_sidecar(args.image)
+    if stale is not None:
+        print(f"removed {stale}: it listed the unreadable sectors of an earlier read")
     print(f"read complete: {args.image}")
     print(f"inspect it with: python3 dskftp.py {args.image}")
     return 0
@@ -300,6 +363,13 @@ def cmd_write(args: argparse.Namespace) -> int:
         print(
             f"  note  : image is smaller than the device; only the first "
             f"{image_size} bytes are overwritten."
+        )
+    sidecar = sidecar_path(args.image)
+    if os.path.exists(sidecar):
+        print(
+            f"  note  : {sidecar} lists sectors with a CRC error on the "
+            "original disk. A normal drive writes them with a good CRC, so the copy "
+            "does not keep that protection."
         )
 
     if not args.yes:
