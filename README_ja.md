@@ -2,7 +2,7 @@
 
 純粋な Python 3.10+ で書いた、機能の面で実機に忠実な MSX1/MSX2 エミュレータです。機械可読なコンポーネント仕様に基づいて実装しています。
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5277%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5377%20passing-brightgreen)
 
 [English README is here](README.md)
 
@@ -869,7 +869,7 @@ builtin_devices:
 
 ## テストの実行
 
-テストスイートは 5277 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
+テストスイートは 5377 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
 
 テストには `roms/cbios/` の C-BIOS ROM が必要です（[BIOS のセットアップ](QUICK_START_ja.md#bios-のセットアップ)を参照）。ないと一部のテストが失敗します。実機の ROM や `tests/media/` のファイルを使うテストは、ファイルがなければスキップされます。`tests/media/` の各ファイルの入手先は [`tools/README_tools_ja.md`](tools/README_tools_ja.md#golden_statepy) にあります。
 
@@ -982,7 +982,7 @@ py-msx-emulator/
 ├── allium/                # Allium の振る舞い仕様。仕様と実装のずれを確かめる（未公開）
 ├── openspec/
 │   └── specs/             # コンポーネントの仕様（未公開）
-├── tests/                 # テストスイート（5277 テスト）
+├── tests/                 # テストスイート（5377 テスト）
 ├── py_emulator.example.yaml # 設定ファイルの記述例（注釈付き）
 ├── QUICK_START_ja.md      # 必要なもの、インストール、BIOS の準備
 ├── CHANGELOG_ja.md        # 更新履歴
