@@ -260,6 +260,11 @@ __marimo__/
 *.dsk
 # CRC-error sector lists that tools/dskdd.py writes beside an image
 *.dsk.bad
+# Sector data files under disk/ that a .bad sidecar names (user disk dumps)
+/disk/**/*.bin
+/disk/**/*.BIN
+# Directories whose name starts with "!" (downloaded files)
+\!*/
 
 # Project-local MCP server registration (personal socket override)
 .mcp.json
