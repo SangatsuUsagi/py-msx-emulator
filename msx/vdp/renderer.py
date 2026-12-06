@@ -128,7 +128,9 @@ def _render(vdp: VDP, skip_render: bool) -> tuple[bytearray, int]:
     if m1:
         _render_text(vdp, buf)
     else:
-        if m3:
+        if m3 and m2:
+            _render_mc_per_third(vdp, buf)
+        elif m3:
             _render_g2(vdp, buf)
         elif m2:
             _render_mc(vdp, buf)
@@ -281,6 +283,35 @@ def _render_mc(vdp: VDP, buf: bytearray) -> None:
                     buf[y * _W + bx + px] = lc
                 for px in range(4, 8):
                     buf[y * _W + bx + px] = rc
+
+
+def _render_mc_per_third(vdp: VDP, buf: bytearray) -> None:
+    """M2 + M3: multicolour whose pattern number is the name byte plus 256 per
+    screen third, with the pattern address masked as in graphic 2 (R#4 bit 2
+    the 8 KB half, bits 1-0 keep or merge the thirds). A real SONY HB-10
+    shows this (extras/HB-10/MIXED3.BAS, 2026-12-06), as openMSX's MULTIQ
+    mode does (TMS VDPs only)."""
+    name_base = (vdp.regs[2] & 0x0F) << 10
+    pat_base = (vdp.regs[4] & 0x04) << 11
+    pat_mask = ((vdp.regs[4] & 0x03) << 11) | 0x7FF
+    bd = _backdrop(vdp)
+
+    for row in range(24):
+        third = row >> 3
+        seg = (row & 3) * 2
+        for col in range(32):
+            tile = vdp.vram[(name_base + row * 32 + col) & 0x3FFF]
+            tile_offset = ((third << 8) | tile) * 8 + seg
+            bx = col * 8
+            for py in range(8):
+                pat = vdp.vram[pat_base | ((tile_offset + (py >> 2)) & pat_mask)]
+                lc = _color((pat >> 4) & 0x0F, bd)
+                rc = _color(pat & 0x0F, bd)
+                start = (row * 8 + py) * _W + bx
+                for px in range(4):
+                    buf[start + px] = lc
+                for px in range(4, 8):
+                    buf[start + px] = rc
 
 
 # ---------------------------------------------------------------------------
