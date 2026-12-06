@@ -555,7 +555,7 @@ A read must see the time of its own instruction, so while a tape is mounted, the
 
 The motor follows Port C bit 4 (0 = on) while the PPI drives Port C as output (control bit 3 = 0). A mode-set word clears the latch (bit 4 = 0), so the BIOS mode word 0x82 starts the motor. A real HB-10 clears the latch the same way. A mode-set word with control bit 3 = 1 drives nothing, so the motor keeps its state.
 
-A reset keeps the tape, the position and the motor. The save state holds the tape identity (the size and SHA1 of the edge list), the position and the motor, never the edge list. A load counts the position from the restored cycle count, and it rejects a state whose tape identity differs from the mounted tape.
+A reset keeps the tape and the position, and turns the motor off, as a real SONY HB-F1XD does when its reset button is pressed. The save state holds the tape identity (the size and SHA1 of the edge list), the position and the motor, never the edge list. A load counts the position from the restored cycle count, and it rejects a state whose tape identity differs from the mounted tape.
 
 The port plays CAS files only (`tools/wav2cas.py` converts a WAV recording to CAS). There is no recording, because the cassette output (Port C bit 5) is not implemented.
 
