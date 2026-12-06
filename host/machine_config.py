@@ -101,6 +101,7 @@ from msx.machine_spec import (
     MapperPortForm,
     PpiControlRead,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RomEntry,
@@ -719,6 +720,7 @@ class _BuiltinDevices(NamedTuple):
     mapper_io: MapperPortForm
     psg_read_back: PsgReadBack
     psg_pin67_read: PsgPin67Read
+    psg_keyboard_layout: PsgKeyboardLayout
     rtc_read_back: RtcReadBack
     io_ports: dict[str, tuple[int, int]]
 
@@ -764,7 +766,8 @@ def _parse_form_option(
     device: str, key: str, form_type: type[_FormT], default: _FormT, other: _FormT,
 ) -> _FormT:
     """A two-valued device option (printer_port and mapper_io `form`,
-    psg_ay8910 and rtc_rp5c01 `read_back`, psg_ay8910 `pin67_read`):
+    psg_ay8910 and rtc_rp5c01 `read_back`, psg_ay8910 `pin67_read` and
+    `keyboard_layout`):
     `default` when absent, else `default` or `other`."""
     form = _device_option(dev, entry.get("overrides"), key, default.value)
     if form != default.value and form != other.value:
@@ -790,6 +793,7 @@ def _parse_builtin_devices(
     mapper_io = MapperPortForm.PLAIN
     psg_read_back = PsgReadBack.YM2149
     psg_pin67_read = PsgPin67Read.PLAIN
+    psg_keyboard_layout = PsgKeyboardLayout.JIS
     rtc_read_back = RtcReadBack.PLAIN
     device_io_ports: dict[str, tuple[int, int]] = {}
 
@@ -842,13 +846,18 @@ def _parse_builtin_devices(
                 dev, entry, machine_path, "psg_ay8910", "pin67_read",
                 PsgPin67Read, PsgPin67Read.PLAIN, PsgPin67Read.GATED,
             )
+            psg_keyboard_layout = _parse_form_option(
+                dev, entry, machine_path, "psg_ay8910", "keyboard_layout",
+                PsgKeyboardLayout, PsgKeyboardLayout.JIS, PsgKeyboardLayout.FIFTY_ON,
+            )
         ports_raw: Any = dev.raw.get("io_ports")
         if isinstance(ports_raw, list) and len(ports_raw) >= 1:
             device_io_ports[ref_str] = (int(ports_raw[0]), int(ports_raw[-1]))
 
     return _BuiltinDevices(
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
-        mapper_io, psg_read_back, psg_pin67_read, rtc_read_back, device_io_ports,
+        mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
+        device_io_ports,
     )
 
 
@@ -954,7 +963,8 @@ def load_machine_spec(
     # --- Builtin device resolution ---
     (
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
-        mapper_io, psg_read_back, psg_pin67_read, rtc_read_back, device_io_ports,
+        mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
+        device_io_ports,
     ) = _parse_builtin_devices(raw, device_registry, machine_path)
 
     # --- Machine-level global I/O device (e.g. a built-in Kanji font ROM) ---
@@ -989,6 +999,7 @@ def load_machine_spec(
         mapper_io=mapper_io,
         psg_read_back=psg_read_back,
         psg_pin67_read=psg_pin67_read,
+        psg_keyboard_layout=psg_keyboard_layout,
         rtc_read_back=rtc_read_back,
         device_io_ports=device_io_ports,
         video_standard=video_standard,

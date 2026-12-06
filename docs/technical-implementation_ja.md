@@ -576,12 +576,12 @@ PPI が Port C を出力として動かしている間（制御の bit 3 が 0�
 | `implemented` | bool         | いいえ（デフォルト `true`） | `false` なら、`builtin_devices` の解決時に stderr に警告を出して飛ばします（起動は失敗しない）。そのため、エミュレーションより先にデバイス定義だけを入れられます。今の `config/devices/` のデバイスはすべて `implemented: true` です |
 | `io_ports`    | int のリスト | いいえ                      | 先頭と末尾の要素が、そのデバイスの `(start, end)` の I/O 範囲になります。キーがなければ、`build_machine` が `_DEFAULT_IO_PORTS`（`msx/machine_loader.py`）を使います。`vdp_v9938` では 0x98–0x9B を使います                          |
 
-それ以外のキー（`name`、`chip`、`controls`、`vram_kb`、`segment_size_kb`、`keyboard_type` など）は `_DeviceDef.raw` に入りますが、汎用のコードはこれらを読みません。ローダは上の `io_ports` を `dev.raw.get(...)` で読みます。デバイスのオプション 5 つは `_device_option` で読みます。この関数は、マシンの `overrides` に値があればそれを使い、なければデバイス YAML の値を使います。対象は次の 5 つです。
+それ以外のキー（`name`、`chip`、`controls`、`vram_kb`、`segment_size_kb`、`keyboard_type` など）は `_DeviceDef.raw` に入りますが、汎用のコードはこれらを読みません。ローダは上の `io_ports` を `dev.raw.get(...)` で読みます。デバイスのオプション 6 つは `_device_option` で読みます。この関数は、マシンの `overrides` に値があればそれを使い、なければデバイス YAML の値を使います。対象は次の 6 つです。
 
 - `keyboard_type` と `control_read`（`ppi8255` だけ）
 - `form`（`printer_port` と `mapper_io` だけ）
 - `read_back`（`psg_ay8910` と `rtc_rp5c01` だけ）
-- `pin67_read`（`psg_ay8910` だけ）
+- `pin67_read` と `keyboard_layout`（`psg_ay8910` だけ）
 
 `vdp_v9938.yaml` の `vram_kb: 128` はどこからも読まれません。V9938 の VRAM サイズは、`msx/vdp/v9938.py` にハードコードした定数 `_VRAM_SIZE = 131072` で決まります。このキーと、マシン側でそれを写した `overrides: {vram_kb: 128}`（後述）は、意図を書いているだけで、動作中のエミュレータには何の効果もありません。
 
@@ -719,6 +719,7 @@ builtin_devices:
 | `ppi8255`      | `control_read`  | `control`、`open_bus`、`bus_latch`。ポート 0xAB を読んだときの値を決めます |
 | `psg_ay8910`   | `read_back`     | `ym2149` か `ay8910`                                                       |
 | `psg_ay8910`   | `pin67_read`    | `plain` か `gated`                                                         |
+| `psg_ay8910`   | `keyboard_layout` | `jis` か `50on`。レジスタ 14 のビット 6 が 1 か 0 になります             |
 | `rtc_rp5c01`   | `read_back`     | `plain` か `s1985`                                                         |
 | `printer_port` | `form`          | `plain` か `s1985`                                                         |
 | `mapper_io`    | `form`          | `plain` か `s1985`                                                         |
@@ -935,7 +936,7 @@ MachineConfig の文書のパーサ（`msx/machine_config.py` の `parse_machine
 マシンの定義は、2 つの層を経てコアに届きます。
 
 1. **手で書く YAML**（`config/machines`、`config/devices`、`config/extensions`）。ハードウェアについてのコメントを残せます。読むのは host だけです（[マシンと拡張の YAML スキーマ](#マシンと拡張の-yaml-スキーマ) を参照）。
-2. **MachineConfig の文書**。`load_machine_config()` が YAML とコマンドラインの指定から作ります。文書は RFC 8785（JCS）で正規化した JSON（UTF-8、キーはソート済み、空白なし、整数のみ）で、`format_version` は `8` です。書き出すのは 8 だけですが、パーサは形式 1 から 7 も読みます（下の表を参照）。後の形式で追加するキーには、古い文書のためのデフォルト値を決め、ABI の minor を上げます。major が同じコアは、古い形式をすべて読み続けます。文書には、解決済みのマシン、スロットごとのカートリッジとそのマッパー（`auto` にはならない）、拡張オーバーレイが入ります。エンコードと解析は `msx/machine_config.py` が行い、形は `msx/machine_config.schema.json`（JSON Schema draft 2020-12）に書いてあります。スキーマを読むのはテストで、コアは読みません。`tests/vectors/canonical_json.json` には、入力とその正規形と SHA-256、読み込みで拒否する入力、base64 のバイト列を載せてあります。コアを別の言語で実装するときは、このファイルで自分の書き出しと読み込みを確かめられます。
+2. **MachineConfig の文書**。`load_machine_config()` が YAML とコマンドラインの指定から作ります。文書は RFC 8785（JCS）で正規化した JSON（UTF-8、キーはソート済み、空白なし、整数のみ）で、`format_version` は `9` です。書き出すのは 9 だけですが、パーサは形式 1 から 8 も読みます（下の表を参照）。後の形式で追加するキーには、古い文書のためのデフォルト値を決め、ABI の minor を上げます。major が同じコアは、古い形式をすべて読み続けます。文書には、解決済みのマシン、スロットごとのカートリッジとそのマッパー（`auto` にはならない）、拡張オーバーレイが入ります。エンコードと解析は `msx/machine_config.py` が行い、形は `msx/machine_config.schema.json`（JSON Schema draft 2020-12）に書いてあります。スキーマを読むのはテストで、コアは読みません。`tests/vectors/canonical_json.json` には、入力とその正規形と SHA-256、読み込みで拒否する入力、base64 のバイト列を載せてあります。コアを別の言語で実装するときは、このファイルで自分の書き出しと読み込みを確かめられます。
 
 | キー                 | 追加した形式 | 古い文書での値                                                                                          |
 | -------------------- | ------------ | ------------------------------------------------------------------------------------------- ------------|
@@ -946,11 +947,12 @@ MachineConfig の文書のパーサ（`msx/machine_config.py` の `parse_machine
 | `psg_read_back`      | 6            | `ym2149`                                                                                                |
 | `rtc_read_back`      | 7            | `plain`                                                                                                 |
 | `psg_pin67_read`     | 8            | `plain`                                                                                                 |
+| `psg_keyboard_layout` | 9           | `jis`                                                                                                   |
 
 文書の中の ROM は、どれも `{name, size, sha1, pages}` の参照で表します。`name` はディレクトリを含まないファイル名で、表示用のラベルにすぎません。`sha1` は host が読んだバイト列の SHA1 です。イメージは、その SHA1 をキーにして `MachineConfig.roms` で渡します。解析は厳密で、次のものを拒否します。
 
 - 未知のキーや欠けたキー、型や範囲の誤り、浮動小数点数、重複したキー
-- 1 から 8 以外の `format_version`
+- 1 から 9 以外の `format_version`
 - 決められた一覧にない名前（マッパー、FDC のコントローラ、接続方式、その 2 つの組、フラットな拡張のデバイス、サブスロットのデバイス、I/O のデバイス）
 - ROM が必要なのに持たないデバイス、`size_kb` のない `ram_mapper`
 - 見つからない ROM イメージや、サイズか SHA1 が参照と違う ROM イメージ
@@ -1039,7 +1041,7 @@ C の各型は、コアがマスクする値、範囲に収める値、拒否す
 
 host は音声のレート、フレームの高さ、メディアのサイズ（カートリッジの SRAM のサイズも含む）を `msx/boundary.py`（`AUDIO_SAMPLE_RATE`、`OUTPUT_HEIGHT` など）から取ります。MSX のキー名（`host/key_names.py`）は、コアのどのモジュールも使わないので、host が持ちます。
 
-このヘッダの ABI バージョンは 1.8 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
+このヘッダの ABI バージョンは 1.9 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
 
 - 関数か定数を追加したら minor を上げます。
 - 既存の宣言かマクロの値を変更または削除したら major を上げ、minor を 0 に戻します。
