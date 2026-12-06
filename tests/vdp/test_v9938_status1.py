@@ -1,4 +1,5 @@
 """Tests for V9938 S#1 (status register 1) and irq_pending()."""
+from msx.vdp._geometry import NTSC_LINES_PER_FRAME
 from msx.vdp.v9938 import V9938
 
 
@@ -318,3 +319,77 @@ def test_vr_falls_one_line_before_the_display() -> None:
     assert _vr(vdp)
     vdp.begin_scanline(262 - 2)  # now in the last line
     assert not _vr(vdp)
+
+
+# ---------------------------------------------------------------------------
+# S#1 bit 7 (FL) with no light pen or mouse: vdp-interrupts "The V9938 S#1
+# FL with no light pen or mouse" (real SONY HB-F1XD, S1LPMS.BAS-S1LPMS3.BAS)
+# ---------------------------------------------------------------------------
+
+def _write_r8(vdp: V9938, value: int) -> None:
+    vdp.write_port(0x99, value)
+    vdp.write_port(0x99, 0x80 | 8)
+
+
+def _read_s1(vdp: V9938) -> int:
+    vdp.regs[15] = 1
+    return vdp.read_port(0x99)
+
+
+def _latch_fl(vdp: V9938) -> None:
+    _write_r8(vdp, 0x48)
+    _write_r8(vdp, 0x08)
+
+
+def test_fl_reads_1_while_lp_is_1() -> None:
+    vdp = make_vdp()
+    _write_r8(vdp, 0x48)
+    assert _read_s1(vdp) == 0xC0
+    assert _read_s1(vdp) == 0xC0
+
+
+def test_a_latched_fl_is_read_once_after_lp_is_cleared() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    assert _read_s1(vdp) == 0xC0
+    assert _read_s1(vdp) == 0x40
+
+
+def test_time_does_not_clear_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    for _ in range(60):
+        for line in range(NTSC_LINES_PER_FRAME):
+            vdp.begin_scanline(line)
+    assert _read_s1(vdp) == 0xC0
+
+
+def test_ms_latches_nothing() -> None:
+    vdp = make_vdp()
+    _write_r8(vdp, 0x88)
+    assert _read_s1(vdp) == 0xC0
+    _write_r8(vdp, 0x08)
+    assert _read_s1(vdp) == 0x40
+
+
+def test_a_reset_clears_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    vdp.reset()
+    assert _read_s1(vdp) == 0x40
+
+
+def test_a_save_state_keeps_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    restored = make_vdp()
+    restored.regs[8] = vdp.regs[8]  # the common VDP state carries R#0-R#27
+    restored.restore_state(vdp.snapshot_state())
+    assert _read_s1(restored) == 0xC0
+
+
+def test_an_inspection_read_does_not_clear_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    assert vdp.peek_status_registers()[1] == 0xC0
+    assert _read_s1(vdp) == 0xC0

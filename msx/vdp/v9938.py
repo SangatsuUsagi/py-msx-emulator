@@ -216,6 +216,12 @@ _S1_FH = 0x01   # S#1 bit0: horizontal-scanline interrupt flag (line match)
 # (real SONY HB-F1XD, STATHI.BAS 2026-11-25; openMSX reads 0). A read constant,
 # not stored in _status1.
 _S1_LPS = 0x40
+# S#1 bit 7 (FL) and the R#8 bits that drive it with nothing connected:
+# FL reads 1 while LP or MS is 1; LP also latches it in _status1 until an
+# S#1 read with LP 0 (real SONY HB-F1XD, S1LPMS.BAS-S1LPMS3.BAS).
+_S1_FL = 0x80
+_R8_LP = 0x40
+_R8_MS = 0x80
 
 # ARG register (R#45) bit assignments
 _ARG_MAJ = 0x01  # LINE: major axis (0=X, 1=Y)
@@ -861,7 +867,7 @@ class V9938:
         effects (FH, collision and BD clearing, LMCM handshake)."""
         return bytes((
             self.status & 0xFF,
-            (self._status1 | _S1_LPS) & 0xFF,
+            self._s1_value(),
             self._status2 & 0xFF,
             self.collision_x & 0xFF,
             ((self.collision_x >> 8) & 0x01) | 0xFE,
@@ -871,6 +877,14 @@ class V9938:
             self._status8 & 0xFF,
             (self._status9 | 0xFE) & 0xFF,
         ))
+
+    def _s1_value(self) -> int:
+        """S#1 as a port read returns it: FH and the latched FL from
+        _status1, LPS always 1, and FL while R#8 LP or MS is 1."""
+        result = self._status1 | _S1_LPS
+        if self.regs[8] & (_R8_LP | _R8_MS):
+            result |= _S1_FL
+        return result & 0xFF
 
     def command_progress(self) -> tuple[int, int, int, int, int]:
         """The running command's (x, y, nx, ny, remaining T-states), for
@@ -1221,6 +1235,8 @@ class V9938:
                 self._reg_write_log.append(_RegChange(self._log_line(), reg, value))
             if reg <= 1:  # R#0 (IE1) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
+            elif reg == 8 and value & _R8_LP:
+                self._status1 |= _S1_FL  # LP latches FL (_S1_FL)
             elif reg == 13:
                 self._restart_blink(value)
             elif reg == 14:
@@ -1296,8 +1312,10 @@ class V9938:
             self.update_irq()
             return result & 0xFF
         if sel == 1:
-            result = self._status1 | _S1_LPS
+            result = self._s1_value()
             self._status1 &= ~_S1_FH  # reading S#1 clears FH
+            if not self.regs[8] & _R8_LP:
+                self._status1 &= ~_S1_FL  # and a latched FL once LP is 0
             self.update_irq()
             return result & 0xFF
         if sel == 2:
