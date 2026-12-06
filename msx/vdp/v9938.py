@@ -21,7 +21,7 @@ from msx.boundary import (
 from msx.clock import CoreClock
 from msx.snapshot_schema import check_bool, check_int, check_int_list, check_object
 from msx.vdp import v9938_renderer
-from msx.vdp._geometry import CYCLES_PER_LINE
+from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
     _S2_EO,
     _PaletteChange,
@@ -583,6 +583,9 @@ class V9938:
     # reads F from here: 5S is written only while F and 5S are clear.
     _f_before_vblank: bool = field(default=False, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
+    # Scanlines per frame of the machine's video standard (262 NTSC, 313
+    # PAL), for the S#2 VR timing. Machine configuration, not saved state.
+    lines_per_frame: int = field(default=NTSC_LINES_PER_FRAME, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
     # True once hscan() ran for the current line; cleared by begin_scanline.
     _hscan_done: bool = field(default=False, init=False, repr=False)
@@ -1273,7 +1276,14 @@ class V9938:
             s2 = self._status2 | _S2_RESERVED
             if self._line_cycle >= self.hr_start():
                 s2 |= _S2_HR
-            if not (0 <= self.display_line < self.display_height):
+            # VR: 1 from the end of the last display line until the end of
+            # the second-last line of the frame, so 0 for the display lines
+            # and the line before them (real HB-F1XD VREDGE.BAS and
+            # HRSYNC3.BAS; matches openMSX's VR window). display_line is the
+            # line whose begin_scanline() ran last, so it lags the running
+            # line by one.
+            line = self.display_line
+            if self.display_height - 1 <= line < self.lines_per_frame - 2:
                 s2 |= _S2_VR
             return s2
         # S#3-S#6: sprite collision X/Y, as reported by the sprite renderer

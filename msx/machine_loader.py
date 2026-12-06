@@ -87,6 +87,7 @@ from msx.ram_mapper import RamMapper
 from msx.rtc import PLAIN_READ_VALUES, RTC, S1985_READ_VALUES, check_start
 from msx.scc import SCC
 from msx.sram import SramImage
+from msx.vdp._geometry import lines_per_frame
 from msx.vdp.v9938 import V9938
 from msx.vdp.vdp import VDP, VdpDevice
 
@@ -1160,7 +1161,11 @@ def _build_msx2(
         slot2_sub_slot_enabled=wiring.slot2_sub_slot_enabled,
         mapper2_subslots=wiring.mapper2_subslots,
     )
-    vdp: V9938 | VDP = V9938() if spec.has_v9938 else VDP()
+    vdp: V9938 | VDP = (
+        V9938(lines_per_frame=lines_per_frame(spec.video_standard))
+        if spec.has_v9938
+        else VDP()
+    )
     rtc: RTC | None = None
     if spec.has_rtc:
         rtc_sram = config.media.get(MediaId.RTC_CMOS)
