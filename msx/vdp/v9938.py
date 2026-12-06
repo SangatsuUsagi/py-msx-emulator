@@ -321,6 +321,7 @@ class V9938CmdEngineState(TypedDict):
 
     active: bool
     transfer: bool
+    non_bitmap: bool
     code: int
     log: int
     sx: int
@@ -412,6 +413,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
     cmd_engine: V9938CmdEngineState = {
         "active": _state_bool(engine, engine_label, "active"),
         "transfer": _state_bool(engine, engine_label, "transfer"),
+        "non_bitmap": _state_bool(engine, engine_label, "non_bitmap"),
         "code": _state_int(engine, engine_label, "code", 0, 0x0F),
         "log": _state_int(engine, engine_label, "log", 0, 0x0F),
         "sx": _state_int(engine, engine_label, "sx", 0, 0x1FF),
@@ -548,6 +550,9 @@ class V9938:
     _cmd_bpl: int = field(default=128, init=False, repr=False)  # bytes per line
     _cmd_ppb: int = field(default=2, init=False, repr=False)  # pixels per byte
     _cmd_bpp: int = field(default=4, init=False, repr=False)  # bits per pixel
+    # True when the command was dispatched outside GRAPHIC 4-7: it then works
+    # on line bytes (_non_bitmap_line_addr) until it ends, whatever R#0 does.
+    _cmd_non_bitmap: bool = field(default=False, init=False, repr=False)
     # Standard internals
     _addr: int = field(default=0, init=False, repr=False)
     # Ports 0x99 and 0x9A share one first-byte latch: a single stored byte
@@ -755,6 +760,7 @@ class V9938:
         """Capture every V9938-only field for a save state (see V9938State)."""
         engine: V9938CmdEngineState = {
             "active": self._cmd_active, "transfer": self._cmd_transfer,
+            "non_bitmap": self._cmd_non_bitmap,
             "code": self._cmd_code, "log": self._cmd_log,
             "sx": self._cmd_sx, "sy": self._cmd_sy,
             "dx": self._cmd_dx, "dy": self._cmd_dy,
@@ -811,6 +817,7 @@ class V9938:
         self._scan_y = state["scan_y"]
         self._cmd_active = engine["active"]
         self._cmd_transfer = engine["transfer"]
+        self._cmd_non_bitmap = engine["non_bitmap"]
         self._cmd_code = engine["code"]
         self._cmd_log = engine["log"]
         self._cmd_sx = engine["sx"]
@@ -1455,6 +1462,7 @@ class V9938:
         self._cmd_code = cmd
 
         self._cmd_bpl, self._cmd_ppb, self._cmd_bpp = self._cmd_geometry()
+        self._cmd_non_bitmap = not _is_command_mode(self.regs[0])
         regs = self.cmd_regs
         arg = regs[13]
         dix = bool(arg & _ARG_DIX)
@@ -1494,7 +1502,7 @@ class V9938:
             self._cmd_code = _CMD_ABRT
             self._cmd_remaining = 0
             return
-        if not _is_command_mode(self.regs[0]):
+        if self._cmd_non_bitmap:
             self._dispatch_non_bitmap(cmd, ops)
             return
 
@@ -1530,9 +1538,20 @@ class V9938:
         A real SONY HB-F1XD (CMDSCAN2-5) writes VRAM for HMMV, PSET, LMMV,
         LMMM, LINE, HMMM and YMMM there, one byte or dot per line at
         _non_bitmap_line_addr(Y); DX, SX and NX have no effect. POINT, SRCH,
-        LMCM, LMMC and HMMC were not measured and end at once, as in openMSX.
+        LMCM, LMMC and HMMC (CMDSCAN6) run their GRAPHIC 4 paths, which read
+        and write the line byte while _cmd_non_bitmap is set (_cmd_dot_read,
+        _cmd_data_write); HMMC writes one byte per line. openMSX ends every
+        command there at once.
         """
-        if cmd == _CMD_HMMV:
+        if cmd == _CMD_POINT:
+            self._cmd_point(ops)
+        elif cmd == _CMD_SRCH:
+            self._cmd_srch(ops)
+        elif cmd == _CMD_LMCM:
+            self._cmd_lmcm(ops)
+        elif cmd in (_CMD_LMMC, _CMD_HMMC):
+            self._cmd_cpu_feed(cmd, ops)
+        elif cmd == _CMD_HMMV:
             self._cmd_hmmv_non_bitmap(ops)
         elif cmd == _CMD_PSET:
             if not ops.dst_ext:
@@ -1547,9 +1566,14 @@ class V9938:
             self._cmd_byte_copy_non_bitmap(ops, _HMMM_COST16)
         elif cmd == _CMD_YMMM:
             self._cmd_byte_copy_non_bitmap(ops, _YMMM_COST16)
-        else:
-            self._cmd_code = _CMD_ABRT
-            self._cmd_remaining = 0
+
+    def _cmd_dot_read(self, x: int, y: int) -> int:
+        """The source dot of POINT, SRCH and LMCM at (x, y). Outside GRAPHIC
+        4-7 it is bits 7-6 of line y's byte for every x (real HB-F1XD
+        CMDSCAN6: 0xA5 reads 2, 0x5A reads 1)."""
+        if self._cmd_non_bitmap:
+            return (self.vram[_non_bitmap_line_addr(y)] >> 6) & 0x03
+        return self._vram_pixel_read(x, y)
 
     def _non_bitmap_dot_write(self, y: int, colour: int, log: int) -> None:
         """Write one dot of line y outside GRAPHIC 4-7.
@@ -1625,7 +1649,7 @@ class V9938:
         # low bits are not stable (SCREEN 5, 2026-10-07: 0x00, 0x0F, 0x0D),
         # so this fixed value matches one of the POINT results.
         # openMSX gives an unmasked 0xFF.
-        self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(sx, sy)) & px_mask
+        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(sx, sy)) & px_mask
 
     def _cmd_pset(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1651,7 +1675,7 @@ class V9938:
         x = sx
         found = False
         while 0 <= x < sw:
-            pix = 0xFF if src_ext else self._vram_pixel_read(x, sy)
+            pix = 0xFF if src_ext else self._cmd_dot_read(x, sy)
             hit = (pix != clr_px) if stop_on_ne else (pix == clr_px)
             if hit:
                 found = True
@@ -1869,7 +1893,9 @@ class V9938:
         self._cmd_active = True
         self._cmd_dx = dx
         self._cmd_dy = dy
-        if cmd == _CMD_HMMC:
+        if cmd == _CMD_HMMC and self._cmd_non_bitmap:
+            self._cmd_nx = self._cmd_ppb  # one byte per line, NX has no effect
+        elif cmd == _CMD_HMMC:
             self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                          self._cmd_bpl) * self._cmd_ppb
         else:
@@ -1972,12 +1998,20 @@ class V9938:
         if self._cmd_code == _CMD_LMMC:
             # LMMC: CPU sends one byte per pixel; color in lower bpp bits.
             mask = (1 << self._cmd_bpp) - 1
-            if not dst_ext:
+            if dst_ext:
+                pass
+            elif self._cmd_non_bitmap:
+                self._non_bitmap_dot_write(py, value, self._cmd_log)
+            else:
                 self._vram_pixel_write(px, py, value & mask, self._cmd_log)
             self._cmd_x += 1
         else:
             # HMMC: high-speed byte copy, no logical operation; one byte = ppb pixels.
-            if not dst_ext:
+            if dst_ext:
+                pass
+            elif self._cmd_non_bitmap:
+                self.vram[_non_bitmap_line_addr(py)] = value
+            else:
                 self.vram[self._vram_byte_addr(px, py)] = value
             self._cmd_x += self._cmd_ppb
         if self._cmd_x >= self._cmd_nx:
@@ -1995,7 +2029,9 @@ class V9938:
             nx = self._cmd_reg10(_REG_NX)
             dix = self._cmd_xstep < 0
             self._cmd_dx = dx
-            if self._cmd_code == _CMD_HMMC:
+            if self._cmd_code == _CMD_HMMC and self._cmd_non_bitmap:
+                self._cmd_nx = self._cmd_ppb
+            elif self._cmd_code == _CMD_HMMC:
                 self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                              self._cmd_bpl) * self._cmd_ppb
             else:
@@ -2029,7 +2065,7 @@ class V9938:
         y = self._cmd_reg10(_REG_SY)
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
-        self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(x, y)) & dot_mask
+        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(x, y)) & dot_mask
         self._cmd_x += 1
         if self._cmd_x < self._cmd_nx:
             return

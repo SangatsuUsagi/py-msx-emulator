@@ -718,24 +718,110 @@ def test_nx_is_ten_bits() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Commands are confined to the bitmap modes
+# Read and CPU-transfer commands outside the bitmap modes (real SONY
+# HB-F1XD, CMDSCAN6, 2026-12-06)
 # ---------------------------------------------------------------------------
 
-def test_commands_do_nothing_outside_the_bitmap_modes() -> None:
-    # vdp-command-engine "Dispatch in TEXT1": LMMC is not measured outside
-    # GRAPHIC 4-7 and ends at once.
-    vdp = _make_vdp(r0=0x00, r1=0x70)  # TEXT1
-    _dispatch(vdp, cmd_code=0xB, dx=0, dy=4, nx=8, ny=2, clr=0xFF)  # LMMC
-    assert not any(vdp.vram)
-    assert vdp._status2 & _CE == 0
+_POINT, _SRCH, _LMCM, _LMMC, _HMMC = 0x4, 0x6, 0xA, 0xB, 0xF
+_G1_R0, _G1_R1 = 0x00, 0x60  # GRAPHIC 1
 
 
-@pytest.mark.parametrize("cmd_code", [0x4, 0x6, 0xA, 0xB, 0xF])
-def test_unmeasured_commands_end_at_once_outside_the_bitmap_modes(cmd_code: int) -> None:
-    vdp = _make_vdp(r0=0x00, r1=0x60)  # GRAPHIC 1
-    _dispatch(vdp, cmd_code=cmd_code, dy=0, nx=8, ny=2, clr=0xFF)
-    assert not any(vdp.vram)
-    assert vdp._status2 & _CE == 0
+def _cmdscan6_vdp() -> V9938:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    vdp.vram[0x000FF] = 0xA5
+    vdp.vram[0x001FF] = 0x5A
+    return vdp
+
+
+@pytest.mark.parametrize(("sy", "expected"), [(0, 0x02), (1, 0x02), (2, 0x01), (3, 0x01)])
+def test_point_outside_reads_bits_7_6(sy: int, expected: int) -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_POINT, sx=0, sy=sy)
+    assert _read_status(vdp, 7) == expected
+    assert _read_status(vdp, 2) & _CE == 0
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x000FF: 0xA5, 0x001FF: 0x5A}
+
+
+@pytest.mark.parametrize(("clr", "arg", "bd", "s9"),
+                         [(0x03, 0x00, 0, 0xFF), (0x03, 0x02, _BD, 0xFE), (0x00, 0x00, 0, 0xFF)])
+def test_srch_outside_finds_the_dot_at_sx_or_runs_to_the_border(
+        clr: int, arg: int, bd: int, s9: int) -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_SRCH, sx=0, sy=0, clr=clr, arg=arg)
+    assert _read_status(vdp, 2) & (_BD | _CE) == bd
+    assert _read_status(vdp, 8) == 0x00
+    assert _read_status(vdp, 9) == s9
+
+
+def test_lmcm_outside_reads_nx_by_ny_dots() -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_LMCM, sx=0, sy=0, nx=2, ny=1)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR | _CE
+    assert _read_status(vdp, 7) == 0x02
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert _read_status(vdp, 7) == 0x02
+    assert _read_status(vdp, 2) & (_TR | _CE) == 0
+
+
+def test_lmmc_outside_writes_each_dot_to_the_line_byte() -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    assert _read_status(vdp, 2) & _CE
+    assert vdp.vram[0x000FF] == 0x45  # the CLR dot
+    _write_data(vdp, 0x02)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert vdp.vram[0x000FF] == 0x85
+
+
+def test_hmmc_outside_writes_the_clr_byte_and_ends() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_HMMC, dy=2, nx=2, ny=1, clr=0xC3)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x001FF: 0xC3}
+    _write_data(vdp, 0x3C)
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x001FF: 0xC3}
+    assert _read_status(vdp, 2) & _TR == 0
+
+
+def test_hmmc_outside_ignores_nx() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_HMMC, dy=0, nx=8, ny=2, clr=0xC3)
+    assert _read_status(vdp, 2) & _CE  # line 1 still to come
+    _write_data(vdp, 0x3C)
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x000FF: 0x3C}
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_a_transfer_keeps_the_rule_chosen_at_dispatch() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    _write_reg(vdp, 0, _G4)
+    _write_data(vdp, 0x02)
+    assert vdp.vram[0x000FF] == 0x80
+    assert vdp.vram[0x00000] == 0x00
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_the_dispatch_time_rule_survives_a_save_state() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    saved = vdp.snapshot_state()
+    assert saved["cmd_engine"]["non_bitmap"] is True
+    other = _make_vdp()  # GRAPHIC 4: the rule must come from the state
+    other.vram[:] = vdp.vram
+    other.restore_state(saved)
+    _write_data(other, 0x02)
+    assert other.vram[0x000FF] == 0x80
+    assert other.vram[0x00000] == 0x00
+
+
+def test_a_bitmap_transfer_keeps_its_rule_after_leaving_the_bitmap_modes() -> None:
+    vdp = _make_vdp()  # GRAPHIC 4
+    _dispatch(vdp, cmd_code=_LMMC, dx=0, dy=0, nx=2, ny=1, clr=0x01)
+    _write_reg(vdp, 0, _G1_R0)
+    _write_data(vdp, 0x02)
+    assert vdp.vram[0x00000] == 0x12
+    assert vdp.vram[0x000FF] == 0x00
 
 
 # ---------------------------------------------------------------------------

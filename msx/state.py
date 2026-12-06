@@ -150,7 +150,11 @@ if TYPE_CHECKING:
 #   crc_error_sectors, the WD2793 crc_error_pending and the TC8566AF
 #   exec_crc_error added (machine-state "The CRC-error sectors and a pending
 #   CRC error are saved").
-CURRENT_FORMAT_VERSION: int = 27
+# Version 28: v9938 cmd_engine.non_bitmap added -- set when a command was
+#   dispatched outside GRAPHIC 4-7, so a running LMCM/LMMC/HMMC keeps the
+#   line-byte rule (vdp-command-engine "A mode change does not stop a
+#   command").
+CURRENT_FORMAT_VERSION: int = 28
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
