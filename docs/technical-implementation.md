@@ -278,7 +278,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 - Hardware command engine
 - Level-based IRQ through `irq_pending()`
 
-These status rules follow a real SONY HB-F1XD. A frame's sprite scan sets 5S only when F and 5S were both clear before the vertical blanking, and S#0 bits 4-0 change only when 5S sets. S#0 is 0x1F at power-on. S#1 bit 6 always reads 1. An S#5 read takes the scan position, and S#3-S#6 show it from the next frame start.
+These status rules follow a real SONY HB-F1XD. The chip checks the sprite lines for 5S line by line. An S#0 read during the display first checks the lines up to the line that the CPU runs in, and the start of the vertical blanking checks the remaining lines. An overflow sets 5S only while F and 5S are both clear, and S#0 bits 4-0 change only when 5S sets. S#0 is 0x1F at power-on. S#1 bit 6 always reads 1. An S#5 read takes the scan position, and S#3-S#6 show it from the next frame start.
 
 The `display_height` property returns 192 normally, or 212 when R#9 bit 7 (LN) is set. The `display_width` property returns 512 for these modes, and 256 for all other modes:
 
@@ -963,7 +963,7 @@ A port that has no YAML loader can write the document directly. It can also take
 
 ### Snapshots
 
-`save_state()` returns the whole machine state as canonical JSON (format version 28). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
+`save_state()` returns the whole machine state as canonical JSON (format version 29). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
 
 - `load_state()` accepts any whitespace and key order. It rejects floats, NaN or Infinity, duplicate keys, and another format version.
 - It checks the identity of the machine first: the machine type, the mapper kinds, the slot wiring, the FDC, the mounted disks (by size and SHA1, so the same content from another file is the same disk), and the mounted tape (by the size and SHA1 of its edge list). Then it compares `machine_config_sha256` with the hash of the running machine, which also covers the cartridge ROM bytes, so a snapshot loads only into a core built from the same MachineConfig document.

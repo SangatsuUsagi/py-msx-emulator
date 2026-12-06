@@ -21,7 +21,7 @@ from msx.boundary import (
 from msx.clock import CoreClock
 from msx.snapshot_schema import check_bool, check_int, check_int_list, check_object
 from msx.vdp import v9938_renderer
-from msx.vdp._geometry import CYCLES_PER_LINE
+from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
     _S2_EO,
     _PaletteChange,
@@ -363,7 +363,7 @@ class V9938State(TypedDict):
     palette_pending: bool
     blink_state: bool
     blink_count: int
-    f_before_vblank: bool
+    sprite_check_line: int
     scan_pending: bool
     scan_x: int
     scan_y: int
@@ -447,7 +447,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "palette_pending": _state_bool(state, label, "palette_pending"),
         "blink_state": _state_bool(state, label, "blink_state"),
         "blink_count": _state_int(state, label, "blink_count", 0, _BLINK_FRAMES_PER_UNIT * 15),
-        "f_before_vblank": _state_bool(state, label, "f_before_vblank"),
+        "sprite_check_line": _state_int(state, label, "sprite_check_line", 0, 255),
         "scan_pending": _state_bool(state, label, "scan_pending"),
         "scan_x": _state_int(state, label, "scan_x", 0, 0x3FF),
         "scan_y": _state_int(state, label, "scan_y", 0, 0x3FF),
@@ -583,11 +583,14 @@ class V9938:
     _scan_pending: bool = field(default=False, init=False, repr=False)
     _scan_x: int = field(default=0, init=False, repr=False)
     _scan_y: int = field(default=0, init=False, repr=False)
-    # S#0 F as it was just before this frame's vblank set it. The frame is
-    # rendered after begin_scanline(vblank_start_line), so the sprite pass
-    # reads F from here: 5S is written only while F and 5S are clear.
-    _f_before_vblank: bool = field(default=False, init=False, repr=False)
+    # The first display line of this frame whose sprites are not yet checked
+    # for 5S (check_sprite_lines): an S#0 read during the display checks up
+    # to its line, the vblank start checks the rest and resets it to 0.
+    _sprite_check_line: int = field(default=0, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
+    # Scanlines per frame of the machine's video standard (262 NTSC, 313
+    # PAL), for the S#2 VR timing. Machine configuration, not saved state.
+    lines_per_frame: int = field(default=NTSC_LINES_PER_FRAME, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
     # True once hscan() ran for the current line; cleared by begin_scanline.
     _hscan_done: bool = field(default=False, init=False, repr=False)
@@ -786,7 +789,7 @@ class V9938:
             "palette_pending": self._pal_pending,
             "blink_state": self.blink_state,
             "blink_count": self.blink_count,
-            "f_before_vblank": self._f_before_vblank,
+            "sprite_check_line": self._sprite_check_line,
             "scan_pending": self._scan_pending,
             "scan_x": self._scan_x,
             "scan_y": self._scan_y,
@@ -811,7 +814,7 @@ class V9938:
         self._pal_pending = state["palette_pending"]
         self.blink_state = state["blink_state"]
         self.blink_count = state["blink_count"]
-        self._f_before_vblank = state["f_before_vblank"]
+        self._sprite_check_line = state["sprite_check_line"]
         self._scan_pending = state["scan_pending"]
         self._scan_x = state["scan_x"]
         self._scan_y = state["scan_y"]
@@ -917,7 +920,7 @@ class V9938:
         self._scan_pending = False
         self._scan_x = 0
         self._scan_y = 0
-        self._f_before_vblank = False
+        self._sprite_check_line = 0
         self._cmd_remaining = 0
         self._cmd_active = False
         self._cmd_code = 0
@@ -998,9 +1001,25 @@ class V9938:
             self._line_kind = kind
         dh = self.vblank_start_line
         if line == dh:
-            self._f_before_vblank = bool(self.status & 0x80)
+            # The lines no S#0 read reached are checked before F is set.
+            self.check_sprite_lines(dh)
+            self._sprite_check_line = 0
             self.status |= 0x80  # VBlank F
             self.update_irq()
+
+    def check_sprite_lines(self, end: int) -> None:
+        """Check the display lines from _sprite_check_line up to `end` for a
+        sprite overflow, and move the marker to `end`. The topmost overflow
+        sets 5S and the number only while F and 5S are both 0 (real SONY
+        HB-F1XD SPR5S4.BAS and SPR5S5.BAS; openMSX SpriteChecker, which
+        checks up to the current line on an S#0 read)."""
+        start = self._sprite_check_line
+        if end <= start:
+            return
+        self._sprite_check_line = end
+        found = v9938_renderer.first_sprite_overflow(self, start, end)
+        if found >= 0 and not (self.status & 0xC0):
+            self.status = (self.status & 0xA0) | 0x40 | (found & 0x1F)
 
     def hr_start(self) -> int:
         """Line cycle at which HR rises and the line match happens: T 160 in
@@ -1263,7 +1282,15 @@ class V9938:
         if sel == 0:
             # S#0: bit7=F (frame flag), bit6=5S, bit5=C, bits4-0 = the 5th/9th
             # sprite number of the last 5S latch, kept while 5S is clear
-            # (v9938_renderer). Returned as stored.
+            # (check_sprite_lines). A read during the display first checks
+            # the lines up to the one the CPU runs in: begin_scanline(L)
+            # runs at the end of line L, so that is display_line + 1, or 0
+            # after the frame's last line. A vblank read checks nothing.
+            line = self.display_line + 1
+            if line == self.lines_per_frame:
+                line = 0
+            if line < self.display_height:
+                self.check_sprite_lines(line + 1)
             result = self.status & 0xFF
             self.status &= ~0xE0  # clear F, 5S and C flags together
             self.update_irq()
