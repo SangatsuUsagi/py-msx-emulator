@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from array import array
 
-from msx.opll import _RELEASE, Opll
+from msx.opll import _PERC_RELEASE_RATE, _RELEASE, _SUS_RELEASE_RATE, Opll
 
 _RHYTHM_ENABLE = 0x20
 _BD_BIT = 0x10
@@ -304,3 +304,33 @@ def test_tom_releases_independently_on_its_own_key_off() -> None:
     o.write_reg(0x0E, _RHYTHM_ENABLE)  # Tom-tom key off, rhythm mode stays on
     o.generate_samples(100)
     assert o._slot[16].eg_state == _RELEASE  # Tom-tom = MOD(8) = slot 16
+
+
+# ---------------------------------------------------------------------------
+# audio-ym2413 "Rhythm Hi-Hat and Tom-tom read the sustain bit at release":
+# a real YM2413 (SONY HB-F1XD + FM-PAC, 2026-12-06) honours a sustain bit
+# written before the rhythm mode is turned on.
+# ---------------------------------------------------------------------------
+
+def _drum_release_rate(fnum_reg: int, sus: int, key_bit: int, slot: int) -> int:
+    o = Opll()
+    o.write_reg(fnum_reg - 0x10, 0x50)
+    o.write_reg(fnum_reg, 0x06 | (sus << 5))  # block 3, written with rhythm mode off
+    o.write_reg(0x0E, _RHYTHM_ENABLE | key_bit)
+    o.generate_samples(500)
+    o.write_reg(0x0E, _RHYTHM_ENABLE)  # key off, rhythm mode stays on
+    o.generate_samples(10)
+    assert o._slot[slot].eg_state == _RELEASE
+    return o._get_parameter_rate(o._slot[slot])
+
+
+def test_hihat_sustain_bit_written_before_rhythm_mode_counts() -> None:
+    assert _drum_release_rate(0x27, 1, _HH_BIT, 14) == _SUS_RELEASE_RATE
+
+
+def test_tom_sustain_bit_written_before_rhythm_mode_counts() -> None:
+    assert _drum_release_rate(0x28, 1, _TOM_BIT, 16) == _SUS_RELEASE_RATE
+
+
+def test_hihat_clear_sustain_bit_keeps_percussive_release() -> None:
+    assert _drum_release_rate(0x27, 0, _HH_BIT, 14) == _PERC_RELEASE_RATE

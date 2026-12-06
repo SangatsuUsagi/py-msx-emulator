@@ -871,6 +871,14 @@ class Opll:
                 self._set_patch(8, 18)
                 self._set_slot_volume(self._slot[_SLOT_HH], ((self._reg[0x37] >> 4) & 15) << 2)
                 self._set_slot_volume(self._slot[_SLOT_TOM], ((self._reg[0x38] >> 4) & 15) << 2)
+                # The Hi-Hat and Tom-tom modulators take the sustain bit of
+                # 0x27/0x28 also when it was written before the rhythm mode:
+                # a real YM2413 releases them at rate 5 then (SONY HB-F1XD +
+                # FM-PAC, extras/HB-F1XD/OPLLSUS.BAS, 2026-12-06), as
+                # openMSX's YM2413NukeYKT core reads the stored bit at
+                # release. emu2413 copies the bit only on a register write.
+                self._set_sus_flag(7, (self._reg[0x27] >> 5) & 1)
+                self._set_sus_flag(8, (self._reg[0x28] >> 5) & 1)
             else:
                 self._slot[_SLOT_HH].type = _TYPE_MOD
                 self._slot[_SLOT_HH].buddy_index = _buddy_index(_SLOT_HH, _TYPE_MOD)
