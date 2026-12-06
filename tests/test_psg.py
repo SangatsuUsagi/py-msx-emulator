@@ -574,3 +574,49 @@ def test_an_hb_f1xd_machine_gates_the_pins_on_the_io_bus() -> None:
     value = io.read_port(0xA2)
     assert value & 0x10 == 0
     assert value & 0x20 == 0x20
+
+
+# -- audio-psg "Register 14 bit 6 is the keyboard layout line"
+
+
+def test_the_jis_layout_reads_bit_6_as_1() -> None:
+    psg = _psg(InputLines())
+    psg.write_port(0xA0, 14)
+    assert psg.read_port(0xA2) & 0x40 == 0x40
+
+
+def test_the_50on_layout_reads_bit_6_as_0() -> None:
+    state = InputLines()
+    _press(state, 0, 0)  # Joy1 Up
+    psg = _psg(state)
+    psg.layout_bit = 0
+    psg.write_port(0xA0, 14)
+    value = psg.read_port(0xA2)
+    assert value & 0x40 == 0
+    assert value & 0x01 == 0
+
+
+def test_a_selected_mouse_reads_the_layout_bit() -> None:
+    psg = _psg(InputLines())
+    psg.layout_bit = 0
+    psg._mouse = MouseSlot(MouseDevice(), JoystickPort.JOY1)
+    psg.write_port(0xA0, 15)
+    psg.write_port(0xA1, 0x00)
+    psg.write_port(0xA0, 14)
+    assert psg.read_port(0xA2) & 0x40 == 0
+
+
+def test_an_hb_10_machine_reads_the_50on_layout_on_the_io_bus() -> None:
+    from host.machine_config import load_machine_config
+    from msx.machine_loader import build_machine
+    from tests.test_machine_config import _overrides, _spec
+
+    spec = _spec("hb_10")
+    io = build_machine(load_machine_config(spec, **_overrides(spec)).config).io
+    io.write_port(0xA0, 15)
+    io.write_port(0xA1, 0x8F)
+    io.write_port(0xA0, 14)
+    value = io.read_port(0xA2)
+    assert value & 0x3F == 0x3F
+    assert value & 0x40 == 0
+

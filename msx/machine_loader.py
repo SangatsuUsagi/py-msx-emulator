@@ -49,6 +49,7 @@ from msx.machine_spec import (
     MachineSpec,
     MapperPortForm,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RtcReadBack,
@@ -81,7 +82,7 @@ from msx.memory import Memory
 from msx.opll import Opll
 from msx.ppi import PPI
 from msx.printer import PrinterPort
-from msx.psg import AY8910_READ_MASK, PSG, YM2149_READ_MASK
+from msx.psg import AY8910_READ_MASK, PORT_A_LAYOUT_BIT, PSG, YM2149_READ_MASK
 from msx.ram_mapper import RamMapper
 from msx.rtc import PLAIN_READ_VALUES, RTC, S1985_READ_VALUES, check_start
 from msx.scc import SCC
@@ -955,6 +956,9 @@ def _build(machine_config: MachineConfig) -> "Machine":
     psg = PSG(
         read_mask=read_mask,
         pin67_gated=spec.psg_pin67_read is PsgPin67Read.GATED,
+        layout_bit=(
+            PORT_A_LAYOUT_BIT if spec.psg_keyboard_layout is PsgKeyboardLayout.JIS else 0
+        ),
         _input=input_state,
     )
     io = IOBus()

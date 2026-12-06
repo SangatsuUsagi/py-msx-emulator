@@ -162,9 +162,10 @@ def test_the_psg_pin67_read_form_is_the_seventh_minor_increase() -> None:
 
 def test_the_crc_error_sectors_are_the_eighth_minor_increase() -> None:
     # machine-c-abi "The CRC-error sectors are the eighth minor increase".
-    version, items = _read_baseline()
-    assert version == "version 1.8"
-    assert _version_macros() == (1, 8)
+    # Later increases keep the items.
+    _version, items = _read_baseline()
+    assert _version_macros()[0] == 1
+    assert _version_macros()[1] >= 8
     assert (
         "int32_t msx_core_set_disk_crc_errors(msx_core *core, int32_t drive, "
         "const int32_t *sectors, size_t count);"
@@ -176,11 +177,20 @@ def test_the_crc_error_sectors_are_the_eighth_minor_increase() -> None:
     ) in items
 
 
+def test_the_psg_keyboard_layout_is_the_ninth_minor_increase() -> None:
+    # machine-c-abi "The PSG keyboard layout is the ninth minor increase":
+    # MachineConfig format 9 adds a document key and no declaration, so the
+    # header still matches the baseline (test_the_header_matches_the_baseline).
+    version, _items = _read_baseline()
+    assert version == "version 1.9"
+    assert _version_macros() == (1, 9)
+
+
 def test_the_cassette_additions_are_a_minor_change() -> None:
     # machine-c-abi "The additions are a minor change": the 1.1 items are the
-    # 1.2 baseline (still held in 1.3 to 1.8) without the cassette items.
+    # 1.2 baseline (still held in 1.3 to 1.9) without the cassette items.
     version, items = _read_baseline()
-    assert version == "version 1.8"
+    assert version == "version 1.9"
     assert _TAPE_ITEMS <= items
     assert _classify(items - _TAPE_ITEMS, _abi_items(_text())) == "minor"
 

@@ -20,8 +20,9 @@ from msx.snapshot_schema import (
 _LAST_TONE_REG = 5   # R0-R5: the three 12-bit tone periods
 _NOISE_REG = 6       # R6: the 5-bit noise period
 _REG_IO_PORT_A = 14
-# Register 14 bit 6: the keyboard-layout line (not modeled, reads 1).
-_PORT_A_LAYOUT_BIT = 0x40
+# Register 14 bit 6: the keyboard-layout line, 1 on a JIS-layout machine and
+# 0 on a 50-on one (PSG.layout_bit).
+PORT_A_LAYOUT_BIT = 0x40
 # Register 14 bit 7: the cassette input.
 _PORT_A_TAPE_SHIFT = 7
 
@@ -116,6 +117,9 @@ class PSG:
     # life: a register 14 read ANDs bits 4-5 with the selected port's pin
     # 6/7 outputs (register 15 bits 0-1 for Joy1, 2-3 for Joy2).
     pin67_gated: bool = False
+    # Register 14 bit 6, the keyboard-layout line, fixed by build_machine for
+    # the machine's life: PORT_A_LAYOUT_BIT (JIS layout) or 0 (50-on layout).
+    layout_bit: int = PORT_A_LAYOUT_BIT
     _input: InputLines | None = field(default=None, repr=False)
     _mouse: MouseSlot | None = field(default=None, repr=False)
     # The mouse port's pins 6, 7 and 8 (bits 0-2) at the last register 15
@@ -230,8 +234,8 @@ class PSG:
                 # PORT A returns the *selected* joystick port's 6 signals on
                 # bits 0-5 (dir 0-3, triggers 4-5). JOY_SELECT is PSG register
                 # 15 bit 6: 0→Joy1, 1→Joy2. Bit 6 is the keyboard-layout
-                # line (not modeled, reads 1) and bit 7 the cassette input.
-                high = _PORT_A_LAYOUT_BIT
+                # line and bit 7 the cassette input.
+                high = self.layout_bit
                 if self._cassette is not None:
                     high |= self._cassette.read_level() << _PORT_A_TAPE_SHIFT
                 joy_select = JoystickPort((self.regs[15] >> 6) & 1)

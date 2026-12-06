@@ -76,6 +76,7 @@ def test_a_machine_with_no_port(tmp_path: Path) -> None:
         del document["machine"]["psg_read_back"]
         del document["machine"]["rtc_read_back"]
         del document["machine"]["psg_pin67_read"]
+        del document["machine"]["psg_keyboard_layout"]
         loaded.config.document = json.dumps(document).encode("utf-8")
         return loaded
 

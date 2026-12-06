@@ -13,3 +13,6 @@ read_back: ym2149
 # port's input lines) or "gated" (each input ANDed with its own register 15
 # output bit). Machines override it.
 pin67_read: plain
+# What a register 14 read gives on bit 6, the keyboard layout line: "jis"
+# (1) or "50on" (0, a 50-on kana layout). Machines override it.
+keyboard_layout: jis
