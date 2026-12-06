@@ -278,7 +278,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 - Hardware command engine
 - Level-based IRQ through `irq_pending()`
 
-These status rules follow a real SONY HB-F1XD. A frame's sprite scan sets 5S only when F and 5S were both clear before the vertical blanking, and S#0 bits 4-0 change only when 5S sets. S#0 is 0x1F at power-on. S#1 bit 6 always reads 1. An S#5 read takes the scan position, and S#3-S#6 show it from the next frame start.
+These status rules follow a real SONY HB-F1XD. A frame's sprite scan sets 5S only when F and 5S were both clear before the vertical blanking, and S#0 bits 4-0 change only when 5S sets. S#0 is 0x1F at power-on. S#1 bit 6 always reads 1. With nothing connected, S#1 bit 7 (FL) reads 1 while R#8 LP or MS is 1. LP also latches it: after LP is set back to 0, the next S#1 read returns FL 1 and clears it. An S#5 read takes the scan position, and S#3-S#6 show it from the next frame start.
 
 The `display_height` property returns 192 normally, or 212 when R#9 bit 7 (LN) is set. The `display_width` property returns 512 for these modes, and 256 for all other modes:
 
