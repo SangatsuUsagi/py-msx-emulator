@@ -1,9 +1,21 @@
 """Tests for Memory slot-3 secondary slot register (sub-slot) dispatch."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from msx.mapper import FlatMapper
 from msx.memory import Memory
 from msx.ram_mapper import RamMapper
+
+
+@dataclass
+class _WriteLog(FlatMapper):
+    """A cartridge that records every write it receives."""
+
+    writes: list[tuple[int, int]] = field(default_factory=list)
+
+    def write(self, addr: int, value: int) -> None:
+        self.writes.append((addr, value))
 
 
 def _make_memory(
@@ -42,15 +54,32 @@ def test_subslot_read_ffff_returns_complement() -> None:
 
 
 def test_subslot_write_ffff_does_not_go_to_ram_mapper() -> None:
-    mem = _make_memory(slot_register=0xC0)
-    mem.write(0xFFFF, 0x99)
-    # The RAM mapper at page 3 should NOT have been written
+    # The byte under 0xFFFF is read from the RAM mapper itself: a re-read of
+    # 0xFFFF through Memory would get the register's complement instead.
+    mem = _make_memory(slot_register=0xC0, sub_slot_reg=0x80)  # page 3 -> sub-slot 2 (RAM)
+    ram_mapper = mem.ram_mapper
+    assert ram_mapper is not None
+    ram_mapper.write(0xFFFF, 0x3C)
+    mem.write(0xFFFF, 0x99)  # 0x99 keeps page 3 on sub-slot 2
     assert mem.sub_slot_reg == 0x99
-    # Read from ram_mapper for address 0xFFFF should not return 0x99
-    # (sub_slot_reg is 0x99 = sub-slots 2,2,2,1 → page3 sub=2 → ram mapper)
-    # After the intercept, sub_slot_reg changed but the intercept itself consumed the write
-    # Verify by checking that re-reading 0xFFFF still gives complement
-    assert mem.read(0xFFFF) == (~0x99 & 0xFF)
+    assert ram_mapper.read(0xFFFF) == 0x3C
+
+
+def test_subslot_write_ffff_does_not_go_to_flat_ram() -> None:
+    # Flat 64 KB RAM in sub-slot 3, as config/machines/hb_f1xd.yaml declares.
+    mem = Memory(
+        rom=bytes(0x8000),
+        ram=bytearray(0x10000),
+        mapper1=FlatMapper(None),
+        slot_register=0xC0,  # page 3 = slot 3
+        sub_slot_reg=0xC0,  # page 3 -> sub-slot 3 (RAM)
+        sub_slot_enabled=True,
+        flat_ram_subslot=3,
+    )
+    mem.ram[0xFFFF] = 0x3C
+    mem.write(0xFFFF, 0xC5)  # 0xC5 keeps page 3 on sub-slot 3
+    assert mem.sub_slot_reg == 0xC5
+    assert mem.ram[0xFFFF] == 0x3C
 
 
 def test_subslot_ffff_no_intercept_when_page3_not_slot3() -> None:
@@ -271,6 +300,18 @@ def test_slot2_read_ffff_returns_complement_when_page3_is_slot2() -> None:
     assert mem.read(0xFFFF) == 0xA5  # ~0x5A & 0xFF
 
 
+def test_slot2_write_ffff_does_not_go_to_the_subslot_device() -> None:
+    cart = _WriteLog(None)
+    mem = _make_memory_slot2(
+        slot_register=0x80,  # page 3 = slot 2
+        slot2_sub_slot_reg=0x40,  # page 3 -> sub-slot 1
+        mapper2_subslots=[None, cart, None, None],
+    )
+    mem.write(0xFFFF, 0x55)  # 0x55 keeps page 3 on sub-slot 1
+    assert mem.slot2_sub_slot_reg == 0x55
+    assert cart.writes == []
+
+
 def test_slot2_ffff_no_intercept_when_slot2_sub_slot_disabled() -> None:
     mem = Memory(
         rom=bytes(0x8000),
@@ -420,6 +461,18 @@ def test_slot1_write_ffff_stores_value_when_page3_is_slot1() -> None:
 def test_slot1_read_ffff_returns_complement_when_page3_is_slot1() -> None:
     mem = _make_memory_slot1_intercept(slot_register=0x40, slot1_sub_slot_reg=0x5A)
     assert mem.read(0xFFFF) == 0xA5  # ~0x5A & 0xFF
+
+
+def test_slot1_write_ffff_does_not_go_to_the_subslot_device() -> None:
+    cart = _WriteLog(None)
+    mem = _make_memory_slot1(
+        slot_register=0x40,  # page 3 = slot 1
+        slot1_sub_slot_reg=0x40,  # page 3 -> sub-slot 1
+        mapper1_subslots=[None, cart, None, None],
+    )
+    mem.write(0xFFFF, 0x55)  # 0x55 keeps page 3 on sub-slot 1
+    assert mem.slot1_sub_slot_reg == 0x55
+    assert cart.writes == []
 
 
 def test_slot1_ffff_no_intercept_when_slot1_sub_slot_disabled() -> None:
