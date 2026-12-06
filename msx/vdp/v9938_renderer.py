@@ -197,16 +197,6 @@ class _RenderStatus:
     collision_x: int
     collision_y: int
     status2: int
-    # 5S and its number may be written this frame: F (as it was before this
-    # frame's vblank) and 5S were both clear when the frame started (TI data
-    # manual Sec. 2.3.3; openMSX SpriteChecker). Taken once, before any band.
-    allow_5s: bool
-    # Topmost line on which a sprite overflowed this frame, across all sprite
-    # passes: S#0 bits 4:0 take the overflowing sprite on that line. They
-    # change only then: the V9938 keeps the number while 5S is clear (real
-    # SONY HB-F1XD, SPR5S2-SPR5S4 2026-11-25), unlike the TMS9918A, which
-    # stores the index where the scan stopped (msx/vdp/renderer.py).
-    overflow_line: int = _NO_LINE
     # The frame latched a collision position (cancels a pending S#5 scan
     # position: V9938.commit_render_status).
     collided: bool = False
@@ -238,8 +228,9 @@ def render_preview(vdp: "V9938") -> bytearray:
 
 def _render(vdp: "V9938", skip_render: bool) -> tuple[bytearray, _RenderStatus]:
     """Render a frame; return it with the status the render produces."""
-    allow_5s = not vdp._f_before_vblank and not (vdp.status & 0x40)
-    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2, allow_5s)
+    # 5S and the S#0 number are not the render's: the V9938 checks them line
+    # by line (V9938.check_sprite_lines, first_sprite_overflow below).
+    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2)
     if skip_render:
         _render_sprite_status_only(vdp, st)
         return bytearray(0), st
@@ -1308,10 +1299,7 @@ def _render_sprites(
         # scan when there is no per-line schedule.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 4:  # V9938 sprite mode 1: 4 sprites per line
-                if st.allow_5s and line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
-                    st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
-                    st.overflow_line = line
-                continue
+                continue  # not drawn; 5S is first_sprite_overflow's
 
             line_count[line] += 1
 
@@ -1412,6 +1400,91 @@ def _sprite_scanlines(
             vram_line = (line + vsc) & 0xFF
             sprite_row = (vram_line - y_top) & 0xFF  # guaranteed < render_size
             yield line, sprite_row
+
+
+def first_sprite_overflow(vdp: "V9938", lo: int, hi: int) -> int:
+    """The first sprite overflow on display lines [lo, hi): (line << 5) |
+    sprite for the topmost line that has a 5th sprite (sprite mode 1) or a
+    9th (sprite mode 2), the sprite being that line's first one over the
+    limit in attribute-table order; -1 when none. Each line uses the
+    registers in effect on it, from the frame's register write log as the
+    render's bands do (live registers when the log is empty), and the live
+    VRAM."""
+    log = vdp._reg_write_log
+    if not log:
+        return _sprite_overflow_in(vdp, vdp.regs, lo, hi)
+    regs = list(vdp._frame_start_regs)
+    seg_lo = lo
+    for entry in log:
+        if not isinstance(entry, _RegChange):
+            continue
+        # A write logged at display_line N takes effect from line N + 1
+        # (_build_bands).
+        effective = entry.line + 1
+        if effective > seg_lo and effective < hi:
+            found = _sprite_overflow_in(vdp, regs, seg_lo, effective)
+            if found >= 0:
+                return found
+            seg_lo = effective
+        regs[entry.reg] = entry.value
+    return _sprite_overflow_in(vdp, regs, seg_lo, hi)
+
+
+def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
+    """first_sprite_overflow over [lo, hi) with one register set: the same
+    sprite modes, attribute base, size, terminator and line membership
+    (_sprite_scanlines, R#23) as the sprite passes; no sprites with BL
+    clear or SPD set, in the text modes or with M5+M4 without M3."""
+    r0 = regs[0]
+    r1 = regs[1]
+    if not (r1 & 0x40) or regs[8] & 0x02:  # display blanked, or SPD
+        return -1
+    m1 = (r1 >> 4) & 1
+    m3 = (r0 >> 1) & 1
+    m4 = (r0 >> 2) & 1
+    m5 = (r0 >> 3) & 1
+    if m5:
+        if m4 and not m3:
+            return -1  # no sprite plane (real HB-F1XD R0UNDEF.BAS)
+        mode2 = True
+    elif m1:
+        return -1  # TEXT1, TEXT2
+    else:
+        mode2 = m4 == 1
+    hi = min(hi, display_height_of(regs))
+    if lo >= hi:
+        return -1
+    attr_reg = ((regs[11] & 3) << 15) | (regs[5] << 7)
+    if mode2:
+        limit = 8
+        terminator = 0xD8
+        sat_base = attr_reg & ~0x1FF & 0x1FFFF
+    else:
+        limit = 4
+        terminator = 0xD0
+        sat_base = attr_reg & 0x1FFFF
+    size = 16 if r1 & 0x02 else 8
+    if r1 & 0x01:
+        size *= 2
+    runs = [_SpriteRun(lo, hi, regs[23], True)]
+    counts = [0] * (hi - lo)
+    best_line = _NO_LINE
+    best_sprite = 0
+    for i in range(32):
+        y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
+        if y_byte == terminator:
+            break
+        for line, _row in _sprite_scanlines(runs, (y_byte + 1) & 0xFF, size):
+            n = counts[line - lo]
+            if n >= limit:
+                if line < best_line:
+                    best_line = line
+                    best_sprite = i
+                continue
+            counts[line - lo] = n + 1
+    if best_line == _NO_LINE:
+        return -1
+    return (best_line << 5) | best_sprite
 
 
 def _composite_sprite_buf(
@@ -1577,10 +1650,7 @@ def _render_sprites_mode2(
         # partition the scanlines, so this equals a full scan at one vscroll.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 8:
-                if st.allow_5s and line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
-                    st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
-                    st.overflow_line = line
-                continue
+                continue  # not drawn; 5S is first_sprite_overflow's
 
             line_count[line] += 1
 

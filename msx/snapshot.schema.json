@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 28
+      "const": 29
     },
     "machine_type": {
       "enum": [
@@ -2402,8 +2402,10 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
-        "f_before_vblank": {
-          "type": "boolean"
+        "sprite_check_line": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "scan_pending": {
           "type": "boolean"
@@ -2428,7 +2430,7 @@
         "collision_x",
         "collision_y",
         "control_pending",
-        "f_before_vblank",
+        "sprite_check_line",
         "first_byte",
         "palette",
         "palette_pending",

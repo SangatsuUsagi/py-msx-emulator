@@ -154,7 +154,10 @@ if TYPE_CHECKING:
 #   dispatched outside GRAPHIC 4-7, so a running LMCM/LMMC/HMMC keeps the
 #   line-byte rule (vdp-command-engine "A mode change does not stop a
 #   command").
-CURRENT_FORMAT_VERSION: int = 28
+# Version 29: v9938.f_before_vblank replaced by v9938.sprite_check_line --
+#   the first display line not yet checked for 5S; the V9938 checks 5S line
+#   by line (vdp-sprites "The V9938 checks 5S line by line").
+CURRENT_FORMAT_VERSION: int = 29
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
