@@ -543,8 +543,8 @@ class V9938:
     # The POINT result and each LMCM dot land in the colour register R#44
     # (cmd_regs[12]) as on hardware, where S#7 simply reads that register back;
     # there is no separate S#7 latch.
-    _status8: int = field(default=0, init=False, repr=False)  # SRCH result X low
-    _status9: int = field(default=0, init=False, repr=False)  # SRCH result X high
+    _status8: int = field(default=0, init=False, repr=False)  # S#8: X bits 7-0, last SX / SRCH
+    _status9: int = field(default=0, init=False, repr=False)  # S#9: X bit 8, last SX / SRCH
     _cmd_xstep: int = field(default=1, init=False, repr=False)  # DIX direction
     _cmd_ystep: int = field(default=1, init=False, repr=False)  # DIY direction
     _cmd_bpl: int = field(default=128, init=False, repr=False)  # bytes per line
@@ -1502,6 +1502,12 @@ class V9938:
             self._cmd_code = _CMD_ABRT
             self._cmd_remaining = 0
             return
+        # Every other command loads SX into what S#8/S#9 read, in every mode
+        # and with bit 0 kept for the byte commands; SRCH then overwrites it
+        # with its result. STOP, the reserved codes and an R#32/R#33 write
+        # alone leave it (real SONY HB-F1XD, CMDSCAN8/CMDSCAN9 2026-12-07).
+        self._status8 = ops.sx & 0xFF
+        self._status9 = 0xFE | ((ops.sx >> 8) & 0x01)
         if self._cmd_non_bitmap:
             self._dispatch_non_bitmap(cmd, ops)
             return
