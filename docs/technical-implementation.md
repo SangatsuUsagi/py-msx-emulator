@@ -263,7 +263,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 
 ### TMS9918A (MSX1)
 
-`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor). While 5S (S#0 bit 6, set when a line has more sprites than the limit) is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
+`msx/vdp/vdp.py` implements the TMS9918A, and `msx/vdp/renderer.py` holds its renderer. It has 16 KB VRAM and 8 control registers, and it supports screen modes 0-3 (Text, Graphic 1/2, Multicolor). With M2 and M3 both set, it draws Multicolor with a separate pattern block for each third of the screen, as a real SONY HB-10 does. While 5S (S#0 bit 6, set when a line has more sprites than the limit) is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
 
 `render_frame()` renders the 256×192 active frame partway through `Machine.run_frame()`, at the start of vertical blanking. `Machine.run_frame()` then calls `VDP.begin_vblank()` to set the VBlank flag and update the interrupt line (`VDP.irq`). The renderer pads the frame to a constant 256×212 output (10 border rows at the top and bottom) through the shared `msx/vdp/_geometry.py` helper. The output height stays the same, whatever the active line count of the VDP is (see V9938 `display_height` below).
 
