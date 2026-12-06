@@ -1,3 +1,5 @@
+from msx.cassette import CassettePort
+from msx.clock import CoreClock
 from msx.input import InputLines
 from msx.machine_spec import PpiControlRead
 from msx.mapper import FlatMapper
@@ -317,3 +319,17 @@ def test_reset_clears_port_c() -> None:
 
     assert ppi.read_port(0xAA) == 0x00
     assert ppi.read_port(0xA9) == 0xFE  # row selection back to 0
+
+
+def test_reset_stops_the_tape_motor() -> None:
+    # io-ppi "Reset stops the tape motor": a real HB-F1XD cuts the motor
+    # relay when the reset button is pressed (2026-12-06).
+    ppi = make_ppi()
+    ppi.cassette = CassettePort(CoreClock())
+    ppi.write_port(0xAB, 0x82)  # Port C output, latch cleared
+    ppi.write_port(0xAA, 0x00)  # bit 4 = 0: the motor on
+    assert ppi.cassette.motor
+
+    ppi.reset()
+
+    assert not ppi.cassette.motor

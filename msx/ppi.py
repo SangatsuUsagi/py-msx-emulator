@@ -112,11 +112,15 @@ class PPI:
     def reset(self) -> None:
         """Restore the Intel 8255 post-reset defaults: control word back to
         _POST_RESET_CONTROL and Port C's output latches cleared, which also
-        silences the key click (openMSX KeyClick::reset). The control word
-        sets Port C to input, so the tape motor keeps its state."""
+        silences the key click (openMSX KeyClick::reset). The tape motor
+        turns off: a real SONY HB-F1XD cuts the motor relay when the reset
+        button is pressed (2026-12-06), where openMSX's 8255 reset leaves
+        the motor alone."""
         self._control = self._POST_RESET_CONTROL
         self._port_c = 0
         self.click.reset(0)
+        if self.cassette is not None:
+            self.cassette.set_motor(False)
 
     def snapshot_state(self) -> PpiState:
         return {"port_c": self._port_c, "control": self._control, "bus_latch": self._bus_latch}
