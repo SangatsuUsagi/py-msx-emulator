@@ -153,11 +153,11 @@ if TYPE_CHECKING:
 # Version 28: v9938 cmd_engine.non_bitmap added -- set when a command was
 #   dispatched outside GRAPHIC 4-7, so a running LMCM/LMMC/HMMC keeps the
 #   line-byte rule (vdp-command-engine "A mode change does not stop a
-#   command").
-# Version 29: v9938.f_before_vblank replaced by v9938.sprite_check_line --
-#   the first display line not yet checked for 5S; the V9938 checks 5S line
-#   by line (vdp-sprites "The V9938 checks 5S line by line").
-CURRENT_FORMAT_VERSION: int = 29
+#   command"). The same version also replaces v9938.f_before_vblank by
+#   v9938.sprite_check_line -- the first display line not yet checked for
+#   5S; the V9938 checks 5S line by line (vdp-sprites "The V9938 checks 5S
+#   line by line"). One version per release: both changes go out together.
+CURRENT_FORMAT_VERSION: int = 28
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40

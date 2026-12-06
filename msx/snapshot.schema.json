@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 29
+      "const": 28
     },
     "machine_type": {
       "enum": [
