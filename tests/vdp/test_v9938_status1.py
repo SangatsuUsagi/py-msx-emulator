@@ -250,3 +250,71 @@ def test_s2_vr_clear_during_active_display() -> None:
     vdp.regs[15] = 2
     vdp.begin_scanline(100)  # active display
     assert not (vdp.read_port(0x99) & 0x40)
+
+
+# S#2 VR timing (openspec vdp-v9938 "V9938 S#2 VR timing"): real HB-F1XD
+# VREDGE.BAS and HRSYNC3.BAS.
+
+
+def _vr(vdp: V9938) -> bool:
+    vdp.regs[15] = 2
+    return bool(vdp.read_port(0x99) & 0x40)
+
+
+def _vr_after_fh(fh_line: int) -> bool:
+    """Read S#2 60 T after the FH of fh_line, with the line loop the machine
+    runs: hscan at the HR start, begin_scanline at the line end."""
+    vdp = make_vdp()
+    vdp.regs[0] |= 0x10  # IE1
+    vdp.regs[19] = fh_line
+    vdp.begin_scanline(fh_line - 1)
+    vdp._line_cycle = vdp.hr_start()
+    vdp.hscan(fh_line)
+    assert vdp._status1 & 0x01  # FH
+    elapsed = 60
+    left = 228 - vdp.hr_start()
+    if elapsed >= left:
+        vdp.begin_scanline(fh_line)
+        vdp._line_cycle = elapsed - left
+    else:
+        vdp._line_cycle += elapsed
+    return _vr(vdp)
+
+
+def _vr_lines(height_212: bool, lines: int) -> int:
+    vdp = V9938(lines_per_frame=lines)
+    vdp.regs[1] |= 0x40
+    if height_212:
+        vdp.regs[9] |= 0x80
+    count = 0
+    for line in range(lines):
+        vdp.begin_scanline(line)
+        if _vr(vdp):
+            count += 1
+    return count
+
+
+def test_vr_rises_after_the_fh_of_the_last_display_line() -> None:
+    assert _vr_after_fh(191)
+
+
+def test_vr_is_still_0_after_the_fh_of_the_line_before() -> None:
+    assert not _vr_after_fh(190)
+
+
+def test_vr_length_per_ntsc_frame() -> None:
+    assert _vr_lines(False, 262) == 69
+    assert _vr_lines(True, 262) == 49
+
+
+def test_vr_length_in_a_pal_frame() -> None:
+    assert _vr_lines(False, 313) == 120
+
+
+def test_vr_falls_one_line_before_the_display() -> None:
+    vdp = make_vdp()
+    # The second-last line runs after begin_scanline of the third-last.
+    vdp.begin_scanline(262 - 3)
+    assert _vr(vdp)
+    vdp.begin_scanline(262 - 2)  # now in the last line
+    assert not _vr(vdp)
