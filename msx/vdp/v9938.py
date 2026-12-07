@@ -23,6 +23,9 @@ from msx.snapshot_schema import check_bool, check_int, check_int_list, check_obj
 from msx.vdp import v9938_renderer
 from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
+    _S0_5S,
+    _S0_C,
+    _S0_F,
     _S2_EO,
     _PaletteChange,
     _RegChange,
@@ -741,7 +744,7 @@ class V9938:
 
     def irq_pending(self) -> bool:
         ie0 = bool(self.regs[1] & 0x20)
-        f = bool(self.status & 0x80)
+        f = bool(self.status & _S0_F)
         ie1 = bool(self.regs[0] & _R0_IE1)
         fh = bool(self._status1 & _S1_FH)
         # IE2 alone holds the interrupt with nothing connected: a real SONY
@@ -1025,7 +1028,7 @@ class V9938:
             # The lines no S#0 read reached are checked before F is set.
             self.check_sprite_lines(dh)
             self._sprite_check_line = 0
-            self.status |= 0x80  # VBlank F
+            self.status |= _S0_F  # VBlank F
             self.update_irq()
 
     def check_sprite_lines(self, end: int) -> None:
@@ -1038,11 +1041,11 @@ class V9938:
         if end <= start:
             return
         self._sprite_check_line = end
-        if self.status & 0xC0:
+        if self.status & (_S0_F | _S0_5S):
             return  # F or 5S already set: nothing below could latch
-        found = v9938_renderer.first_sprite_overflow(self, start, end)
-        if found >= 0 and not (self.status & 0xC0):
-            self.status = (self.status & 0xA0) | 0x40 | (found & 0x1F)
+        sprite = v9938_renderer.first_sprite_overflow(self, start, end)
+        if sprite >= 0:
+            self.status = (self.status & (_S0_F | _S0_C)) | _S0_5S | sprite
 
     def hr_start(self) -> int:
         """Line cycle at which HR rises and the line match happens: T 160 in
@@ -1317,7 +1320,7 @@ class V9938:
             if line < self.display_height:
                 self.check_sprite_lines(line + 1)
             result = self.status & 0xFF
-            self.status &= ~0xE0  # clear F, 5S and C flags together
+            self.status &= ~(_S0_F | _S0_5S | _S0_C)  # clear F, 5S and C together
             self.update_irq()
             return result & 0xFF
         if sel == 1:
