@@ -73,7 +73,7 @@ def test_each_window_has_its_own_bank_register(register: int, window_base: int) 
 
 
 def test_page_stays_within_7_bits_at_max_register_value() -> None:
-    """allium/halnote-mapper.allium's PagesAreSevenBits invariant: a bank
+    """halnote-mapper.allium's PagesAreSevenBits invariant: a bank
     register byte of 0xFF must still select one of the 128 pages (0-127),
     never overflowing into an out-of-range page index."""
     cart = _cart()

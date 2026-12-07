@@ -1,9 +1,9 @@
 """Tests for TMS9918A run_frame() scanline splitting at vblank_start_line.
 
 Mirrors tests/test_machine_scanline.py's V9938 coverage: the TMS9918A path now
-splits its scanline loop the same way (see openspec/specs/machine-core/spec.md
+splits its scanline loop the same way (see the machine-core spec
 "V9938 frame is rendered at the start of vertical blanking" and
-openspec/specs/vdp-interrupts/spec.md "VBlank flag" / "IRQ line —
+the vdp-interrupts spec "VBlank flag" / "IRQ line —
 level-based VBlank IRQ (TMS9918A)").
 """
 from pathlib import Path

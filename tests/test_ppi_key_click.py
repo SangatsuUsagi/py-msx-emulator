@@ -1,4 +1,4 @@
-"""Tests for the PPI key click (openspec/specs/audio-key-click/spec.md)."""
+"""Tests for the PPI key click (the audio-key-click spec)."""
 
 import struct
 

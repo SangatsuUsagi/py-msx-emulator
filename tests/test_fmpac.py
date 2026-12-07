@@ -94,7 +94,7 @@ def test_magic_registers_readback_when_enabled(fmpac: FmPac) -> None:
 
 
 def test_write_protect_disables_already_enabled_sram() -> None:
-    # allium/fmpac-cartridge.allium WriteEnableRegister: setting the
+    # fmpac-cartridge.allium WriteEnableRegister: setting the
     # write-protect bit clears both magic registers immediately, even if
     # SRAM was already unlocked -- not merely blocking future unlocks.
     fmpac = FmPac(rom=_bank_rom(), opll=Opll())
@@ -110,7 +110,7 @@ def test_write_protect_disables_already_enabled_sram() -> None:
 
 
 def test_magic_register_write_masks_out_of_range_value(fmpac: FmPac) -> None:
-    # allium/fmpac-cartridge.allium invariant MagicRegistersAreEightBit.
+    # fmpac-cartridge.allium invariant MagicRegistersAreEightBit.
     # 0x14D is out-of-range but masks (& 0xFF) to exactly 0x4D, the correct
     # unlock byte -- SRAM unlocking proves the stored value was masked, not
     # kept as the literal 0x14D (which would never match the unlock check).
@@ -168,7 +168,7 @@ def test_io_read_returns_ff(fmpac: FmPac) -> None:
 
 
 def test_io_read_returns_ff_even_when_enabled(fmpac: FmPac) -> None:
-    # allium/fmpac-cartridge.allium ReadIoPort: always 0xFF, not gated on
+    # fmpac-cartridge.allium ReadIoPort: always 0xFF, not gated on
     # io_enabled -- unlike writes (see test_io_write_gated_by_enable_bit).
     fmpac.write(0x7FF6, 0x01)
     assert fmpac.read_port(0x7C) == 0xFF
@@ -190,7 +190,7 @@ def test_out_of_window_write_ignored(fmpac: FmPac) -> None:
 
 
 def test_write_to_sram_region_ignored_while_sram_disabled(fmpac: FmPac) -> None:
-    # allium/fmpac-cartridge.allium WriteWindow: a write below
+    # fmpac-cartridge.allium WriteWindow: a write below
     # magic_low_offset only reaches SRAM while sram_enabled; otherwise
     # dropped -- the underlying ROM is never writable through this window.
     before = fmpac.read(0x4000)
@@ -210,7 +210,7 @@ def test_window_writes_only_affect_their_own_target(fmpac: FmPac) -> None:
 
 
 def test_sram_enabled_masks_region_above_magic_registers() -> None:
-    # allium/fmpac-cartridge.allium ReadWindow: while sram_enabled, offsets
+    # fmpac-cartridge.allium ReadWindow: while sram_enabled, offsets
     # above magic_high_offset (short of the enable/bank registers) read
     # 0xFF -- the ROM is hidden entirely, not just the visible SRAM bytes.
     fmpac = FmPac(rom=_bank_rom(), opll=Opll())
@@ -221,7 +221,7 @@ def test_sram_enabled_masks_region_above_magic_registers() -> None:
 
 
 def test_sram_enabled_still_exposes_enable_and_bank_registers() -> None:
-    # allium/fmpac-cartridge.allium ReadWindow @guidance: 0x7FF6/0x7FF7 are
+    # fmpac-cartridge.allium ReadWindow @guidance: 0x7FF6/0x7FF7 are
     # checked before the SRAM/ROM dispatch, so they read their own stored
     # value even while sram_enabled -- confirmed independently in
     # openMSX's MSXFmPac::readMem.
@@ -248,7 +248,7 @@ def test_reset_clears_state(fmpac: FmPac) -> None:
 
 
 def test_reset_clears_enable_register(fmpac: FmPac) -> None:
-    # allium/fmpac-cartridge.allium Reset: io_enabled/write_protected both
+    # fmpac-cartridge.allium Reset: io_enabled/write_protected both
     # reset to false -- not exercised by test_reset_clears_state above.
     fmpac.write(0x7FF6, 0x11)  # io_enabled + write_protected both set
     fmpac.reset()
@@ -256,7 +256,7 @@ def test_reset_clears_enable_register(fmpac: FmPac) -> None:
 
 
 def test_reset_also_resets_opll(fmpac: FmPac) -> None:
-    # allium/fmpac-cartridge.allium Reset: ensures ym2413/Reset(opll: fmpac.opll)
+    # fmpac-cartridge.allium Reset: ensures ym2413/Reset(opll: fmpac.opll)
     fmpac.write(0x7FF4, 0x10)
     fmpac.write(0x7FF5, 0x99)
     assert fmpac.opll.read_reg(0x10) == 0x99

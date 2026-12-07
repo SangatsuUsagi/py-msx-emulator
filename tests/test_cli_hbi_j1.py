@@ -281,8 +281,8 @@ def _msx2_spec() -> MachineSpec:
 def test_build_machine_expands_slot2_on_msx2_alongside_slot3(tmp_path: Path) -> None:
     # BuildMsx2Machine/WireMsx2Memory's slot2_sub_slot_enabled path: an
     # HBI-J1-equipped MSX2 has slot 2's sub-slot register *and* slot 3's
-    # RAM-mapper sub-slot dispatch active at once (allium/
-    # machine-config-loader.allium's WireMsx2Memory guidance).
+    # RAM-mapper sub-slot dispatch active at once (machine-config-loader.allium's
+    # WireMsx2Memory guidance).
     rom_dir = tmp_path / "hbi_j1_rom"
     rom_dir.mkdir()
     machine = build_machine_from_spec(
@@ -351,7 +351,7 @@ def test_reset_restores_halnote_mapper_power_on_state_on_slot1(tmp_path: Path) -
     # Mirrors test_reset_restores_halnote_mapper_power_on_state below, with
     # the HalnoteMapper wired into slot 1 instead of slot 2 -- Machine.reset()
     # reaches it via mapper1_subslots' per-sub-slot loop the same way it
-    # reaches mapper2_subslots' (allium/halnote-mapper.allium's Reset rule
+    # reaches mapper2_subslots' (halnote-mapper.allium's Reset rule
     # is not slot-specific).
     machine = _hbi_j1_machine_slot1(tmp_path)
     halnote = machine.memory.mapper1_subslots[0]

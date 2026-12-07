@@ -197,7 +197,7 @@ def test_port_99_second_byte_0xc0_to_0xff_is_not_a_register_write() -> None:
     # Unlike an MSX1 VDP, a real V9938 performs no register write when the
     # second control byte has bits 7 and 6 both set (openMSX VDP.cc;
     # confirmed on real hardware, both an MSX1 VDP and a real V99x8 -- see
-    # allium/v9938.allium's WriteControlPort).
+    # v9938.allium's WriteControlPort).
     vdp = V9938()
     vdp.write_port(0x99, 0x42)
     vdp.write_port(0x99, 0xC0 | 3)

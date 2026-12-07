@@ -1,4 +1,4 @@
-"""WD2793 obligations from allium/fdc-wd2793-core.allium.
+"""WD2793 obligations from fdc-wd2793-core.allium.
 
 Rule-by-rule coverage map (built by reading every test file under tests/
 that touches msx/fdc/wd2793.py, directly or through SonyPhilipsInterface,
@@ -164,7 +164,7 @@ def test_step_repeat_out_clamps_at_zero_same_as_dedicated_step_out(
     tmp_path: Path,
 ) -> None:
     """Was asymmetric with StepOutCommand (STEP wrapped to 255 instead of
-    clamping) -- see allium/fdc-wd2793-core.allium's StepCommand guidance.
+    clamping) -- see fdc-wd2793-core.allium's StepCommand guidance.
     Fixed so STEP's "out" repeat uses the same floor as STEP-OUT itself."""
     wd, _, _ = _ctrl(tmp_path)
     wd.set_track(0)

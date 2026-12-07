@@ -1,7 +1,7 @@
-"""TC8566AF controller: obligations from `allium plan allium/fdc-tc8566af-core.allium`
+"""TC8566AF controller: obligations from `allium plan fdc-tc8566af-core.allium`
 not already covered by tests/test_tc8566af.py.
 
-Generated via /propagate against the distilled spec (allium/fdc-tc8566af-core.allium),
+Generated via /propagate against the distilled spec (fdc-tc8566af-core.allium),
 which was itself distilled FROM this already-working code -- so, unlike the
 spec-first TDD pass that produced test_tc8566af.py, these are expected to be
 green from the start (the rule already existed in the code; the spec just

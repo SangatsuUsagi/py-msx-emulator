@@ -94,7 +94,7 @@ def test_register_write_also_sets_address_high_bits() -> None:
     # Unlike the V9938, a real MSX1 VDP's register write also perturbs the
     # VRAM address pointer's high 6 bits from the second control byte
     # (openMSX VDP.cc, thanks-to-dvik; confirmed on real MSX1 hardware --
-    # see allium/tms9918a.allium's WriteControlPort).
+    # see tms9918a.allium's WriteControlPort).
     vdp = make_vdp()
     vdp.write_port(0x99, 0x42)        # data byte (also sets addr's low
                                        # byte to 0x42, see the test below)
@@ -160,7 +160,7 @@ def test_first_control_byte_directly_sets_address_low_byte() -> None:
     # the V9938, the first control byte writes straight into addr's low
     # byte, even before a second byte completes the sequence (openMSX
     # VDP.cc, thanks-to-hap; confirmed on a real TMS9929A -- see
-    # allium/tms9918a.allium's WriteControlPort).
+    # tms9918a.allium's WriteControlPort).
     vdp = make_vdp()
     vdp.addr = 0x3F00  # arbitrary high bits already set
     vdp.write_port(0x99, 0xAB)  # single, stranded control byte

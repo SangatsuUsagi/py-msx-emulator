@@ -1,7 +1,7 @@
-"""TC8566AFInterface: obligations from `allium plan allium/fdc-fsa1f.allium`
+"""TC8566AFInterface: obligations from `allium plan fdc-fsa1f.allium`
 not already covered by tests/test_tc8566af_interface.py.
 
-Generated via /propagate against the distilled spec (allium/fdc-fsa1f.allium),
+Generated via /propagate against the distilled spec (fdc-fsa1f.allium),
 itself distilled FROM this already-working code -- these are expected to be
 green from the start; a red result would mean a real bug, not an expected
 TDD step. See tests/test_tc8566af_propagated.py's own module docstring for

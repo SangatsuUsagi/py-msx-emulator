@@ -190,7 +190,7 @@ def test_port_ab_bit_set_reset_keeps_slot_register() -> None:
 
 
 def test_port_ab_mode_word_clears_port_c() -> None:
-    # Real HB-10, extras/HB-10/PPIMODE.BAS part A: &HAA 5A -> 00.
+    # Real HB-10, PPIMODE.BAS part A: &HAA 5A -> 00.
     ppi = make_ppi()
     ppi.write_port(0xAA, 0x5A)
     ppi.write_port(0xAB, 0x82)
@@ -214,7 +214,7 @@ def test_port_ab_mode_word_clears_slot_register() -> None:
 
 
 def test_port_ab_mode_word_with_port_c_upper_input_also_clears_port_c() -> None:
-    # Real HB-10, extras/HB-10/PPIMODE.BAS part B step 2.
+    # Real HB-10, PPIMODE.BAS part B step 2.
     ppi = make_ppi()
     ppi.write_port(0xAA, 0x4A)
     ppi.write_port(0xAB, 0x8A)
@@ -232,7 +232,7 @@ def test_port_ab_mode_word_selects_keyboard_row_0() -> None:
     assert ppi.read_port(0xA9) == 0xFE
 
 
-# --- allium/ppi.allium: rows 9-10 are real matrix rows (numeric keypad), not
+# --- ppi.allium: rows 9-10 are real matrix rows (numeric keypad), not
 # out-of-range like rows 11-15 ------------------------------------------------
 
 def test_port_aa_row9_reads_matrix_row9() -> None:
@@ -260,7 +260,7 @@ def test_port_aa_row11_out_of_range_returns_ff() -> None:
     assert ppi.read_port(0xA9) == 0xFF
 
 
-# --- allium/ppi.allium: PPI.cassette_motor_on / cassette_out_level /
+# --- ppi.allium: PPI.cassette_motor_on / cassette_out_level /
 # key_click_level derived values -- only Port C bit 6 (CAPS LED) had coverage
 # before; bits 4, 5 and 7 are the other three control lines Port C carries ----
 
@@ -282,7 +282,7 @@ def test_port_c_bit7_key_click_reflected() -> None:
     assert ppi.read_port(0xAA) & 0x80
 
 
-# --- allium/ppi.allium: invariant PortCIsEightBit -- write_port masks every
+# --- ppi.allium: invariant PortCIsEightBit -- write_port masks every
 # value to 8 bits before storing, regardless of port ---------------------------
 
 def test_write_port_c_masks_value_above_8_bits() -> None:
@@ -297,7 +297,7 @@ def test_write_control_port_masks_before_decoding() -> None:
     assert ppi.read_port(0xAA) & (1 << 6)
 
 
-# --- allium/ppi.allium: rule Reset (io-ppi "PPI reset restores power-on
+# --- ppi.allium: rule Reset (io-ppi "PPI reset restores power-on
 # state") ----------------------------------------------------------------
 
 def test_reset_restores_control_word_to_post_reset_default() -> None:

@@ -4,7 +4,7 @@ shared first-byte latch.
 Covers openspec machine-state "MSX2 snapshot carries V9938 state as one
 validated object" at the VDP level (parse_v9938_state validates the whole
 object; load_state rejects a bad one before restoring anything), and
-allium/v9938.allium's first_byte / control_byte_pending /
+v9938.allium's first_byte / control_byte_pending /
 palette_byte_pending model behind the read-only `latch` accessor.
 """
 from __future__ import annotations

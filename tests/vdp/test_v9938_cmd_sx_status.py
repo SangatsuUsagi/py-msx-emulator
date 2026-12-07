@@ -1,5 +1,5 @@
 """vdp-command-engine "S#8 and S#9 read the last command's SX" (real SONY
-HB-F1XD, extras/HB-F1XD/CMDSCAN8.BAS and CMDSCAN9.BAS, 2026-12-07)."""
+HB-F1XD, CMDSCAN8.BAS and CMDSCAN9.BAS, 2026-12-07)."""
 from __future__ import annotations
 
 from msx.vdp.v9938 import V9938

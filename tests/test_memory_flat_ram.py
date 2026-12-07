@@ -13,7 +13,7 @@ _ALL_SLOT3 = 0xFF  # every page -> slot 3
 class _StubFdc:
     """Minimal FloppyDisk stand-in: records calls, does not model the wd2793
     controller/register protocol (out of scope for Memory delegation tests --
-    see allium/slots.allium's external entity FloppyDisk)."""
+    see slots.allium's external entity FloppyDisk)."""
 
     def __init__(self) -> None:
         self.reads: list[int] = []
@@ -87,7 +87,7 @@ def test_sub0_page1_open_bus_without_fdc() -> None:
 def test_sub0_page1_read_delegates_to_fdc() -> None:
     """Bare-Memory unit-level counterpart of test_fdc_wiring.py's full-machine
     coverage: sub-slot 0 page 1 forwards to FloppyDisk.read_mem when an FDC is
-    wired (allium/slots.allium ReadByte, the `page = 1 and memory.fdc != null`
+    wired (slots.allium ReadByte, the `page = 1 and memory.fdc != null`
     branch)."""
     fdc = _StubFdc()
     mem = _make_flat(fdc=fdc)
