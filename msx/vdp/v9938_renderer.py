@@ -1433,9 +1433,14 @@ def first_sprite_overflow(vdp: "V9938", lo: int, hi: int) -> int:
 
 def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
     """first_sprite_overflow over [lo, hi) with one register set: the same
-    sprite modes, attribute base, size, terminator and line membership
-    (_sprite_scanlines, R#23) as the sprite passes; no sprites with BL
-    clear or SPD set, in the text modes or with M5+M4 without M3."""
+    sprite modes, attribute base, size, terminator and line membership as
+    the sprite passes; no sprites with BL clear or SPD set, in the text
+    modes or with M5+M4 without M3.
+
+    Line membership is _sprite_scanlines' arithmetic for one run (R#23
+    vscroll), written out as two clipped line ranges instead of the
+    generator: an S#0 read during the display runs this for each new line,
+    so it stays free of per-sprite allocations."""
     r0 = regs[0]
     r1 = regs[1]
     if not (r1 & 0x40) or regs[8] & 0x02:  # display blanked, or SPD
@@ -1467,7 +1472,7 @@ def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
     size = 16 if r1 & 0x02 else 8
     if r1 & 0x01:
         size *= 2
-    runs = [_SpriteRun(lo, hi, regs[23], True)]
+    vscroll = regs[23]
     counts = [0] * (hi - lo)
     best_line = _NO_LINE
     best_sprite = 0
@@ -1475,14 +1480,34 @@ def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
         y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
         if y_byte == terminator:
             break
-        for line, _row in _sprite_scanlines(runs, (y_byte + 1) & 0xFF, size):
-            n = counts[line - lo]
-            if n >= limit:
-                if line < best_line:
-                    best_line = line
-                    best_sprite = i
-                continue
-            counts[line - lo] = n + 1
+        # The sprite's first display line; a sprite that runs past line 255
+        # wraps to the top, so it covers up to two line ranges.
+        base = (((y_byte + 1) & 0xFF) - vscroll) & 0xFF
+        end = base + size
+        # Conditional expressions, not min/max: this runs per sprite on
+        # every S#0 read that reaches a new display line.
+        if end <= 256:
+            first_lo = base if base > lo else lo
+            first_hi = end if end < hi else hi
+            second_lo = 0
+            second_hi = 0
+        else:
+            first_lo = lo
+            first_hi = end - 256 if end - 256 < hi else hi
+            second_lo = base if base > lo else lo
+            second_hi = hi
+        for piece in range(2):
+            line = first_lo if piece == 0 else second_lo
+            stop = first_hi if piece == 0 else second_hi
+            while line < stop:
+                n = counts[line - lo]
+                if n >= limit:
+                    if line < best_line:
+                        best_line = line
+                        best_sprite = i
+                else:
+                    counts[line - lo] = n + 1
+                line += 1
     if best_line == _NO_LINE:
         return -1
     return (best_line << 5) | best_sprite

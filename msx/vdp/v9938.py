@@ -1037,6 +1037,8 @@ class V9938:
         if end <= start:
             return
         self._sprite_check_line = end
+        if self.status & 0xC0:
+            return  # F or 5S already set: nothing below could latch
         found = v9938_renderer.first_sprite_overflow(self, start, end)
         if found >= 0 and not (self.status & 0xC0):
             self.status = (self.status & 0xA0) | 0x40 | (found & 0x1F)
