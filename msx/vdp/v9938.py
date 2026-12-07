@@ -1736,15 +1736,20 @@ class V9938:
         px_mask = ops.px_mask
         stop_on_ne = bool(arg & _ARG_EQ)
         clr_px = clr & px_mask
+        # The dot at X is tested before the edge, so an SX of 256-511 in a
+        # 256-dot mode tests the origin dot once (the dot read wraps X to
+        # the line), then steps out: real HB-F1XD SRCHX, as openMSX.
         x = sx
         found = False
-        while 0 <= x < sw:
+        while True:
             pix = 0xFF if src_ext else self._cmd_dot_read(x, sy)
             hit = (pix != clr_px) if stop_on_ne else (pix == clr_px)
             if hit:
                 found = True
                 break
             x += xs
+            if x < 0 or x >= sw:
+                break
         # Result X coordinate goes to S#8/S#9; S#9 upper bits read as 1.
         # Hardware exposes the scan counter whether or not the colour was
         # found. BD is only ever SET here: a search that runs into the
