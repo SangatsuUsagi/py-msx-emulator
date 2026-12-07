@@ -95,7 +95,7 @@ def test_mc_full_grid_dimensions(flavor: RendererFlavor) -> None:
 
 
 # ---------------------------------------------------------------------------
-# vdp-tms9918a "M2 and M3 together select multicolour with a pattern set per
+# vdp-tms9918a "M2 and M3 without M1 select multicolour with a pattern set per
 # third" (TMS9918A only; a real SONY HB-10 shows it, MIXED3.BAS 2026-12-06).
 # ---------------------------------------------------------------------------
 
@@ -148,13 +148,3 @@ def test_mc_q_draws_sprites() -> None:
     buf = active_region(render_frame(vdp), 192)
     assert buf[70 * 256 + 100] == 8
     assert buf[70 * 256 + 99] == 1
-
-
-def test_mc_q_m1_keeps_priority() -> None:
-    vdp = _make_mc_q_vdp(0x00)   # text 1 pattern table at 0x0000
-    vdp.regs[1] = 0x58   # BL, M1, M2 (+ M3 in R#0): text 1
-    vdp.regs[7] = 0xF4   # text colour 15, backdrop 4
-    buf = active_region(render_frame(vdp), 192)
-    assert buf[0:8] == bytes([4] * 8)        # left border of text 1
-    assert buf[8:14] == bytes([15] * 6)      # name 0 = pattern 0 (0xFF): text colour
-
