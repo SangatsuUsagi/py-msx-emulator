@@ -211,6 +211,7 @@ _S2_TR = 0x80  # transfer ready (CPU may send next byte)
 
 # Line-interrupt (horizontal scanline) bits
 _R0_IE1 = 0x10  # R#0 bit4: horizontal (line) interrupt enable
+_R0_IE2 = 0x20  # R#0 bit5: light-pen interrupt enable (a level on its own)
 _S1_FH = 0x01   # S#1 bit0: horizontal-scanline interrupt flag (line match)
 # S#1 bit 6 (LPS, light-pen switch input) reads 1 with no light pen or mouse
 # (real SONY HB-F1XD, STATHI.BAS 2026-11-25; openMSX reads 0). A read constant,
@@ -742,7 +743,12 @@ class V9938:
         f = bool(self.status & 0x80)
         ie1 = bool(self.regs[0] & _R0_IE1)
         fh = bool(self._status1 & _S1_FH)
-        return (ie0 and f) or (ie1 and fh)
+        # IE2 alone holds the interrupt with nothing connected: a real SONY
+        # HB-F1XD takes it again right after each handler while R#0 bit 5 is
+        # 1, whatever FL, LP or MS are, and S#0/S#1 reads do not clear it
+        # (S1LPIE.BAS, S1LPIE2.BAS, 2026-12-07). openMSX has no IE2 interrupt.
+        ie2 = bool(self.regs[0] & _R0_IE2)
+        return (ie0 and f) or (ie1 and fh) or ie2
 
     def update_irq(self) -> None:
         self.irq = self.irq_pending()
@@ -1233,7 +1239,7 @@ class V9938:
                 trace.record(TRACE_EVENT_VDP_MODE_REG, reg, value)
             if reg in _DISPLAY_REGS:
                 self._reg_write_log.append(_RegChange(self._log_line(), reg, value))
-            if reg <= 1:  # R#0 (IE1) / R#1 (IE0) affect the IRQ line
+            if reg <= 1:  # R#0 (IE1, IE2) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
             elif reg == 8 and value & _R8_LP:
                 self._status1 |= _S1_FL  # LP latches FL (_S1_FL)

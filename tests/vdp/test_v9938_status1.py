@@ -103,7 +103,54 @@ def test_irq_pending_true_both_sources() -> None:
 
 def test_irq_pending_false_no_flags() -> None:
     vdp = make_vdp()
+    assert not vdp.regs[0] & 0x20  # IE2 clear
     assert not vdp.irq_pending()
+
+
+def _write_reg(vdp: V9938, reg: int, value: int) -> None:
+    vdp.write_port(0x99, value)
+    vdp.write_port(0x99, 0x80 | reg)
+
+
+def test_ie2_asserts_irq_on_its_own() -> None:
+    """R#0 IE2 alone raises the interrupt (real HB-F1XD, S1LPIE.BAS, 2026-12-07)."""
+    vdp = make_vdp()
+    assert not vdp.irq_pending()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    assert vdp.irq_pending()
+    assert vdp.irq
+
+
+def test_status_reads_do_not_clear_ie2() -> None:
+    """S#0 and S#1 reads leave the IE2 interrupt asserted (real HB-F1XD,
+    S1LPIE2.BAS cases 2 and 3, 2026-12-07)."""
+    vdp = make_vdp()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    vdp.regs[15] = 0
+    vdp.read_port(0x99)
+    assert vdp.irq_pending()
+    vdp.regs[15] = 1
+    vdp.read_port(0x99)
+    assert vdp.irq_pending()
+    assert vdp.irq
+
+
+def test_clearing_ie2_deasserts_irq() -> None:
+    vdp = make_vdp()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    assert vdp.irq
+    _write_reg(vdp, 0, vdp.regs[0] & ~0x20 & 0xFF)
+    assert not vdp.irq
+    assert not vdp.irq_pending()
+
+
+def test_fl_raises_no_interrupt_without_ie2() -> None:
+    """LP sets FL but no interrupt without IE2 (real HB-F1XD, S1LPIE.BAS case 5)."""
+    vdp = make_vdp()
+    _write_reg(vdp, 8, vdp.regs[8] | 0x40)  # LP
+    assert vdp.peek_status_registers()[1] & 0x80  # FL
+    assert not vdp.irq_pending()
+    assert not vdp.irq
 
 
 def test_irq_deasserts_after_s0_read() -> None:
