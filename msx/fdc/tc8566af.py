@@ -192,8 +192,8 @@ class TC8566AF:
     Unlike the WD2793 (one externally-swapped ``.drive`` reference), the real
     chip's Control Register 0 addresses one of up to four drives it owns
     directly, and READ DATA/WRITE DATA/SEEK/RECALIBRATE/SENSE DEVICE STATUS
-    each carry their own target drive in their first parameter byte (DS1:DS0)
-    -- see openspec/specs/fdc-tc8566af/spec.md.
+    each carry their own target drive in their first parameter byte
+    (DS1:DS0).
     """
 
     drives: list[DiskDrive]

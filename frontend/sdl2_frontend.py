@@ -1227,7 +1227,7 @@ def run(
     )
 
     # Host input accumulates here and reaches the machine once per frame
-    # through step_frame (allium/core-frontend.allium InputHeldForFrame).
+    # through step_frame, held for the whole frame.
     frame_input = InputState()
     if rpc_server is not None:
         rpc_server.input_target = frame_input

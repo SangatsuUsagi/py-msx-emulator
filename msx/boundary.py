@@ -1,4 +1,4 @@
-"""Value types that cross the core boundary (allium/core-frontend.allium).
+"""Value types that cross the core boundary.
 
 Plain data only: the host and the frontend build these and hand them to the
 core, or receive them from it. No module here reads files or the host clock.
@@ -38,8 +38,7 @@ class VideoStandard(enum.IntEnum):
     def target_fps(self) -> int:
         """Real-time pacing target in frames per second, an integer: a
         round, host-vsync-friendly rate, not the exact field rate (NTSC
-        59.92 Hz / PAL 50.16 Hz) -- see openspec/specs/app-frame-timer/spec.md's
-        Purpose."""
+        59.92 Hz / PAL 50.16 Hz)."""
         if self is VideoStandard.NTSC:
             return 60
         if self is VideoStandard.PAL:
@@ -316,9 +315,7 @@ class FrameOutput:
     integers and bytes.
 
     `video_pixels` and `audio` are guaranteed only until the next step_frame,
-    reset or state load (allium/core-frontend.allium
-    FrameOutputValidUntilNextStep); a
-    frontend that keeps them longer copies them. Here they are fresh
+    reset or state load; a frontend that keeps them longer copies them. Here they are fresh
     immutable bytes, which satisfies that, but a native port may reuse its
     buffers.
     """

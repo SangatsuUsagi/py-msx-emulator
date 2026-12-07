@@ -79,7 +79,7 @@ class PPI:
     def _write_control(self, value: int) -> None:
         if value & 0x80:
             # Mode-set word: clears Port A (the slot register) and Port C,
-            # as a real HB-10 does (extras/HB-10/PPIMODE.BAS, 2026-12-02).
+            # as a real HB-10 does (PPIMODE.BAS, 2026-12-02).
             # The word is stored first, so the motor is driven under the
             # new Port C direction.
             self._control = value

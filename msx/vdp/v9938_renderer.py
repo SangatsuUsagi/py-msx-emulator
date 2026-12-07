@@ -43,6 +43,10 @@ _COLLISION_Y_OFFSET = 8
 # "No line yet" for the topmost overflow line and the first collision line
 # and x: above any line or x (at most 511), and fits a u16.
 _NO_LINE = 0xFFFF
+# TEXT1 name index bias: adding it moves the index (0-1059) down one 1 KB
+# block mod 4, so the index's bits 11:10 become 11 below 1024 (R#2 bits 1:0
+# pass the AND) and 00 for 1024-1059 (they clear).
+_TEXT1_INDEX_BIAS = 0xC00
 
 # Cache border-fill buffers per border pattern (see _border_pattern) so a band
 # prefill can slice-assign a memoryview instead of rebuilding the fill every
@@ -187,7 +191,8 @@ _TEXT6_BYTES: list[list[list[bytes]]] = [
 
 @dataclass(slots=True)
 class _RenderStatus:
-    """The chip status a render produces: S#0 (5S/9S, sprite index, C), the
+    """The chip status a render produces: S#0 C (5S and the sprite number
+    come from V9938.check_sprite_lines, not the render), the
     collision coordinates (S#3-S#6) and S#2 (EO). Seeded from the chip,
     updated by the frame's sprite passes (S#0, collision) and by
     _update_field_parity (S#2 EO), and written back to the chip only by
@@ -1035,8 +1040,7 @@ def _render_text(
     # address bits 11:10 are R#2 bits 1:0 below index 1024 (real HB-F1XD,
     # R#2 = 0x06 reads 0x1800, 2026-12-07) and 0 for indices 1024-1059, the
     # half row at LN=1 (real HB-F1XD wrap with R#2 = 0, 2026-10-05; openMSX
-    # gives the same addresses). Adding 0xC00 moves the index down one 1 KB
-    # block (mod 4) before the AND with the base mask.
+    # gives the same addresses), through _TEXT1_INDEX_BIAS.
     name_mask = ((regs[2] & 0x7F) << 10) | 0x3FF
     pat_base = (regs[4] & 0x3F) << 11
     # TEXT1: R#7 high nibble = text colour, low nibble = background. A text
@@ -1055,7 +1059,7 @@ def _render_text(
 
     for row in range(row_start, row_end):
         for col in range(40):
-            tile = vdp.vram[name_mask & ((row * 40 + col + 0xC00) | 0x1F000)]
+            tile = vdp.vram[name_mask & ((row * 40 + col + _TEXT1_INDEX_BIAS) | 0x1F000)]
             for py in range(8):
                 scan = row * 8 + py
                 if scan < y_start or scan >= ye:
@@ -1258,8 +1262,8 @@ def _render_sprites(
     # wise for the common single-segment case, where scan_hi already equals h.
     scan_hi = min(y_end if y_end is not None else h, h)
     line_count = [0] * scan_hi
-    # Two separate claim arrays (see allium/tms9918a.allium's RenderFrame
-    # for the base-class version of this split): sprite_painted tracks
+    # Two separate claim arrays (the TMS9918A renderer splits them the
+    # same way): sprite_painted tracks
     # z-order (only a pixel the VDP actually displays claims a pixel, so a
     # transparent higher-priority sprite does not block a lower-priority one
     # showing through); sprite_touched tracks coincidence.
@@ -1295,12 +1299,12 @@ def _render_sprites(
 
         # Scan only the sprite's visible band per constant-vscroll run, as
         # sprite mode 2 does -- see _sprite_scanlines. Per-sprite line order
-        # does not affect line_count / 5S / coincidence, and the runs
+        # does not affect line_count / coincidence, and the runs
         # partition the scanlines, so this matches a single-vscroll full
         # scan when there is no per-line schedule.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 4:  # V9938 sprite mode 1: 4 sprites per line
-                continue  # not drawn; 5S is first_sprite_overflow's
+                continue  # over the line limit: not drawn (5S: V9938.check_sprite_lines)
 
             line_count[line] += 1
 
@@ -1672,11 +1676,11 @@ def _render_sprites_mode2(
 
         # Scan only the sprite's visible band, per constant-vscroll run -- see
         # _sprite_scanlines. Per-sprite line order is immaterial to the
-        # accumulated line_count / 9S / cc0 / coincidence state, and the runs
+        # accumulated line_count / cc0 / coincidence state, and the runs
         # partition the scanlines, so this equals a full scan at one vscroll.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
             if line_count[line] >= 8:
-                continue  # not drawn; 5S is first_sprite_overflow's
+                continue  # over the line limit: not drawn (5S: V9938.check_sprite_lines)
 
             line_count[line] += 1
 

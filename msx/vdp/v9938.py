@@ -596,7 +596,8 @@ class V9938:
     _sprite_check_line: int = field(default=0, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
     # Scanlines per frame of the machine's video standard (262 NTSC, 313
-    # PAL), for the S#2 VR timing. Machine configuration, not saved state.
+    # PAL), for the S#2 VR timing and the S#0 read's line wrap. Machine
+    # configuration, not saved state.
     lines_per_frame: int = field(default=NTSC_LINES_PER_FRAME, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
     # True once hscan() ran for the current line; cleared by begin_scanline.
@@ -1214,7 +1215,7 @@ class V9938:
                 # else: second byte 0xC0-0xFF -- unlike an MSX1 VDP, the
                 # V9938 does not perform a register write for this pattern
                 # (openMSX VDP.cc; confirmed on real hardware, both MSX1
-                # and V99x8 -- see allium/v9938.allium's WriteControlPort).
+                # and V99x8).
                 # The latch is already cleared above; the address pointer
                 # is left untouched.
             else:
@@ -1244,7 +1245,7 @@ class V9938:
             if reg <= 1:  # R#0 (IE1, IE2) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
             elif reg == 8 and value & _R8_LP:
-                self._status1 |= _S1_FL  # LP latches FL (_S1_FL)
+                self._status1 |= _S1_FL  # held until an S#1 read with LP 0
             elif reg == 13:
                 self._restart_blink(value)
             elif reg == 14:
@@ -1555,8 +1556,8 @@ class V9938:
         self._status2 &= ~_S2_CE  # completion leaves TR alone (openMSX commandDone)
 
         # Commands are only defined in the bitmap modes (Handbook Sec. 6.2).
-        # Anywhere else a real HB-F1XD still writes one byte or dot per line
-        # for some commands (_dispatch_non_bitmap). Codes 1-3 are reserved
+        # Anywhere else every command still acts on a real HB-F1XD, one byte
+        # or dot per line (_dispatch_non_bitmap). Codes 1-3 are reserved
         # and behave as STOP, as does STOP itself.
         if cmd == _CMD_ABRT or cmd < _CMD_POINT:
             self._cmd_code = _CMD_ABRT

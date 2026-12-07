@@ -398,8 +398,7 @@ class VDP:
         VDPs use no latch for the address pointer itself: the first control
         byte also writes straight into its low 8 bits, and a register write
         (unlike on the V9938) also perturbs its high 6 bits from the second
-        byte -- both confirmed on real TMS9928A/TMS9929A hardware (see
-        allium/tms9918a.allium's WriteControlPort).
+        byte -- both confirmed on real TMS9928A/TMS9929A hardware.
         """
         value = value & 0xFF
         if port == 0x98:

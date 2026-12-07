@@ -121,10 +121,9 @@ _SRAM_SIZES: dict[str, int] = {
 }
 
 # The MSX2 secondary slot register selects each page's sub-slot via a 2-bit
-# field (openspec/specs/memory-slot-bus/spec.md's "Secondary slot register
-# field" Requirement: bits 7:6/5:4/3:2/1:0 select the sub-slot for pages
-# 3/2/1/0 respectively; the "Slot 3 sub-slot dispatch" Requirement extracts
-# it as `(sub_slot_reg >> (page * 2)) & 0x03`, matching msx/memory.py's own
+# field (bits 7:6/5:4/3:2/1:0 select the sub-slot for pages 3/2/1/0
+# respectively; the slot 3 sub-slot dispatch extracts it as
+# `(sub_slot_reg >> (page * 2)) & 0x03`, matching msx/memory.py's own
 # `& 0x03` masks). A 2-bit field can only ever hold 0-3 -- this is not a
 # bound the loader is free to pick independently of that register layout.
 _MAX_SUB_SLOT_INDEX = 3
@@ -480,9 +479,7 @@ def _parse_slot0(
 ) -> tuple[RomEntry | None, RomEntry | None, Slot0RamEntry | None]:
     """Extract main ROM (pages [0,1]), optional logo ROM (page [2]), and an
     optional flat RAM region (e.g. Sony HB-10's 16 KB page 3) from slot 0's
-    content list. RAM coexists with the ROM entries -- see
-    openspec/specs/memory-slot-bus/spec.md's "Slot 0 MAY host flat RAM at a
-    configured page" Requirement."""
+    content list. RAM coexists with the ROM entries."""
     main_rom: RomEntry | None = None
     logo_rom: RomEntry | None = None
     ram_entry: Slot0RamEntry | None = None
@@ -604,7 +601,6 @@ def _parse_slot3_msx2(slot3: Slot3Msx2Yaml, machine_id: str) -> _Slot3Msx2:
             0-_MAX_SUB_SLOT_INDEX, or if a mapper: standard sub-slot and a
             flat (non-mapper) RAM sub-slot are both declared -- these are
             mutually exclusive MSX2 slot 3 RAM strategies (see
-            allium/slots.allium's SlotThreeStrategyIsExclusive invariant and
             Memory.__post_init__'s corresponding construction-time check) --
             or if the flat RAM or the RAM mapper shares its sub-slot with
             the SUB ROM or the fdc.
