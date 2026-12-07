@@ -1086,7 +1086,7 @@ class Machine:
 
     def step_frame(self, frame_input: InputFrame, render_video: bool) -> FrameOutput:
         """Run one frame with `frame_input` held for the whole frame (the
-        core's per-frame API, allium/core-frontend.allium FrameStepping).
+        core's per-frame API).
 
         Applies the input (apply_input), feeds the frame's mouse motion to the
         attached mouse once, runs the frame, and returns its RGB24 video (when

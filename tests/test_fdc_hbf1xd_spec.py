@@ -1,4 +1,4 @@
-"""HB-F1XD connection-style obligations from allium/fdc-hbf1xd.allium.
+"""HB-F1XD connection-style obligations from fdc-hbf1xd.allium.
 
 Rule-by-rule coverage map (built by reading every test file under tests/
 that touches msx/fdc/interface.py, directly or through the debugger/RPC
@@ -277,7 +277,7 @@ def test_side_register_write_updates_every_drive_not_just_selected() -> None:
 
 
 def test_side_selected_before_switching_drives_still_applies_to_new_drive() -> None:
-    """Closes allium/fdc-hbf1xd.allium's WriteSideRegister open question
+    """Closes fdc-hbf1xd.allium's WriteSideRegister open question
     (see module docstring): side selected while drive A is connected must
     still land on drive B after switching, with no further side write."""
     controller = WD2793()

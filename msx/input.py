@@ -12,15 +12,14 @@ _JOY_LINES_MASK = 0x3F  # bits 0-5: up/down/left/right/trigger A/trigger B
 
 @dataclass(frozen=True)
 class InputFrame:
-    """One frame's input, the value the core takes (allium/core-frontend.allium
-    InputState), a flat record of integers and bytes: 11 active-low keyboard
-    matrix rows, the two merged 6-bit active-low joystick ports, this frame's
-    mouse motion in MSX counts and the mouse buttons as the bit flags
-    MOUSE_LEFT and MOUSE_RIGHT (msx/boundary.py). Immutable, so a caller
-    cannot change it after handing it over; the defaults are "nothing
-    pressed, no motion". The core masks the ports and buttons and clamps the
-    motion to 16 bits (machine-core "The core masks or clamps an input value
-    outside its range").
+    """One frame's input, the value the core takes: a flat record of integers
+    and bytes. It holds 11 active-low keyboard matrix rows, the two merged
+    6-bit active-low joystick ports, this frame's mouse motion in MSX counts
+    and the mouse buttons as the bit flags MOUSE_LEFT and MOUSE_RIGHT
+    (msx/boundary.py). Immutable, so a caller cannot change it after handing it
+    over; the defaults are "nothing pressed, no motion". The core masks the
+    ports and buttons and clamps the motion to 16 bits (machine-core "The core
+    masks or clamps an input value outside its range").
     """
 
     key_matrix: bytes = _RELEASED_MATRIX

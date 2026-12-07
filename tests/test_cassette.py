@@ -243,7 +243,7 @@ def test_a_mode_set_word_clears_bit_4_and_starts_the_motor() -> None:
 
 
 def test_a_mode_set_word_with_the_upper_half_as_input_keeps_the_motor() -> None:
-    # Real HB-10, extras/HB-10/PPIMODE.BAS part B steps 2 and 3: no relay click.
+    # Real HB-10, PPIMODE.BAS part B steps 2 and 3: no relay click.
     machine = _machine()
     ppi, deck = machine.ppi, machine.cassette
     assert ppi is not None and deck is not None

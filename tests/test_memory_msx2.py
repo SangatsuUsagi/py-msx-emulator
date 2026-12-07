@@ -110,14 +110,14 @@ def test_msx1_flat_ram_independent_of_ram_mapper() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Slot-3 RAM-strategy exclusivity (allium/slots.allium's
+# Slot-3 RAM-strategy exclusivity (slots.allium's
 # SlotThreeStrategyIsExclusive invariant on Memory), enforced by
 # Memory.__post_init__
 # ---------------------------------------------------------------------------
 
 def test_ram_mapper_and_flat_subslot_together_rejected() -> None:
     """ram_mapper and flat_ram_subslot are mutually exclusive slot-3 RAM
-    strategies (allium/slots.allium SlotThreeStrategyIsExclusive). Before
+    strategies (slots.allium SlotThreeStrategyIsExclusive). Before
     this was enforced, constructing both together silently made
     main_ram_range() report the wrong window -- now it is rejected at
     construction instead, closing the gap that
@@ -130,7 +130,7 @@ def test_ram_mapper_and_flat_subslot_together_rejected() -> None:
 
 def test_fdc_without_flat_subslot_rejected() -> None:
     """fdc requires a slot-3 RAM strategy (flat_ram_subslot or ram_mapper)
-    -- allium/slots.allium's Memory entity docs."""
+    -- slots.allium's Memory entity docs."""
     class _StubFdc:
         def read_mem(self, addr: int) -> int:
             return 0xFF

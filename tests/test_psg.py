@@ -287,7 +287,7 @@ def test_reg14_reads_input_state_when_other_port_selected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end with a real MouseDevice (allium/js_mouse.allium: MousePin8Written
+# End-to-end with a real MouseDevice (js_mouse.allium: MousePin8Written
 # and ReadPortAWithMouseSelected are this file's hook into a real device --
 # the tests above only exercise the forwarding with a _FakeMouse stub)
 # ---------------------------------------------------------------------------
@@ -322,7 +322,7 @@ def test_real_mouse_device_button_state_via_psg_port() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Reset (allium/psg.allium rule Reset)
+# Reset (psg.allium rule Reset)
 # ---------------------------------------------------------------------------
 
 def test_reset_restores_register_defaults() -> None:
@@ -346,7 +346,7 @@ def test_reset_clears_pending_events() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unaddressed ports (allium/psg.allium rule ReadUnaddressedPort)
+# Unaddressed ports (psg.allium rule ReadUnaddressedPort)
 # ---------------------------------------------------------------------------
 
 def test_unmapped_data_write_port_read_returns_ff() -> None:
@@ -357,7 +357,7 @@ def test_unmapped_data_write_port_read_returns_ff() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hardware constants (allium/psg.allium config block)
+# Hardware constants (psg.allium config block)
 # ---------------------------------------------------------------------------
 
 def test_psg_clock_constant() -> None:
@@ -370,7 +370,7 @@ def test_max_events_constant() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Register-value masking (allium/psg.allium invariant RegistersAreEightBit)
+# Register-value masking (psg.allium invariant RegistersAreEightBit)
 # ---------------------------------------------------------------------------
 
 def test_register_write_masks_out_of_range_value_to_eight_bits() -> None:

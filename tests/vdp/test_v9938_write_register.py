@@ -1,6 +1,6 @@
 """V9938._write_register: the one register store behind ports 0x99 and 0x9B.
 
-allium/v9938.allium WriteControlPort / WriteIndirectRegister: R#0-R#27 are
+v9938.allium WriteControlPort / WriteIndirectRegister: R#0-R#27 are
 stored ANDed with their implemented-bit mask (R#24-R#27, not V9938
 registers, as written), with the same side effects and logger value on both
 ports; R#32-R#46 go to the command engine; other numbers are ignored.

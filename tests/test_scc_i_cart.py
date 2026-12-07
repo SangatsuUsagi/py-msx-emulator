@@ -95,7 +95,7 @@ def test_plus_mode_scc_window_at_0xb800() -> None:
 
 
 def test_compatible_mode_scc_window_read_forwards_to_chip() -> None:
-    # allium/scci-cartridge.allium: rule-success.ForwardReadFromScc (Compatible
+    # scci-cartridge.allium: rule-success.ForwardReadFromScc (Compatible
     # window) -- writing directly to the carried chip must be visible through
     # the cartridge's own read(), not just via scc.read() directly.
     cart = _cart()
@@ -105,7 +105,7 @@ def test_compatible_mode_scc_window_read_forwards_to_chip() -> None:
 
 
 def test_plus_mode_scc_window_read_forwards_to_chip() -> None:
-    # allium/scci-cartridge.allium: rule-success.ForwardReadFromScc (Plus
+    # scci-cartridge.allium: rule-success.ForwardReadFromScc (Plus
     # window).
     cart = _cart()
     cart.write(0xBFFE, 0x20)  # Plus mode
@@ -115,7 +115,7 @@ def test_plus_mode_scc_window_read_forwards_to_chip() -> None:
 
 
 def test_write_at_mode_register_address_wins_over_active_plus_scc_window() -> None:
-    # allium/scci-cartridge.allium: ForwardWriteToScc's mode-register-address
+    # scci-cartridge.allium: ForwardWriteToScc's mode-register-address
     # exclusion. 0xBFFE/0xBFFF fall inside the active Plus SCC window
     # (0xB800-0xBFFF), but the mode register write is checked FIRST and
     # consumes the write -- it must never reach the SCC chip.
@@ -159,7 +159,7 @@ def test_ram_write_region_overrides_bank_register_zone() -> None:
 
 
 def test_ram_write_region_intercepts_writes_to_an_active_scc_window() -> None:
-    # allium/scci-cartridge.allium: rule-failure.ForwardWriteToScc via the
+    # scci-cartridge.allium: rule-failure.ForwardWriteToScc via the
     # ram_segment guard -- distinct from the bank-register-zone case covered
     # by test_ram_write_region_overrides_bank_register_zone. Window 3's
     # ram_segment can only become true via the global bit 0x10 (no individual
@@ -181,7 +181,7 @@ def test_ram_write_region_intercepts_writes_to_an_active_scc_window() -> None:
 
 
 def test_window1_ram_write_bit_independent_of_window0_and_2() -> None:
-    # allium/scci-cartridge.allium: config-default.ram_bit_1, previously only
+    # scci-cartridge.allium: config-default.ram_bit_1, previously only
     # exercised jointly with other bits (all_windows) or not at all in
     # isolation -- window 0's bit (ram_bit_0) has its own dedicated test
     # (test_ram_write_region_overrides_bank_register_zone); this is window 1's.

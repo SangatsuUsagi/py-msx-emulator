@@ -99,10 +99,8 @@ if TYPE_CHECKING:
 #   (V9938.snapshot_state()/restore_state()); None for MSX1. No other field
 #   changed.
 # Version 15: slot0_ram: bytearray | None added (the optional flat RAM
-#   region in primary slot 0, e.g. Sony HB-10's 16 KB page 3 -- see
-#   openspec/specs/memory-slot-bus's "Slot 0 MAY host flat RAM at a
-#   configured page" Requirement). None unless machine.memory.slot0_ram is
-#   configured.
+#   region in primary slot 0, e.g. Sony HB-10's 16 KB page 3). None
+#   unless machine.memory.slot0_ram is configured.
 # Version 16: rtc_state and mouse_state added (the RTC's start time,
 #   elapsed emulated cycles and register blocks; the mouse's scan state),
 #   each None when the machine has no RTC / no attached mouse. See
@@ -242,9 +240,7 @@ class MemorySnapshot:
     ram: bytearray
     primary_slot_register: int
     # Optional flat RAM region in primary slot 0 (e.g. Sony HB-10's 16 KB
-    # page 3), None unless machine.memory.slot0_ram is configured. See
-    # openspec/specs/memory-slot-bus's "Slot 0 MAY host flat RAM at a
-    # configured page" Requirement.
+    # page 3), None unless machine.memory.slot0_ram is configured.
     slot0_ram: bytearray | None
     # MSX2 only; None for MSX1 and for an MSX2 machine without a RAM mapper.
     ram_mapper: RamMapperSnapshot | None

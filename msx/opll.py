@@ -874,7 +874,7 @@ class Opll:
                 # The Hi-Hat and Tom-tom modulators take the sustain bit of
                 # 0x27/0x28 also when it was written before the rhythm mode:
                 # a real YM2413 releases them at rate 5 then (SONY HB-F1XD +
-                # FM-PAC, extras/HB-F1XD/OPLLSUS.BAS, 2026-12-06), as
+                # FM-PAC, OPLLSUS.BAS, 2026-12-06), as
                 # openMSX's YM2413NukeYKT core reads the stored bit at
                 # release. emu2413 copies the bit only on a register write.
                 self._set_sus_flag(7, (self._reg[0x27] >> 5) & 1)

@@ -92,7 +92,7 @@ def test_subslot_ffff_no_intercept_when_page3_not_slot3() -> None:
 
 
 def test_subslot_read_ffff_no_intercept_when_page3_not_slot3() -> None:
-    # Read-side counterpart of the write test above (allium/slots.allium's
+    # Read-side counterpart of the write test above (slots.allium's
     # ReadByte/ReadSecondarySlotRegister share the same "page3 is slot3"
     # requires clause as WriteByte/WriteSecondarySlotRegister).
     mem = _make_memory(slot_register=0x44)  # page3=slot1 -> cartridge (empty FlatMapper)
@@ -106,7 +106,7 @@ def test_subslot_ffff_no_intercept_when_disabled() -> None:
     # sub_slot_enabled=False (MSX1): the 0xFFFF intercept never fires
     # regardless of slot_register, even when page3 = slot3 -- both requires
     # clauses on WriteSecondarySlotRegister/ReadSecondarySlotRegister must
-    # hold (allium/slots.allium). Falls through to slot 3's normal dispatch,
+    # hold (slots.allium). Falls through to slot 3's normal dispatch,
     # here MSX1 flat RAM (no ram_mapper set).
     mem = Memory(
         rom=bytes(0x8000), ram=bytearray(32768), mapper1=FlatMapper(None),
@@ -248,7 +248,7 @@ def test_slot2_unassigned_subslot_write_ignored() -> None:
 
 def test_slot2_subslots_2_and_3_dispatch_to_their_own_mapper() -> None:
     """Sub-slots 0/1 are exercised by the tests above; this closes the same
-    coverage for sub-slots 2 and 3 (allium/slots.allium's
+    coverage for sub-slots 2 and 3 (slots.allium's
     cartridge_slot2_subslot2/cartridge_slot2_subslot3 entity-optional
     obligations)."""
     cart2 = FlatMapper(bytes([0x33] * 0x2000))

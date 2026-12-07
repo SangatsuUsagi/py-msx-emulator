@@ -312,7 +312,7 @@ def test_clarinet_pitch_is_accurate() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium: WriteAddress / WriteData -- the two-step latch
+# ym2413-core.allium: WriteAddress / WriteData -- the two-step latch
 # protocol itself, the register-mirror fold, and the >=0x40 no-op. The tests
 # above all drive registers via write_reg (a latch-bypassing convenience --
 # see the spec's Excludes); these confirm the latch path itself, which
@@ -370,16 +370,16 @@ def test_register_writes_only_affect_their_own_target() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium config: fixed rate/level constants used by the
+# ym2413-core.allium config: fixed rate/level constants used by the
 # envelope generator (damper_rate, sustain_release_rate,
 # percussive_key_off_rate, envelope_mute_level) and the chip clock.
 # ---------------------------------------------------------------------------
 
 def test_register_write_masks_out_of_range_value_to_eight_bits() -> None:
-    # allium/ym2413-core.allium invariants ChannelFieldsBounded /
+    # ym2413-core.allium invariants ChannelFieldsBounded /
     # UserTonePatchFieldsBounded: every decoded field derives from a byte
     # nibble/bit extraction, so it can never leave its declared range
-    # regardless of what's written -- mirrors allium/psg.allium's own
+    # regardless of what's written -- mirrors psg.allium's own
     # register-masking regression test.
     o = Opll()
     o.write_reg(0x30, 0x1FF)  # out-of-range int; write_reg masks with & 0xFF
@@ -398,7 +398,7 @@ def test_envelope_and_clock_constants_match_spec() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium ProgramUserTonePatch: register 0x03's waveform
+# ym2413-core.allium ProgramUserTonePatch: register 0x03's waveform
 # select and modulator feedback, which the existing user-tone test above
 # leaves at their all-zero defaults and never differentiates.
 # ---------------------------------------------------------------------------
@@ -448,7 +448,7 @@ def test_user_tone_feedback_changes_output() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium: sustained_tone vs. percussive envelope shape
+# ym2413-core.allium: sustained_tone vs. percussive envelope shape
 # (ProgramUserTonePatch's EG-TYP), the channel sustain ("damper") option
 # slowing Release (SetPitchBlockKeyOnSustain), and the modulator's envelope
 # freezing rather than releasing on key-off (KeyOff).
@@ -522,7 +522,7 @@ def test_modulator_envelope_does_not_release_on_key_off() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium: noise LFSR is 24-bit (taps at bits 23 and 9),
+# ym2413-core.allium: noise LFSR is 24-bit (taps at bits 23 and 9),
 # advanced 18 times per native tick (14+2+2 across _update_output's three
 # _update_noise calls) -- not the PSG's 17-bit/1-shift shape. Regression
 # guard for the allium width/rate fix.

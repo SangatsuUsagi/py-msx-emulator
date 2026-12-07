@@ -988,7 +988,7 @@ def test_parse_slot0_last_match_wins_for_each_role() -> None:
 # ---------------------------------------------------------------------------
 # Slot 0 flat RAM (e.g. Sony HB-10: 32 KB main ROM in pages 0-1, 16 KB RAM in
 # page 3) -- coexists with the ROM content items above; see
-# openspec/specs/memory-slot-bus/spec.md's "Slot 0 MAY host flat RAM at a
+# the memory-slot-bus spec's "Slot 0 MAY host flat RAM at a
 # configured page" Requirement.
 # ---------------------------------------------------------------------------
 
@@ -1044,7 +1044,7 @@ def test_parse_slot0_duplicate_ram_entry_raises() -> None:
 
 # ---------------------------------------------------------------------------
 # Flat (non-mapper) RAM sub-slot resolution: last declared sub-slot wins
-# (allium/slots.allium 1.1 — unlike SUB ROM/FDC, which are first-match-wins
+# (slots.allium 1.1 — unlike SUB ROM/FDC, which are first-match-wins
 # via an `if result.X is None` guard, flat_ram_subslot is assigned
 # unconditionally on every `type: ram` sub-slot, msx/machine_loader.py:710-712)
 # ---------------------------------------------------------------------------

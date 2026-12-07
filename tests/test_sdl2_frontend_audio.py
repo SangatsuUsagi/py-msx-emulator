@@ -7,7 +7,7 @@ through _run_frame in tests/test_sdl2_frontend_hotkeys.py.
 from frontend.sdl2_frontend import _init_sdl
 from msx.boundary import AUDIO_SAMPLE_RATE
 
-# --- allium/frontend.allium: OpenAudioDevice --------------------------------
+# --- frontend.allium: OpenAudioDevice --------------------------------
 # `_init_sdl` implements both CreateHostDisplay (texture/window creation) and
 # OpenAudioDevice (device open + no-device fallback); the display half is
 # covered by test_sdl2_frontend_display.py. This covers the audio half using

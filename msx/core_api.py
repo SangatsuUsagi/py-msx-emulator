@@ -65,7 +65,7 @@ over a native core copies the core's buffer, whose life the header states
 
 Construction. msx.machine_loader.create_machine builds the machine and
 reports every rejected configuration as a status, a device size and an
-RTC start time included (allium/core-frontend.allium).
+RTC start time included.
 msx.machine_loader.release_machine is its pair, the host's last use of the
 machine.
 """

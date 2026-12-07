@@ -79,7 +79,7 @@ def test_named_key_injection_via_set_key_state() -> None:
     assert st.matrix[7] & (1 << 7) == 0
 
 
-# --- allium/ppi.allium: rows 9-10 are the numeric keypad -- no host key binds
+# --- ppi.allium: rows 9-10 are the numeric keypad -- no host key binds
 # to them (see the "Rows 9 and 10" open question), so SetKeyState is the only
 # way to assert/release those matrix cells.
 

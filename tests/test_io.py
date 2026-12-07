@@ -121,7 +121,7 @@ def test_write_only_registration_does_not_affect_read_dispatch() -> None:
 
 
 def test_io_bus_wired_to_z80_dispatches_in_and_out() -> None:
-    # openspec/specs/io-bus/spec.md's "IOBus assigned to Z80" scenario:
+    # the io-bus spec's "IOBus assigned to Z80" scenario:
     # cpu.read_port/write_port assigned to a real IOBus's own methods, and a
     # real Z80 IN/OUT instruction dispatches through to a registered handler.
     bus = IOBus()

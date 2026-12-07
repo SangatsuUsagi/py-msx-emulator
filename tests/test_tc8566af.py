@@ -1,6 +1,6 @@
 """Tests for the TC8566AF controller (functional model).
 
-Tests for the Scenarios in openspec/specs/fdc-tc8566af/spec.md.
+Tests for the Scenarios in the fdc-tc8566af spec.
 """
 from __future__ import annotations
 

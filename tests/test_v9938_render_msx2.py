@@ -56,7 +56,7 @@ def _set_screen4(vdp: V9938) -> None:
     Real V9938 hardware renders GRAPHIC3 pixel-identically to GRAPHIC2 (same
     name/pattern/colour table layout) -- only the sprite mode differs (mode 2
     instead of mode 1). This is not a fallback or an approximation; it is the
-    hardware's actual behaviour (allium/v9938.allium's `graphic3` screen_mode
+    hardware's actual behaviour (v9938.allium's `graphic3` screen_mode
     branch)."""
     _enable(vdp)
     vdp.regs[0] = 0x04  # M4=bit2 only

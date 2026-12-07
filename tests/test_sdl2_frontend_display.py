@@ -1,6 +1,6 @@
 """Tests for the SDL2 frontend's display/texture management.
 
-Covers allium/frontend.allium's Part 2 (display) rules: CreateHostDisplay,
+Covers frontend.allium's Part 2 (display) rules: CreateHostDisplay,
 ResizeDisplayForFrameWidth, DisplayedSizeCapsWideTextures and
 UploadFrameToTexture. Uses a minimal fake `sdl2` module (same technique as
 test_sdl2_frontend_hotkeys.py's `_FakeSDL`) so `_resize_texture_if_needed`
@@ -16,7 +16,7 @@ from frontend.sdl2_frontend import (
     _upload_to_texture,
 )
 
-# --- allium/frontend.allium: config.output_height / config.base_width -----
+# --- frontend.allium: config.output_height / config.base_width -----
 # The two constants CreateHostDisplay's rule pins as the fixed starting
 # geometry (Part 2's "output_height is already constant across every VDP
 # screen mode" design rationale).
@@ -58,7 +58,7 @@ class _FakeResizeSDL:
         return b"fake create-texture failure"
 
 
-# --- allium/frontend.allium: ResizeDisplayForFrameWidth --------------------
+# --- frontend.allium: ResizeDisplayForFrameWidth --------------------
 
 def test_same_width_frame_does_not_recreate_texture() -> None:
     sdl = _FakeResizeSDL()
@@ -117,7 +117,7 @@ def test_texture_create_failure_reports_not_running() -> None:
     assert running is False
 
 
-# --- allium/frontend.allium: DisplayedSizeCapsWideTextures -----------------
+# --- frontend.allium: DisplayedSizeCapsWideTextures -----------------
 
 def test_wide_texture_window_size_capped_at_base_width_times_scale() -> None:
     # A 512-wide SCREEN 6/7 texture must display at 256*scale, not 512*scale
@@ -147,7 +147,7 @@ def test_normal_width_texture_window_size_uses_its_own_width_times_scale() -> No
     assert sdl.window_sizes == [(_SCREEN_WIDTH * scale, _SCREEN_HEIGHT * scale)]
 
 
-# --- allium/frontend.allium: UploadFrameToTexture ---------------------------
+# --- frontend.allium: UploadFrameToTexture ---------------------------
 
 class _FakeUploadSDL:
     """Fake SDL_LockTexture/SDL_UnlockTexture writing into a real ctypes buffer.
@@ -207,7 +207,7 @@ def test_upload_padded_pitch_copies_row_by_row() -> None:
 
 
 def test_resize_then_upload_chain_matches_run_loop_order() -> None:
-    # allium/frontend.allium's UploadFrameToTexture requires rgb_width =
+    # frontend.allium's UploadFrameToTexture requires rgb_width =
     # display.texture_width -- exactly the postcondition
     # ResizeDisplayForFrameWidth establishes. Chain the two calls the same
     # way frontend/sdl2_frontend.py's run() loop does.

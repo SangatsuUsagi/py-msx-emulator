@@ -110,7 +110,7 @@ def _render(vdp: VDP, skip_render: bool) -> tuple[bytearray, int]:
     # has no M4 on this chip (TI data manual §2.2.1). M1=1: Text (SCREEN 0).
     # M3=1: Graphic 2 (SCREEN 2). M2=1: Multicolor (SCREEN 3). All clear:
     # Graphic 1 (SCREEN 1). The mixes, as a real SONY HB-10 shows them
-    # (extras/HB-10/MIXED3.BAS, MIXED4.BAS) and openMSX draws them on TMS
+    # (MIXED3.BAS, MIXED4.BAS) and openMSX draws them on TMS
     # VDPs: M2+M3 multicolour per third, M1+M3 text per third, M1+M2 (with or
     # without M3) fixed stripes. No M1 mode draws sprites.
     m1 = (r1 >> 4) & 1
@@ -269,7 +269,7 @@ def _render_text_per_third(vdp: VDP, buf: bytearray) -> None:
     """M1 + M3: text 1 whose pattern number is the name byte plus 256 per
     screen third, with the pattern address masked as in graphic 2 (R#4 bit 2
     the 8 KB half, bits 1-0 keep or merge the thirds). A real SONY HB-10
-    shows this (extras/HB-10/MIXED4.BAS step 4, 2026-12-07), as openMSX's
+    shows this (MIXED4.BAS step 4, 2026-12-07), as openMSX's
     TEXT1Q mode does (TMS VDPs only)."""
     name_base = (vdp.regs[2] & 0x0F) << 10
     pat_base = (vdp.regs[4] & 0x04) << 11
@@ -295,8 +295,8 @@ def _render_text_per_third(vdp: VDP, buf: bytearray) -> None:
 def _render_fixed_stripes(vdp: VDP, buf: bytearray) -> None:
     """M1 + M2 (M3 either): every line is 8 background dots, 40 cells of 4
     text-colour and 2 background dots, then 8 background dots; VRAM is not
-    read. A real SONY HB-10 shows this (extras/HB-10/MIXED4.BAS steps 6 and
-    7, 2026-12-07), as openMSX's renderBogus does (TMS VDPs only)."""
+    read. A real SONY HB-10 shows this (MIXED4.BAS steps 6 and 7,
+    2026-12-07), as openMSX's renderBogus does (TMS VDPs only)."""
     bg = vdp.regs[7] & 0x0F
     fg = _color((vdp.regs[7] >> 4) & 0x0F, bg)
     line = bytes([bg]) * 8 + bytes([fg, fg, fg, fg, bg, bg]) * 40 + bytes([bg]) * 8
@@ -335,7 +335,7 @@ def _render_mc_per_third(vdp: VDP, buf: bytearray) -> None:
     """M2 + M3: multicolour whose pattern number is the name byte plus 256 per
     screen third, with the pattern address masked as in graphic 2 (R#4 bit 2
     the 8 KB half, bits 1-0 keep or merge the thirds). A real SONY HB-10
-    shows this (extras/HB-10/MIXED3.BAS, 2026-12-06), as openMSX's MULTIQ
+    shows this (MIXED3.BAS, 2026-12-06), as openMSX's MULTIQ
     mode does (TMS VDPs only)."""
     name_base = (vdp.regs[2] & 0x0F) << 10
     pat_base = (vdp.regs[4] & 0x04) << 11
@@ -370,7 +370,7 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
 
     5S and its number are written only while F and 5S are both clear (TI
     data manual Sec. 2.3.3; openMSX SpriteChecker; real SONY HB-10,
-    extras/HB-10/SPR5S.BAS). While 5S stays clear, bits 4:0 hold the index
+    SPR5S.BAS). While 5S stays clear, bits 4:0 hold the index
     where the scan stopped (the terminator, or 32), limited to 31. F here is
     the value before this frame's vblank: Machine.run_frame renders before
     VDP.begin_vblank() sets it."""

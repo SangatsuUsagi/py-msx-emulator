@@ -212,8 +212,7 @@ _COMMON_MATRIX: dict[int, tuple[int, int]] = {
 
 # International layout: '=' [ ] ' ` occupy row-1/row-2 cells; apostrophe is a
 # dedicated key (JIS has none — there it is Shift+7). Row 2 bit 5 (the
-# International DEAD/£/accent-composer key, per allium/ppi.allium's
-# Deferred Specifications) is left unmapped: it has no single corresponding ASCII
+# International DEAD/£/accent-composer key) is left unmapped: it has no single corresponding ASCII
 # character on any host layout, unlike every other cell here, so there is
 # no SDL keycode to bind it to.
 #

@@ -1,10 +1,10 @@
 /*
  * msx_core.h -- the C form of the py-msx-emulator core API.
  *
- * This header is the contract a native core implements and a host calls
- * (openspec/specs/machine-c-abi, allium/core-frontend.allium). It mirrors
- * msx/core_api.py's CoreApi: one msx_core_<member> function per member, with
- * the member's name, and msx/boundary.py's records and constants.
+ * This header is the contract a native core implements and a host calls.
+ * It mirrors msx/core_api.py's CoreApi: one msx_core_<member> function per
+ * member, with the member's name, and msx/boundary.py's records and
+ * constants.
  * tests/test_core_c_header.py keeps the names and the constants equal to the
  * Python boundary.
  *

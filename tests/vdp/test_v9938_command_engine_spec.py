@@ -1,4 +1,4 @@
-"""V9938 command-engine obligations from allium/v9938_command_engine.allium.
+"""V9938 command-engine obligations from v9938_command_engine.allium.
 
 Complements tests/vdp/test_v9938_commands.py, which already covers most of the
 spec's rules (dispatch, STOP, PSET/POINT, SRCH, LINE, LMMV/LMMM/HMMV/HMMM/YMMM,

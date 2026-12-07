@@ -131,7 +131,7 @@ def test_text_no_sprites_rendered(flavor: RendererFlavor) -> None:
 # ---------------------------------------------------------------------------
 # vdp-tms9918a "M1 and M3 together select text with a pattern set per third"
 # and "M1 and M2 together draw fixed stripes" (TMS9918A only; a real SONY
-# HB-10 shows both, extras/HB-10/MIXED4.BAS steps 4, 6 and 7, 2026-12-07).
+# HB-10 shows both, MIXED4.BAS steps 4, 6 and 7, 2026-12-07).
 # ---------------------------------------------------------------------------
 
 def _make_mixed_vdp(r0: int, r1: int, r4: int = 0x03) -> VDP:

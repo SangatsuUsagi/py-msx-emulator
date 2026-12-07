@@ -306,7 +306,7 @@ def test_ascii8_read_outside_window_is_open_bus_regardless_of_bank_state() -> No
 
 
 def test_ascii8_banks_list_has_four_entries() -> None:
-    # allium/ascii_mappers.allium invariant Ascii8BanksCountIsFour: one
+    # ascii_mappers.allium invariant Ascii8BanksCountIsFour: one
     # bank register per window, for the entity's whole lifetime.
     rom = _rom_8k_pages(8)
     m = Ascii8Mapper(rom)
@@ -410,7 +410,7 @@ def test_ascii16_read_above_window_is_open_bus_not_a_mirror() -> None:
 
 
 def test_ascii16_banks_list_has_two_entries() -> None:
-    # allium/ascii_mappers.allium invariant Ascii16BanksCountIsTwo: one
+    # ascii_mappers.allium invariant Ascii16BanksCountIsTwo: one
     # bank register per window, for the entity's whole lifetime.
     rom = _rom_16k_pages(4)
     m = Ascii16Mapper(rom)

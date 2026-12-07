@@ -1,5 +1,5 @@
 """KonamiCartridge / KonamiSccCartridge / MajutsushiCartridge obligations
-from allium/konami-mapper.allium.
+from konami-mapper.allium.
 
 History: this file originally covered only Step 2's ground-truth-confirmed
 match facets for KonamiCartridge and KonamiSccCartridge, deliberately
@@ -45,7 +45,7 @@ Already covered, no new test added for these facets:
     -- test_scc_read_routed_when_scc_mode,
     test_rom_read_when_scc_mode_false, and the four
     test_scc_*_forward_only_applies_within_9800_9fff tests (this facet
-    belongs to allium/scc.allium's ForwardReadToScc/ForwardWriteToScc, not
+    belongs to scc.allium's ForwardReadToScc/ForwardWriteToScc, not
     to this file, but the ROM-fallback branch KonamiSccReadByte owns is
     exercised by the same tests).
   - KonamiWindowZeroIsFixed -- test_konami_window_0_is_fixed (base address
