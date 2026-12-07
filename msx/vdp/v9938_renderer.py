@@ -1031,11 +1031,12 @@ def _render_g2(
 def _render_text(
     vdp: "V9938", regs: list[int], buf: bytearray, y_start: int = 0, y_end: int | None = None
 ) -> None:
-    # TEXT1 uses the same full-width R#2/R#4 bases (see _render_g1), but at
-    # LN=1 its 26.5 rows of 40 reach name index 1059: index bits 11:10 are
-    # ANDed with R#2 bits 1:0, so with those clear index 1024 wraps to the
-    # table start (real HB-F1XD, 2026-10-05; openMSX VDP::updateNameBase
-    # masks the text-mode index the same way).
+    # TEXT1 uses the same full-width R#2/R#4 bases (see _render_g1). Name
+    # address bits 11:10 are R#2 bits 1:0 below index 1024 (real HB-F1XD,
+    # R#2 = 0x06 reads 0x1800, 2026-12-07) and 0 for indices 1024-1059, the
+    # half row at LN=1 (real HB-F1XD wrap with R#2 = 0, 2026-10-05; openMSX
+    # gives the same addresses). Adding 0xC00 moves the index down one 1 KB
+    # block (mod 4) before the AND with the base mask.
     name_mask = ((regs[2] & 0x7F) << 10) | 0x3FF
     pat_base = (regs[4] & 0x3F) << 11
     # TEXT1: R#7 high nibble = text colour, low nibble = background. A text
@@ -1054,7 +1055,7 @@ def _render_text(
 
     for row in range(row_start, row_end):
         for col in range(40):
-            tile = vdp.vram[name_mask & ((row * 40 + col) | 0x1F000)]
+            tile = vdp.vram[name_mask & ((row * 40 + col + 0xC00) | 0x1F000)]
             for py in range(8):
                 scan = row * 8 + py
                 if scan < y_start or scan >= ye:
