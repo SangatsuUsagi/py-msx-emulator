@@ -804,8 +804,10 @@ def test_lmmv_ce_duration_is_pixel_unit() -> None:
     hmmv = _make_vdp()
     _dispatch_cmd(hmmv, cmd_code=0xC, dx=0, dy=0, nx=8, ny=2, clr=0x01)
     kind = lmmv._line_kind
-    assert lmmv._cmd_remaining == 8 * 2 * _LMMV_COST16[kind] // 16         # nx*ny dots
-    assert hmmv._cmd_remaining == (8 // 2) * 2 * _HMMV_COST16[kind] // 16  # (nx/ppb)*ny bytes
+    unit16, line16 = _LMMV_COST16[kind]
+    assert lmmv._cmd_remaining == 2 * (8 * unit16 + line16) // 16         # nx dots per line
+    unit16, line16 = _HMMV_COST16[kind]
+    assert hmmv._cmd_remaining == 2 * ((8 // 2) * unit16 + line16) // 16  # nx/ppb bytes per line
 
 
 def test_lmmm_ce_clears_after_full_tick() -> None:
