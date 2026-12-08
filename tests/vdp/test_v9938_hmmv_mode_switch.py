@@ -201,3 +201,27 @@ def test_a_save_state_keeps_the_switch() -> None:
     _write_reg(loaded, 0, _G4)
     _finish(loaded)
     assert _written(loaded) == _SWITCH_BACK_BYTES
+
+
+def test_switches_with_no_byte_written_between_them_add_no_segment() -> None:
+    # Repeated switches at one point keep one segment per run of bytes (each
+    # rounded-up rescale can move the byte reached back by one).
+    vdp = _make_vdp()
+    _hmmv(vdp, 0, 300, 256, 40, _CLR)
+    _tick_to(vdp, 5120, 31, 1, 1)
+    for _ in range(10):
+        _write_reg(vdp, 0, _G1)
+        _write_reg(vdp, 0, _G4)
+    _write_reg(vdp, 0, _G1)
+    assert len(vdp._hmmv_seg_start) == 2
+    assert vdp._hmmv_seg_rule == [0, 1]
+
+
+def test_a_switch_back_before_a_byte_merges_the_segments() -> None:
+    vdp = _make_vdp()
+    _hmmv(vdp, 0, 300, 256, 40, _CLR)
+    _tick_to(vdp, 5120, 31, 1, 1)
+    _write_reg(vdp, 0, _G1)
+    _write_reg(vdp, 0, _G4)
+    assert vdp._hmmv_seg_start == [0]
+    assert vdp._hmmv_seg_rule == [0]
