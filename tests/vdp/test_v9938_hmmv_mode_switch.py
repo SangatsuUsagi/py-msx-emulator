@@ -159,6 +159,22 @@ def test_text_modes_slow_the_command_more() -> None:
     assert vdp._status2 & _CE == 0
 
 
+def test_m1_with_m2_takes_the_character_mode_time() -> None:
+    # Not measured: the dispatch timing's rule (M1 is a text mode only with
+    # M2 clear).
+    vdp = _make_vdp()
+    _hmmv(vdp, 0, 0, 256, 100, _CLR)
+    vdp.tick(1000)
+    left = vdp._cmd_remaining
+    _write_reg(vdp, 1, _R1_BASE | _M1 | _M2)
+    _write_reg(vdp, 0, _G1)
+    slow = (left * 41 + 19) // 20
+    vdp.tick(slow - 1)
+    assert vdp._status2 & _CE
+    vdp.tick(1)
+    assert vdp._status2 & _CE == 0
+
+
 def test_back_in_a_bitmap_mode_the_normal_time_returns() -> None:
     vdp = _make_vdp()
     _hmmv(vdp, 0, 0, 256, 100, _CLR)
