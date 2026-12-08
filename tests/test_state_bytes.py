@@ -208,10 +208,10 @@ def test_an_msx1_machine_without_extras() -> None:
     assert set(decoded) == {
         "format_version", "machine_type", "machine_config_sha256", "cpu", "memory", "slots",
         "vdp", "psg", "ppi", "scc", "fdc", "rtc", "mouse", "printer", "mapper_latch",
-        "tape",
+        "s1985", "tape",
     }
     assert isinstance(decoded["ppi"], dict)
-    for key in ("scc", "fdc", "rtc", "mouse", "printer", "mapper_latch", "tape"):
+    for key in ("scc", "fdc", "rtc", "mouse", "printer", "mapper_latch", "s1985", "tape"):
         assert decoded[key] is None
     assert decoded["vdp"]["v9938"] is None
     assert decoded["memory"]["ram_mapper"] is None

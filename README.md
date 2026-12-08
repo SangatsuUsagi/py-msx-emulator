@@ -10,7 +10,7 @@ A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and dri
 
 Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. See [Spec-driven architecture](#spec-driven-architecture) for details. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
-The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.9, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
+The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.10, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
 The emulator needs BIOS ROMs, which the repository does not include. The free [C-BIOS](https://cbios.sourceforge.net/) works for the generic machines. [QUICK_START.md](QUICK_START.md) explains the setup.
 
@@ -237,6 +237,13 @@ A real-time clock at ports 0xB4-0xB5. On a real machine the battery keeps every 
 - Register persistence: `saves/sram/rtc_<machine_id>.sram` (52 bytes), one file per machine. Real hardware has one physical RTC and battery per machine, unlike cartridge SRAM. The emulator loads the file on start and saves it on exit if it changed.
 - Clock: starts at the host's local time when the emulator creates the machine, then advances with emulated time only. The saved clock digits are not used, because the emulator does not run the clock while the machine is off. The MSX can set the clock. The emulation is thus the same on every run with the same input. The clock runs at the emulated speed: fast under fast-forward, stopped while paused.
 - Known limitations: there is no alarm or timer output.
+
+### S1985 switched I/O
+
+The S1985 MSX-ENGINE of the HB-F1XD answers on ports 0x40-0x47 when port 0x40 selects ID 0xFE. It has a 16-byte backup RAM (address on 0x41, data on 0x42) and a colour/pattern register pair (0x46, 0x47). The emulator models it on hb_f1xd, hb_f1xd_256k and fs_a1f. The register values, the 0x8B reads of the unused ports and what a reset keeps match a real HB-F1XD. The FS-A1F device follows public technical documentation and is not verified on real hardware.
+
+- Implementation: `msx/s1985.py`
+- RAM persistence: `saves/sram/s1985_<machine_id>.sram` (16 bytes), one file per machine. The emulator loads the file on start and saves it on exit if it changed.
 
 ### Cartridge mappers
 

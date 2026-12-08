@@ -119,6 +119,23 @@
           "type": "null"
         }
       ]
+    },
+    "s1985": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 21,
+          "maxItems": 21
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -134,6 +151,7 @@
     "printer",
     "psg",
     "rtc",
+    "s1985",
     "scc",
     "slots",
     "tape",

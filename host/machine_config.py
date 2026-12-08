@@ -59,6 +59,7 @@ from msx.boundary import (
     KOEI_SRAM32_SIZE,
     RTC_CMOS_SIZE,
     RTC_DEFAULT_START,
+    S1985_RAM_SIZE,
     DiskMount,
     KeyboardLayout,
     MachineConfig,
@@ -718,6 +719,7 @@ class _BuiltinDevices(NamedTuple):
     psg_pin67_read: PsgPin67Read
     psg_keyboard_layout: PsgKeyboardLayout
     rtc_read_back: RtcReadBack
+    has_s1985_switched_io: bool
     io_ports: dict[str, tuple[int, int]]
 
 
@@ -791,6 +793,7 @@ def _parse_builtin_devices(
     psg_pin67_read = PsgPin67Read.PLAIN
     psg_keyboard_layout = PsgKeyboardLayout.JIS
     rtc_read_back = RtcReadBack.PLAIN
+    has_s1985_switched_io = False
     device_io_ports: dict[str, tuple[int, int]] = {}
 
     for entry in raw.get("builtin_devices", []):
@@ -828,6 +831,8 @@ def _parse_builtin_devices(
             )
         elif ref_str == "cassette_port":
             cassette_port = True
+        elif ref_str == "s1985_switched_io":
+            has_s1985_switched_io = True
         elif ref_str == "mapper_io":
             mapper_io = _parse_form_option(
                 dev, entry, machine_path, "mapper_io", "form",
@@ -853,7 +858,7 @@ def _parse_builtin_devices(
     return _BuiltinDevices(
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
         mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
-        device_io_ports,
+        has_s1985_switched_io, device_io_ports,
     )
 
 
@@ -960,7 +965,7 @@ def load_machine_spec(
     (
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
         mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
-        device_io_ports,
+        has_s1985_switched_io, device_io_ports,
     ) = _parse_builtin_devices(raw, device_registry, machine_path)
 
     # --- Machine-level global I/O device (e.g. a built-in Kanji font ROM) ---
@@ -997,6 +1002,7 @@ def load_machine_spec(
         psg_pin67_read=psg_pin67_read,
         psg_keyboard_layout=psg_keyboard_layout,
         rtc_read_back=rtc_read_back,
+        has_s1985_switched_io=has_s1985_switched_io,
         device_io_ports=device_io_ports,
         video_standard=video_standard,
         m1_wait_states=m1_wait_states,
@@ -1255,7 +1261,8 @@ class LoadedMachineConfig:
 def sram_paths(config: LoadedMachineConfig) -> dict[int, Path]:
     """The file each battery-backed medium of `config` is persisted in, by
     media id: an SRAM cartridge's `saves/sram/<sha1>.sram`, an extension's
-    own `sram:` file, and an RTC machine's `saves/sram/rtc_<machine_id>.sram`."""
+    own `sram:` file, an RTC machine's `saves/sram/rtc_<machine_id>.sram`,
+    and an S1985 machine's `saves/sram/s1985_<machine_id>.sram`."""
     return dict(config.sram_files)
 
 
@@ -1288,6 +1295,8 @@ def _resolve_sram_files(spec: MachineSpec, carts: _Cartridges) -> dict[int, Path
             paths[int(MediaId.FMPAC_SRAM)] = overlay.sram_save_path
     if spec.generation == "msx2" and spec.has_rtc:
         paths[int(MediaId.RTC_CMOS)] = Path(f"saves/sram/rtc_{spec.machine_id}.sram")
+    if spec.has_s1985_switched_io:
+        paths[int(MediaId.S1985_RAM)] = Path(f"saves/sram/s1985_{spec.machine_id}.sram")
     return paths
 
 
@@ -1301,6 +1310,8 @@ def _sram_size_and_label(carts: _Cartridges, media_id: int) -> tuple[int, str]:
         return FMPAC_SRAM_SIZE, "FM-PAC "
     if media_id == MediaId.RTC_CMOS:
         return RTC_CMOS_SIZE, "RTC "
+    if media_id == MediaId.S1985_RAM:
+        return S1985_RAM_SIZE, "S1985 "
     for slot in (1, 2):
         for sub in range(_MAX_SUB_SLOT_INDEX + 1):
             if media_id == subslot_sram_id(slot, sub):
