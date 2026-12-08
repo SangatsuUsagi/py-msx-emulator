@@ -1521,10 +1521,20 @@ def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
     sat_base = _sprite_sat_base(regs, mode2)
     size = _sprite_size_of(regs)
     vscroll = regs[23]
+    planar = is_planar(regs[0])
+    # No more sprites than the limit before the terminator: no line can
+    # overflow. The usual case; it skips the per-line count (hot path, the
+    # vblank check runs every frame).
+    shown = 0
+    for i in range(32):
+        if _table_byte(vdp, sat_base + i * 4, planar) == terminator:
+            break
+        shown += 1
+    if shown <= limit:
+        return -1
     counts = [0] * (hi - lo)
     best_line = _NO_LINE
     best_sprite = 0
-    planar = is_planar(regs[0])
     for i in range(32):
         y_byte = _table_byte(vdp, sat_base + i * 4, planar)
         if y_byte == terminator:
@@ -1653,8 +1663,10 @@ def _render_sprites_mode2(
     col_offset_mask = 0x7F | ((regs[5] & 3) << 7)
     spt_base = (regs[6] & 0x3F) << 11
     # GRAPHIC 6/7 keep the sprite tables planar too (openMSX swizzles the
-    # table masks there): every table byte goes through _table_byte.
+    # table masks there): every table byte is read at its planar address
+    # (_table_byte, inlined for the per-line reads).
     planar = is_planar(regs[0])
+    vram = vdp.vram
 
     # TP (R#8 bit 5): colour 0 is not transparent, so a colour-0 sprite can
     # collide (openMSX VDP.hh canSpriteColor0Collide() for a non-MSX1 VDP:
@@ -1734,7 +1746,10 @@ def _render_sprites_mode2(
             src_row = sprite_row // 2 if mag else sprite_row
             # Per-line colour byte: EC(7) | CC(6) | IC(5) | 0 | colour(3:0).
             col_addr = col_base_high | ((i * 16 + src_row) & col_offset_mask)
-            col_entry = _table_byte(vdp, col_addr, planar)
+            col_addr &= 0x1FFFF  # _table_byte inlined (per sprite line)
+            if planar:
+                col_addr = (col_addr >> 1) | ((col_addr & 1) << 16)
+            col_entry = vram[col_addr]
             color = col_entry & 0x0F
             or_mode = bool(col_entry & 0x40)  # CC: OR-combine with same-priority sprite
             x_pos = x_byte - 32 if (col_entry & 0x80) else x_byte  # EC: per-line shift
@@ -1802,20 +1817,26 @@ def _sprite_row_pixels(
     mask: int = 0x3FFF,
     planar: bool = False,
 ) -> bytes:
+    # _table_byte inlined (once per sprite line); mask is at most 0x1FFFF.
+    vram = vdp.vram
     if si == 0:
-        b = _table_byte(vdp, (spt_base + pat_idx * 8 + src_row) & mask, planar)
-        return _UNPACK8[b]
+        addr = (spt_base + pat_idx * 8 + src_row) & mask
+        if planar:
+            addr = (addr >> 1) | ((addr & 1) << 16)
+        return _UNPACK8[vram[addr]]
 
     base = pat_idx & 0xFC
     if src_row < 8:
-        left = _table_byte(vdp, (spt_base + base * 8 + src_row) & mask, planar)
-        right = _table_byte(vdp, (spt_base + (base + 2) * 8 + src_row) & mask, planar)
+        left = (spt_base + base * 8 + src_row) & mask
+        right = (spt_base + (base + 2) * 8 + src_row) & mask
     else:
         r = src_row - 8
-        left = _table_byte(vdp, (spt_base + (base + 1) * 8 + r) & mask, planar)
-        right = _table_byte(vdp, (spt_base + (base + 3) * 8 + r) & mask, planar)
-
-    return _UNPACK8[left] + _UNPACK8[right]
+        left = (spt_base + (base + 1) * 8 + r) & mask
+        right = (spt_base + (base + 3) * 8 + r) & mask
+    if planar:
+        left = (left >> 1) | ((left & 1) << 16)
+        right = (right >> 1) | ((right & 1) << 16)
+    return _UNPACK8[vram[left]] + _UNPACK8[vram[right]]
 
 
 def _display_page_bits(vdp: "V9938", regs: list[int], mask: int) -> int:
@@ -1917,6 +1938,24 @@ def _render_g5(
 # ---------------------------------------------------------------------------
 
 
+def _planar_band_rows(
+    y: int, ye: int, line: int, row_base: int, vscroll: int, line_mask: int
+) -> int:
+    """How many screen rows from y show VRAM lines line, line + 1, ... in a
+    GRAPHIC 6/7 page (256 bytes per line) without a wrap. Their even bytes
+    are then one run in the first planar bank and their odd bytes one run
+    in the second, so a band is copied with two slices instead of two per
+    row (hot path)."""
+    n = 1
+    while (
+        y + n < ye
+        and ((y + n + vscroll) & line_mask) == line + n
+        and row_base + (n + 1) * 256 <= 0x20000
+    ):
+        n += 1
+    return n
+
+
 def _render_g6(
     vdp: "V9938",
     regs: list[int],
@@ -1938,15 +1977,21 @@ def _render_g6(
     ye = y_end if y_end is not None else h
     # Planar VRAM (is_planar): the even bytes of a 256-byte row sit at
     # row_base >> 1 in the first bank, the odd bytes 64 KB above.
-    row = bytearray(256)
-    for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & line_mask) * 256) & 0x1FFFF  # 256 bytes/line
-        bx = y * w
+    y = y_start
+    while y < ye:
+        line = (y + vscroll) & line_mask
+        row_base = (base + line * 256) & 0x1FFFF  # 256 bytes/line
+        n = _planar_band_rows(y, ye, line, row_base, vscroll, line_mask)
         half = row_base >> 1
-        row[0::2] = vram[half : half + 128]
-        row[1::2] = vram[0x10000 + half : 0x10000 + half + 128]
-        buf[bx : bx + w : 2] = row.translate(lut_hi)
-        buf[bx + 1 : bx + w : 2] = row.translate(lut_lo)
+        size = 128 * n
+        band = bytearray(256 * n)
+        band[0::2] = vram[half : half + size]
+        band[1::2] = vram[0x10000 + half : 0x10000 + half + size]
+        bx = y * w
+        end = bx + n * w
+        buf[bx:end:2] = band.translate(lut_hi)
+        buf[bx + 1 : end : 2] = band.translate(lut_lo)
+        y += n
 
 
 # ---------------------------------------------------------------------------
@@ -1990,14 +2035,20 @@ def _render_g7(
     line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     ye = y_end if y_end is not None else h
-    for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & line_mask) * _W) & 0x1FFFF
-        bx = y * _W
+    y = y_start
+    while y < ye:
+        line = (y + vscroll) & line_mask
+        row_base = (base + line * _W) & 0x1FFFF
+        n = _planar_band_rows(y, ye, line, row_base, vscroll, line_mask)
         # Planar VRAM (is_planar): even dots from the first bank at
         # row_base >> 1, odd dots from the same offset 64 KB above.
         half = row_base >> 1
-        buf[bx : bx + _W : 2] = vram[half : half + 128]
-        buf[bx + 1 : bx + _W : 2] = vram[0x10000 + half : 0x10000 + half + 128]
+        size = 128 * n
+        bx = y * _W
+        end = bx + n * _W
+        buf[bx:end:2] = vram[half : half + size]
+        buf[bx + 1 : end : 2] = vram[0x10000 + half : 0x10000 + half + size]
+        y += n
 
 
 # ---------------------------------------------------------------------------

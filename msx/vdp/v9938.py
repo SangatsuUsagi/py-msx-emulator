@@ -1590,7 +1590,9 @@ class V9938:
             line = self.display_line + 1
             if line == self.lines_per_frame:
                 line = 0
-            if line < self.display_height:
+            # The cheap marker test first: a poll on a line already checked
+            # skips the display height (hot path for S#0 polling loops).
+            if line >= self._sprite_check_line and line < self.display_height:
                 self.check_sprite_lines(line + 1)
             result = self.status & 0xFF
             self.status &= ~(_S0_F | _S0_5S | _S0_C)  # clear F, 5S and C together
@@ -1708,16 +1710,16 @@ class V9938:
         GRAPHIC 7 map the linear address to the planar one (is_planar).
         """
         addr = (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
-        if is_planar(self.regs[0]):
-            return planar_addr(addr)
+        if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+            return (addr >> 1) | ((addr & 1) << 16)  # planar_addr
         return addr
 
     def _vram_byte_addr_col(self, col: int, y: int) -> int:
         """Physical VRAM address of byte column `col` on row y (byte-unit
         commands), planar in GRAPHIC 6 and GRAPHIC 7."""
         addr = (y * self._cmd_bpl + col % self._cmd_bpl) & 0x1FFFF
-        if is_planar(self.regs[0]):
-            return planar_addr(addr)
+        if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+            return (addr >> 1) | ((addr & 1) << 16)  # planar_addr
         return addr
 
     def _vram_pixel_read(self, x: int, y: int) -> int:
@@ -2173,10 +2175,18 @@ class V9938:
         if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and byte_cols and actual_ny:
             self._start_hmmv_follow(start_col, xs, byte_cols, dy, ys, actual_ny, clr)
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                yy = dy + row * ys
+                row_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    self.vram[self._vram_byte_addr_col(start_col + c * xs, yy)] = clr
+                    addr = (row_base + (start_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        addr = (addr >> 1) | ((addr & 1) << 16)
+                    vram[addr] = clr
         self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
@@ -2404,13 +2414,25 @@ class V9938:
         src_col = sx // self._cmd_ppb
         dst_col = dx // self._cmd_ppb
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                syy = sy + row * ys
-                dyy = dy + row * ys
+                src_base = (sy + row * ys) * bpl
+                dst_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    src = self._vram_byte_addr_col(src_col + c * xs, syy)
-                    dst = self._vram_byte_addr_col(dst_col + c * xs, dyy)
-                    self.vram[dst] = 0xFF if src_ext else self.vram[src]
+                    dst = (dst_base + (dst_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        dst = (dst >> 1) | ((dst & 1) << 16)
+                    if src_ext:
+                        vram[dst] = 0xFF
+                        continue
+                    src = (src_base + (src_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        src = (src >> 1) | ((src & 1) << 16)
+                    vram[dst] = vram[src]
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
@@ -2433,13 +2455,22 @@ class V9938:
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
         start_col = dx // self._cmd_ppb
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                syy = sy + row * ys
-                dyy = dy + row * ys
+                src_base = (sy + row * ys) * bpl
+                dst_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    col = start_col + c * xs
-                    self.vram[self._vram_byte_addr_col(col, dyy)] = \
-                        self.vram[self._vram_byte_addr_col(col, syy)]
+                    col = (start_col + c * xs) % bpl
+                    src = (src_base + col) & 0x1FFFF
+                    dst = (dst_base + col) & 0x1FFFF
+                    if planar:
+                        src = (src >> 1) | ((src & 1) << 16)
+                        dst = (dst >> 1) | ((dst & 1) << 16)
+                    vram[dst] = vram[src]
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
