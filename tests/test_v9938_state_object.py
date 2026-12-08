@@ -16,6 +16,7 @@ import pytest
 
 from host.state_files import save_state
 from msx.boundary import RgbFrame
+from msx.canonical_json import to_jsonable
 from msx.snapshot_schema import SchemaError
 from msx.state import StateLoadError
 from msx.vdp.v9938 import V9938, parse_v9938_state
@@ -75,7 +76,8 @@ def test_snapshot_restore_round_trips_every_field_into_a_fresh_vdp() -> None:
     state = _busy_vdp().snapshot_state()
     fresh = V9938()
 
-    fresh.restore_state(parse_v9938_state(json.loads(json.dumps(state))))  # as on disk
+    on_disk = json.loads(json.dumps(to_jsonable(state)))
+    fresh.restore_state(parse_v9938_state(on_disk))
 
     assert fresh.snapshot_state() == state
 
@@ -149,7 +151,7 @@ def test_parse_rejects_a_non_object(value) -> None:
 
 def test_parse_accepts_the_snapshot_of_a_busy_vdp() -> None:
     state = _busy_vdp().snapshot_state()
-    assert parse_v9938_state(json.loads(json.dumps(state))) == state
+    assert parse_v9938_state(json.loads(json.dumps(to_jsonable(state)))) == state
 
 
 def test_restore_state_leaves_the_irq_level_to_the_caller() -> None:

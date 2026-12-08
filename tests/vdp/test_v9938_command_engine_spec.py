@@ -980,12 +980,16 @@ def test_lmmv_outside_ce_time() -> None:
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
     # Real HB-F1XD (2026-10-07): CE still 1 right after R#0 selects GRAPHIC 1.
+    # An HMMV started in GRAPHIC 4 or 5 changes speed instead
+    # (test_v9938_hmmv_mode_switch.py), so this uses LMMV.
     vdp = _make_vdp()
-    _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=128, ny=200, clr=0x00)
+    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=128, ny=200, clr=0x00)
     assert vdp._status2 & _CE
+    left = vdp._cmd_remaining
     _write_reg(vdp, 0, 0x00)  # leave GRAPHIC 4 for GRAPHIC 1
     assert vdp._status2 & _CE
     assert vdp._cmd_active
+    assert vdp._cmd_remaining == left  # the same duration as without the switch
     vdp.tick(10_000_000)  # past the command's duration
     assert vdp._status2 & _CE == 0
 

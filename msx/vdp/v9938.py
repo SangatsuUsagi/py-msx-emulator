@@ -19,7 +19,14 @@ from msx.boundary import (
     TRACE_VDP,
 )
 from msx.clock import CoreClock
-from msx.snapshot_schema import check_bool, check_int, check_int_list, check_object
+from msx.snapshot_schema import (
+    SchemaError,
+    check_bool,
+    check_bytes,
+    check_int,
+    check_int_list,
+    check_object,
+)
 from msx.vdp import v9938_renderer
 from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
@@ -288,6 +295,18 @@ def _non_bitmap_line_addr(y: int) -> int:
     """
     return ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
 
+# An HMMV dispatched in GRAPHIC 4 or 5 (128-byte lines) follows later mode
+# switches (real SONY HB-F1XD, CMDG1B/CMDG1C/CMDG1D 2026-12-07 and 2026-12-08):
+# outside GRAPHIC 4-7 each byte it reaches goes to ((Y >> 1) << 8) | L, L the
+# low address byte of the last byte written, and takes 41/20 of its time
+# (81/32 with R#1 M1). Back in a bitmap mode it writes bitmap bytes again.
+_FOLLOW_LINE_BYTES: int = 128
+_FOLLOW_SLOW: tuple[int, int] = (41, 20)  # GRAPHIC 1-3, MULTICOLOR: P1 1975 vs 965
+_FOLLOW_SLOW_TEXT: tuple[int, int] = (81, 32)  # TEXT 1, TEXT 2: P1 2437 vs 965
+_R1_M1: int = 0x10
+# _hmmv_geom indices
+_HG_COL, _HG_XS, _HG_COLS, _HG_DY, _HG_YS, _HG_ROWS, _HG_CLR = range(7)
+
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
 # tracked so a mid-frame display-adjust change (per-region dot scroll, e.g. a
@@ -348,6 +367,12 @@ class V9938CmdEngineState(TypedDict):
     ppb: int
     bpp: int
     tr_delay: int
+    hmmv_copy: bytearray
+    hmmv_base: int
+    hmmv_geom: list[int]
+    hmmv_segs: list[int]
+    slow_num: int
+    slow_den: int
 
 
 class V9938State(TypedDict):
@@ -407,6 +432,16 @@ def _state_int_list(
     return check_int_list(state[key], f"{label}.{key}", length, lo, hi)
 
 
+def _state_free_int_list(
+    state: dict[str, object], label: str, key: str, step: int, lo: int, hi: int
+) -> list[int]:
+    """An int list whose length is a multiple of `step` (0 allowed)."""
+    value = state[key]
+    if not isinstance(value, list) or len(value) % step:
+        raise SchemaError(f"{label}.{key} must be a list of a multiple of {step} ints")
+    return check_int_list(value, f"{label}.{key}", len(value), lo, hi)
+
+
 def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
     """Validate a JSON-decoded V9938 state object (the snapshot's
     `vdp.v9938`) into a V9938State.
@@ -440,6 +475,13 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "ppb": _state_int(engine, engine_label, "ppb", 1, 8),
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
         "tr_delay": _state_int(engine, engine_label, "tr_delay", _I32_MIN, _I32_MAX),
+        "hmmv_copy": check_bytes(engine["hmmv_copy"], f"{engine_label}.hmmv_copy",
+                                 max_length=0x20000),
+        "hmmv_base": _state_int(engine, engine_label, "hmmv_base", 0, 0x1FFFF),
+        "hmmv_geom": _state_free_int_list(engine, engine_label, "hmmv_geom", 7, -1, 0x400),
+        "hmmv_segs": _state_free_int_list(engine, engine_label, "hmmv_segs", 3, 0, 0x20000),
+        "slow_num": _state_int(engine, engine_label, "slow_num", 1, 81),
+        "slow_den": _state_int(engine, engine_label, "slow_den", 1, 32),
     }
     return {
         "palette": _state_int_list(state, label, "palette", 16, 0, 0x1FF),
@@ -563,6 +605,18 @@ class V9938:
     # True when the command was dispatched outside GRAPHIC 4-7: it then works
     # on line bytes (_non_bitmap_line_addr) until it ends, whatever R#0 does.
     _cmd_non_bitmap: bool = field(default=False, init=False, repr=False)
+    # An HMMV dispatched in GRAPHIC 4 or 5 that follows mode switches
+    # (_hmmv_follow_mode): the VRAM it can touch as it was at dispatch
+    # (whole line pairs from _hmmv_base), its geometry (_HG_* indices; empty
+    # when no HMMV is followed), and its segments as flat (first byte, rule:
+    # 0 bitmap / 1 line pair, low byte L) triples.
+    _hmmv_copy: bytearray = field(default_factory=bytearray, init=False, repr=False)
+    _hmmv_base: int = field(default=0, init=False, repr=False)
+    _hmmv_geom: list[int] = field(default_factory=list, init=False, repr=False)
+    _hmmv_segs: list[int] = field(default_factory=list, init=False, repr=False)
+    # The followed HMMV's time per byte, as a multiple of the normal cost.
+    _cmd_slow_num: int = field(default=1, init=False, repr=False)
+    _cmd_slow_den: int = field(default=1, init=False, repr=False)
     # Standard internals
     _addr: int = field(default=0, init=False, repr=False)
     # Ports 0x99 and 0x9A share one first-byte latch: a single stored byte
@@ -788,6 +842,12 @@ class V9938:
             "xstep": self._cmd_xstep, "ystep": self._cmd_ystep,
             "bpl": self._cmd_bpl, "ppb": self._cmd_ppb, "bpp": self._cmd_bpp,
             "tr_delay": self._tr_delay,
+            "hmmv_copy": bytearray(self._hmmv_copy),
+            "hmmv_base": self._hmmv_base,
+            "hmmv_geom": list(self._hmmv_geom),
+            "hmmv_segs": list(self._hmmv_segs),
+            "slow_num": self._cmd_slow_num,
+            "slow_den": self._cmd_slow_den,
         }
         return {
             "palette": list(self.palette),
@@ -853,6 +913,12 @@ class V9938:
         self._cmd_ppb = engine["ppb"]
         self._cmd_bpp = engine["bpp"]
         self._tr_delay = engine["tr_delay"]
+        self._hmmv_copy = bytearray(engine["hmmv_copy"])
+        self._hmmv_base = engine["hmmv_base"]
+        self._hmmv_geom = list(engine["hmmv_geom"])
+        self._hmmv_segs = list(engine["hmmv_segs"])
+        self._cmd_slow_num = engine["slow_num"]
+        self._cmd_slow_den = engine["slow_den"]
         self._line_kind = self._kind_of_line(self.display_line)
 
     @property
@@ -948,6 +1014,7 @@ class V9938:
         self._cmd_remaining = 0
         self._cmd_active = False
         self._cmd_code = 0
+        self._drop_hmmv_follow()
         self._cmd_transfer = False
         self._tr_delay = 0
         self._cmd_x = 0
@@ -1247,6 +1314,8 @@ class V9938:
                 self._reg_write_log.append(_RegChange(self._log_line(), reg, value))
             if reg <= 1:  # R#0 (IE1, IE2) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
+                if self._hmmv_geom:  # R#0 M3-M5 / R#1 M1-M2 select the mode
+                    self._hmmv_follow_mode()
             elif reg == 8 and value & _R8_LP:
                 self._status1 |= _S1_FL  # held until an S#1 read with LP 0
             elif reg == 13:
@@ -1524,6 +1593,7 @@ class V9938:
         # any stale HMMC/LMMC code, otherwise a later R#44 write is misrouted
         # into the transfer path and corrupts the just-drawn region.
         self._cmd_code = cmd
+        self._drop_hmmv_follow()
 
         self._cmd_bpl, self._cmd_ppb, self._cmd_bpp = self._cmd_geometry()
         self._cmd_non_bitmap = not _is_command_mode(self.regs[0])
@@ -1867,6 +1937,8 @@ class V9938:
         byte_cols = _clip_nx_byte(dx, nx, dix, self._cmd_ppb, self._cmd_bpl)
         actual_ny = _clip_ny(dy, ny, diy)
         start_col = dx // self._cmd_ppb
+        if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and byte_cols and actual_ny:
+            self._start_hmmv_follow([start_col, xs, byte_cols, dy, ys, actual_ny, clr])
         if not dst_ext:
             for row in range(actual_ny):
                 yy = dy + row * ys
@@ -1876,6 +1948,122 @@ class V9938:
         self._cmd_active = True
         self._status2 |= _S2_CE
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMV_COST16)
+
+    # ------------------------------------------------------------------
+    # HMMV across a mode switch
+    # ------------------------------------------------------------------
+
+    def _start_hmmv_follow(self, geom: list[int]) -> None:
+        """Copy the VRAM an HMMV dispatched in GRAPHIC 4 or 5 can touch, as
+        whole line pairs (the pair rule reaches the partner line), before it
+        is filled; the HMMV then follows R#0 and R#1 (_hmmv_follow_mode)."""
+        first = geom[_HG_DY]
+        last = first + (geom[_HG_ROWS] - 1) * geom[_HG_YS]
+        if last < first:
+            first, last = last, first
+        base = (first & ~1) * _FOLLOW_LINE_BYTES
+        end = ((last | 1) + 1) * _FOLLOW_LINE_BYTES
+        self._hmmv_copy = self.vram[base:end]  # a bytearray slice is a copy
+        self._hmmv_base = base
+        self._hmmv_geom = geom
+        self._hmmv_segs = [0, 0, 0]  # bitmap from the first byte
+
+    def _drop_hmmv_follow(self) -> None:
+        self._hmmv_copy = bytearray()
+        self._hmmv_base = 0
+        self._hmmv_geom = []
+        self._hmmv_segs = []
+        self._cmd_slow_num = 1
+        self._cmd_slow_den = 1
+
+    def _hmmv_follow_mode(self) -> None:
+        """Apply an R#0 or R#1 write to the followed HMMV: a move between the
+        bitmap and the other modes starts a new segment at the byte reached,
+        and a new speed rescales the time left."""
+        bitmap = _is_command_mode(self.regs[0])
+        if bitmap:
+            num, den = 1, 1
+        elif self.regs[1] & _R1_M1:
+            num, den = _FOLLOW_SLOW_TEXT
+        else:
+            num, den = _FOLLOW_SLOW
+        segs = self._hmmv_segs
+        if bitmap != (segs[-2] == 0):
+            done = self._hmmv_bytes_done()
+            if bitmap:
+                segs += [done, 0, 0]
+            else:
+                segs += [done, 1, self._hmmv_last_low_byte(done)]
+            self._rebuild_hmmv()
+        old_num = self._cmd_slow_num
+        old_den = self._cmd_slow_den
+        if num * old_den != old_num * den:
+            if self._cmd_remaining > 0:
+                # Rounded up, as the line-kind rescale (CE must still clear).
+                # PORT-NOTE: the product needs 64 bits.
+                self._cmd_remaining = (
+                    self._cmd_remaining * num * old_den + den * old_num - 1
+                ) // (den * old_num)
+            self._cmd_slow_num = num
+            self._cmd_slow_den = den
+
+    def _hmmv_bytes_done(self) -> int:
+        """The bytes the followed HMMV has reached, from its time left."""
+        geom = self._hmmv_geom
+        total = geom[_HG_COLS] * geom[_HG_ROWS]
+        if self._cmd_remaining <= 0:
+            return total
+        cost = _HMMV_COST16[self._line_kind] * self._cmd_slow_num
+        left = (self._cmd_remaining * 16 * self._cmd_slow_den + cost - 1) // cost
+        if left >= total:
+            return 0
+        return total - left
+
+    def _hmmv_bitmap_addr(self, index: int) -> int:
+        """The GRAPHIC 4/5 address of the followed HMMV's byte `index`."""
+        geom = self._hmmv_geom
+        row = index // geom[_HG_COLS]
+        col = geom[_HG_COL] + (index % geom[_HG_COLS]) * geom[_HG_XS]
+        y = geom[_HG_DY] + row * geom[_HG_YS]
+        return (y * _FOLLOW_LINE_BYTES + col % _FOLLOW_LINE_BYTES) & 0x1FFFF
+
+    def _hmmv_last_low_byte(self, done: int) -> int:
+        """L for a line-pair segment starting at byte `done`: the low address
+        byte of the last byte written, or 0xFF when none was (not measured)."""
+        if done == 0:
+            return 0xFF
+        segs = self._hmmv_segs
+        i = len(segs) - 3
+        while segs[i] > done - 1:
+            i -= 3
+        if segs[i + 1] == 0:
+            return self._hmmv_bitmap_addr(done - 1) & 0xFF
+        return segs[i + 2]
+
+    def _rebuild_hmmv(self) -> None:
+        """Restore the followed HMMV's VRAM from the dispatch copy, then write
+        each segment's bytes by its rule."""
+        geom = self._hmmv_geom
+        cols = geom[_HG_COLS]
+        total = cols * geom[_HG_ROWS]
+        clr = geom[_HG_CLR]
+        base = self._hmmv_base
+        self.vram[base:base + len(self._hmmv_copy)] = self._hmmv_copy
+        segs = self._hmmv_segs
+        count = len(segs) // 3
+        for k in range(count):
+            start = segs[3 * k]
+            end = segs[3 * k + 3] if k + 1 < count else total
+            if start >= end:
+                continue
+            if segs[3 * k + 1] == 0:
+                for index in range(start, end):
+                    self.vram[self._hmmv_bitmap_addr(index)] = clr
+            else:
+                low = segs[3 * k + 2]
+                for row in range(start // cols, (end - 1) // cols + 1):
+                    y = geom[_HG_DY] + row * geom[_HG_YS]
+                    self.vram[(((y >> 1) << 8) | low) & 0x1FFFF] = clr
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
         """HMMV outside GRAPHIC 4-7: one CLR byte per line at
@@ -2163,3 +2351,4 @@ class V9938:
         self._cmd_active = False
         self._cmd_code = _CMD_ABRT
         self._status2 &= ~_S2_CE
+        self._drop_hmmv_follow()
