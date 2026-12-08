@@ -292,6 +292,8 @@ _NO_COST16: _CostTable = ((1, 0), (1, 0), (1, 0))
 _COST_SET_BITMAP = 0
 _COST_SET_CHAR = 1
 _COST_SET_TEXT = 2
+_R1_M1: int = 0x10
+_R1_M2: int = 0x08
 
 
 def _cost16_of(cmd: int, cost_set: int) -> _CostTable:
@@ -333,10 +335,17 @@ def _cost16_of(cmd: int, cost_set: int) -> _CostTable:
     return _NO_COST16
 
 
+def _is_text_speed(r1: int) -> bool:
+    """Outside GRAPHIC 4-7, whether commands run at the text-mode speed: R#1
+    M1 set and M2 clear (TEXT 1, TEXT 2; the hr_start rule). M1 with M2, an
+    undefined mix, takes the character-mode speed (not measured)."""
+    return bool(r1 & _R1_M1) and not (r1 & _R1_M2)
+
+
 def _non_bitmap_cost_set(r1: int) -> int:
-    """The table set outside GRAPHIC 4-7: text for M1 set and M2 clear (TEXT
-    1, TEXT 2; the hr_start rule), character otherwise."""
-    if (r1 & 0x10) and not (r1 & 0x08):
+    """The table set outside GRAPHIC 4-7: text at the text-mode speed
+    (_is_text_speed), character otherwise."""
+    if _is_text_speed(r1):
         return _COST_SET_TEXT
     return _COST_SET_CHAR
 
@@ -361,11 +370,11 @@ def _non_bitmap_line_addr(y: int) -> int:
 # switches (real SONY HB-F1XD, CMDG1B/CMDG1C/CMDG1D 2026-12-07 and 2026-12-08):
 # outside GRAPHIC 4-7 each byte it reaches goes to ((Y >> 1) << 8) | L, L the
 # low address byte of the last byte written, and takes 41/20 of its time
-# (81/32 with R#1 M1). Back in a bitmap mode it writes bitmap bytes again.
+# (81/32 at the text-mode speed, _is_text_speed). Back in a bitmap mode it
+# writes bitmap bytes again.
 _FOLLOW_LINE_BYTES: int = 128
 _FOLLOW_SLOW: tuple[int, int] = (41, 20)  # GRAPHIC 1-3, MULTICOLOR: P1 1975 vs 965
 _FOLLOW_SLOW_TEXT: tuple[int, int] = (81, 32)  # TEXT 1, TEXT 2: P1 2437 vs 965
-_R1_M1: int = 0x10
 # Rules of a followed HMMV's segments (V9938._hmmv_seg_rule).
 _SEG_BITMAP: int = 0  # GRAPHIC 4/5 bitmap bytes
 _SEG_LINE_PAIR: int = 1  # ((Y >> 1) << 8) | L
@@ -2273,7 +2282,7 @@ class V9938:
         bitmap = _is_command_mode(self.regs[0])
         if bitmap:
             num, den = 1, 1
-        elif self.regs[1] & _R1_M1:
+        elif _is_text_speed(self.regs[1]):
             num, den = _FOLLOW_SLOW_TEXT
         else:
             num, den = _FOLLOW_SLOW
