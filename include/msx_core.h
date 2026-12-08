@@ -53,7 +53,7 @@ extern "C" {
 #endif
 
 #define MSX_CORE_ABI_VERSION_MAJOR 1
-#define MSX_CORE_ABI_VERSION_MINOR 9
+#define MSX_CORE_ABI_VERSION_MINOR 10
 #define MSX_CORE_ABI_VERSION ((MSX_CORE_ABI_VERSION_MAJOR << 16) | MSX_CORE_ABI_VERSION_MINOR)
 #define MSX_CORE_ABI_COMPATIBLE(v)                         \
     ((((v) >> 16) == MSX_CORE_ABI_VERSION_MAJOR) &&        \
@@ -128,10 +128,12 @@ extern "C" {
 #define MSX_MEDIA_DRIVE_B 13
 #define MSX_MEDIA_DRIVE_C 14
 #define MSX_MEDIA_DRIVE_D 15
-#define MSX_MEDIA_COUNT 16
+#define MSX_MEDIA_S1985_RAM 16
+#define MSX_MEDIA_COUNT 17
 #define MSX_FMPAC_SRAM_SIZE 8192
 #define MSX_RTC_CMOS_SIZE 52
 #define MSX_HALNOTE_SRAM_SIZE 16384
+#define MSX_S1985_RAM_SIZE 16
 #define MSX_ASCII8_SRAM2_SIZE 2048
 #define MSX_ASCII8_SRAM8_SIZE 8192
 #define MSX_ASCII16_SRAM2_SIZE 2048
@@ -210,7 +212,7 @@ typedef struct msx_rom_image {
 } msx_rom_image;
 
 typedef struct msx_media_image {
-    int32_t media_id; /* MSX_MEDIA_*: an SRAM id or MSX_MEDIA_RTC_CMOS */
+    int32_t media_id; /* MSX_MEDIA_*: an SRAM id, MSX_MEDIA_RTC_CMOS or MSX_MEDIA_S1985_RAM */
     const uint8_t *data;
     size_t len;
 } msx_media_image;

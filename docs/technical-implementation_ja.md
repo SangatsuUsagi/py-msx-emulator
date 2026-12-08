@@ -875,7 +875,7 @@ MachineConfig の文書のパーサ（`msx/machine_config.py` の `parse_machine
 | `VdpInfo`          | 出力             | VDP のクエリの結果：VDP の種類、コントロールレジスタとコマンドレジスタ、ステータスレジスタ、パレット、コマンドの進み具合                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | メディアのイメージ | 入出力           | `MediaId` で名前を付けた `bytes`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-`MediaId` は、決まった範囲の整数の id です。値は 0〜15 で、順に `SLOT1_SRAM`、`SLOT2_SRAM`、`SLOT<n>_SUB<sub>_SRAM`（拡張スロットのデバイスです。スロット 1〜2、サブスロット 0〜3）、`FMPAC_SRAM`、`RTC_CMOS`、`DRIVE_A`〜`DRIVE_D`（FDC のドライブ 0〜3）です。id は整数として境界を越えます。Python のコードでは `MediaId` を `.name` で文字列にします。
+`MediaId` は、決まった範囲の整数の id です。値は 0〜16 で、順に `SLOT1_SRAM`、`SLOT2_SRAM`、`SLOT<n>_SUB<sub>_SRAM`（拡張スロットのデバイスです。スロット 1〜2、サブスロット 0〜3）、`FMPAC_SRAM`、`RTC_CMOS`、`DRIVE_A`〜`DRIVE_D`（FDC のドライブ 0〜3）、`S1985_RAM`（S1985 の切り替え I/O のバックアップ RAM）です。id は整数として境界を越えます。Python のコードでは `MediaId` を `.name` で文字列にします。
 
 `VideoStandard` と `KeyboardLayout` も整数の列挙型です。マシンの YAML と正規化した MachineConfig の文書では、`spelling` プロパティと `from_spelling` クラスメソッドを通して、テキスト（`ntsc` と `pal`、`int` と `jp`）で書きます。
 
@@ -1041,7 +1041,7 @@ C の各型は、コアがマスクする値、範囲に収める値、拒否す
 
 host は音声のレート、フレームの高さ、メディアのサイズ（カートリッジの SRAM のサイズも含む）を `msx/boundary.py`（`AUDIO_SAMPLE_RATE`、`OUTPUT_HEIGHT` など）から取ります。MSX のキー名（`host/key_names.py`）は、コアのどのモジュールも使わないので、host が持ちます。
 
-このヘッダの ABI バージョンは 1.9 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
+このヘッダの ABI バージョンは 1.10 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
 
 - 関数か定数を追加したら minor を上げます。
 - 既存の宣言かマクロの値を変更または削除したら major を上げ、minor を 0 に戻します。

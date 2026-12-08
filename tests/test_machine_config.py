@@ -102,9 +102,9 @@ def test_machine_properties_are_integers() -> None:
 # The canonical documents' SHA-256, recorded at format version 2. The video
 # standard and the keyboard layout stay text in the document.
 _DOCUMENT_SHA256 = {
-    "cbios_msx1_eu": "84a44ee7c31c1e05591e77a0840b5b44ef35857b42ac73fc7809fb9fcf2a9b9e",
-    "cbios_msx1_jp": "be0da999fd43c44db05f5444e3ff0a0d7d8dfd8463d590e31ecd7bb6d092473d",
-    "hb_f1xd": "f8e4f058fb5d009babd2625bac184f731f92d0058c33ff26a017e0ef730cea90",
+    "cbios_msx1_eu": "9a4c005cb37a2dc7eeab8061cd57a323e69500503cdd79bc5ca242e9d5e252bc",
+    "cbios_msx1_jp": "87d3a596a2a90423ded0a841c4b9aabd2646db40e2079673db0c1e9eba7f43bb",
+    "hb_f1xd": "290b6e6b57e1325929cf59ca46b7bb1264887faef7f77752d7ca029ebd565a22",
 }
 
 
@@ -301,6 +301,7 @@ def format_1_config(machine_id: str = "hb_10", keep_printer_port: bool = False):
     del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     del document["machine"]["cassette_port"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_printer_port:
@@ -320,6 +321,7 @@ def format_2_config(machine_id: str = "hb_10", keep_cassette_port: bool = False)
     del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_cassette_port:
         del document["machine"]["cassette_port"]
@@ -338,6 +340,7 @@ def format_3_config(machine_id: str = "cbios_msx2", keep_subslot: bool = False):
     del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     if not keep_subslot:
         del document["machine"]["ram_mapper_subslot"]
     config.document = json.dumps(document).encode("utf-8")
@@ -367,6 +370,7 @@ def format_4_config(machine_id: str = "hb_f1xd", keep_mapper_io: bool = False):
     del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     if not keep_mapper_io:
         del document["machine"]["mapper_io"]
     config.document = json.dumps(document).encode("utf-8")
@@ -404,6 +408,7 @@ def format_5_config(machine_id: str = "hb_f1xd", keep_psg_read_back: bool = Fals
     del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     if not keep_psg_read_back:
         del document["machine"]["psg_read_back"]
     config.document = json.dumps(document).encode("utf-8")
@@ -443,6 +448,7 @@ def format_6_config(machine_id: str = "hb_f1xd", keep_rtc_read_back: bool = Fals
         del document["machine"]["rtc_read_back"]
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -479,6 +485,7 @@ def format_7_config(machine_id: str = "hb_f1xd", keep_psg_pin67_read: bool = Fal
     if not keep_psg_pin67_read:
         del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
+    del document["machine"]["s1985_switched_io"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -512,6 +519,7 @@ def format_8_config(machine_id: str = "hb_10", keep_psg_keyboard_layout: bool = 
     config = load_machine_config(spec, **_overrides(spec)).config
     document = json.loads(config.document)
     document["format_version"] = 8
+    del document["machine"]["s1985_switched_io"]
     if not keep_psg_keyboard_layout:
         del document["machine"]["psg_keyboard_layout"]
     config.document = json.dumps(document).encode("utf-8")

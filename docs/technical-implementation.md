@@ -875,7 +875,7 @@ All of them are in `msx/boundary.py` and `msx/input.py`:
 | `VdpInfo`       | out            | The VDP query: the VDP kind, the control and command registers, the status registers, the palette and the command progress                                                                                                                                                                                                                                                                                                                                                                        |
 | media image     | in/out         | `bytes`, named by a `MediaId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-`MediaId` is a closed set of integer ids, 0 to 15 in this order: `SLOT1_SRAM`, `SLOT2_SRAM`, `SLOT<n>_SUB<sub>_SRAM` (an expanded-slot device, slots 1-2, sub-slots 0-3), `FMPAC_SRAM`, `RTC_CMOS`, and `DRIVE_A` to `DRIVE_D` (FDC drives 0-3). An id crosses the boundary as an integer. Python code formats a `MediaId` with `.name`.
+`MediaId` is a closed set of integer ids, 0 to 16 in this order: `SLOT1_SRAM`, `SLOT2_SRAM`, `SLOT<n>_SUB<sub>_SRAM` (an expanded-slot device, slots 1-2, sub-slots 0-3), `FMPAC_SRAM`, `RTC_CMOS`, `DRIVE_A` to `DRIVE_D` (FDC drives 0-3), and `S1985_RAM` (the S1985 switched I/O backup RAM). An id crosses the boundary as an integer. Python code formats a `MediaId` with `.name`.
 
 `VideoStandard` and `KeyboardLayout` are integer enums too. The machine YAML and the canonical MachineConfig document spell them as text (`ntsc` and `pal`, `int` and `jp`) through their `spelling` property and `from_spelling` class method.
 
@@ -1041,7 +1041,7 @@ Each C type is wide enough for every value the core masks, clamps or rejects: th
 
 The host takes the audio rate, the frame height and the media sizes, the cartridge SRAM sizes included, from `msx/boundary.py` (`AUDIO_SAMPLE_RATE`, `OUTPUT_HEIGHT`, ...). It keeps the MSX key names (`host/key_names.py`) itself, because no core module uses them.
 
-The header is ABI version 1.9. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
+The header is ABI version 1.10. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
 - An added function or constant raises the minor version.
 - A changed or removed declaration or macro value raises the major version and resets the minor version to 0.
