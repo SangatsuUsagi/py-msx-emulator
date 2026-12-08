@@ -962,11 +962,7 @@ def load_machine_spec(
         ram_size_kb = _parse_slot3_msx1(cast(Slot3Msx1Yaml, slot3))
 
     # --- Builtin device resolution ---
-    (
-        has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
-        mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
-        has_s1985_switched_io, device_io_ports,
-    ) = _parse_builtin_devices(raw, device_registry, machine_path)
+    devices = _parse_builtin_devices(raw, device_registry, machine_path)
 
     # --- Machine-level global I/O device (e.g. a built-in Kanji font ROM) ---
     io_device_raw = raw.get("io_device")
@@ -991,19 +987,19 @@ def load_machine_spec(
         has_ram_mapper=s3.has_ram_mapper,
         ram_mapper_size_kb=s3.ram_mapper_size_kb,
         ram_size_kb=ram_size_kb,
-        has_v9938=has_v9938,
-        has_rtc=has_rtc,
-        keyboard_type=keyboard_type,
-        ppi_control_read=ppi_control_read,
-        printer_port=printer_port,
-        cassette_port=cassette_port,
-        mapper_io=mapper_io,
-        psg_read_back=psg_read_back,
-        psg_pin67_read=psg_pin67_read,
-        psg_keyboard_layout=psg_keyboard_layout,
-        rtc_read_back=rtc_read_back,
-        has_s1985_switched_io=has_s1985_switched_io,
-        device_io_ports=device_io_ports,
+        has_v9938=devices.has_v9938,
+        has_rtc=devices.has_rtc,
+        keyboard_type=devices.keyboard_type,
+        ppi_control_read=devices.ppi_control_read,
+        printer_port=devices.printer_port,
+        cassette_port=devices.cassette_port,
+        mapper_io=devices.mapper_io,
+        psg_read_back=devices.psg_read_back,
+        psg_pin67_read=devices.psg_pin67_read,
+        psg_keyboard_layout=devices.psg_keyboard_layout,
+        rtc_read_back=devices.rtc_read_back,
+        has_s1985_switched_io=devices.has_s1985_switched_io,
+        device_io_ports=devices.io_ports,
         video_standard=video_standard,
         m1_wait_states=m1_wait_states,
         flat_ram_subslot=s3.flat_ram_subslot,
