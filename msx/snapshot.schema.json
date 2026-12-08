@@ -2299,6 +2299,16 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "line_units": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "cost_set": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -2306,8 +2316,10 @@
         "bpl",
         "bpp",
         "code",
+        "cost_set",
         "dx",
         "dy",
+        "line_units",
         "log",
         "non_bitmap",
         "nx",

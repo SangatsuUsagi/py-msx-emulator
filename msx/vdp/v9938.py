@@ -246,22 +246,71 @@ _TR_REASSERT_CYCLES: int = 8
 _COST_BLANK = 0          # border, vertical blanking, or the display off (R#1 BL = 0)
 _COST_SPRITES_OFF = 1    # active line, R#8 SPD = 1
 _COST_SPRITES_ON = 2     # active line, sprites enabled
-# CE duration per unit (per byte for HMMV/HMMM/YMMM, per dot for LMMV/LMMM),
-# in 1/16 T-state, for each line kind (blank, sprites off, sprites on).
-# Fitted to a real SONY HB-F1XD (CMDTIME2 2026-11-11, CMDTIME3 2026-11-12:
-# 20 full-page SCREEN 5 commands with the display on or off, 192 or 212
-# lines, sprites on or off; every row within 2 jiffies). The sprite count
-# does not change the time, only SPD.
-_HMMV_COST16: tuple[int, int, int] = (130, 170, 177)
-_HMMM_COST16: tuple[int, int, int] = (246, 263, 366)
-_YMMM_COST16: tuple[int, int, int] = (175, 186, 334)
-_LMMV_COST16: tuple[int, int, int] = (261, 331, 368)
-_LMMM_COST16: tuple[int, int, int] = (347, 356, 525)
-_NO_COST16: tuple[int, int, int] = (1, 1, 1)  # untimed commands: a rescale is a no-op
+# CE duration of a timed block command: lines x (units x U + L) // 16
+# T-states, with (U, L) the unit and line costs in 1/16 T-state. A unit is a
+# byte for HMMV/HMMM/YMMM and a dot for LMMV/LMMM in GRAPHIC 4-7, and a dot
+# of NX for every command outside GRAPHIC 4-7. A table holds one (U, L) pair
+# per line kind (blank, sprites off, sprites on).
+_CostTable = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
+# GRAPHIC 4-7, fitted to a real SONY HB-F1XD. L comes from CMDTIME5
+# (2026-12-08: NX 2 and 16 on lines of each kind); U keeps the full-page
+# time of CMDTIME2/CMDTIME3 (2026-11-11/12: 20 full-page SCREEN 5 commands).
+# The sprite count does not change the time, only SPD.
+_HMMV_COST16: _CostTable = ((129, 167), (169, 161), (176, 177))
+_HMMM_COST16: _CostTable = ((245, 172), (262, 162), (364, 192))
+_YMMM_COST16: _CostTable = ((174, 181), (184, 248), (333, 125))
+_LMMV_COST16: _CostTable = ((260, 182), (331, 127), (367, 276))
+_LMMM_COST16: _CostTable = ((346, 151), (355, 166), (524, 264))
+# Outside GRAPHIC 4-7 the line kind does not change the time (real HB-F1XD
+# CMDTIME4-6, 2026-12-08: the same with the display on and off; openMSX
+# also picks its access slots there from the mode alone). Least-squares fit
+# over CMDTIME4-6; a negative L is a fitted constant (units >= 1, so a line
+# total stays positive). Character modes: GRAPHIC 1-3 and MULTICOLOUR.
+_HMMV_CHAR_COST16: _CostTable = ((174, 1), (174, 1), (174, 1))
+_HMMM_CHAR_COST16: _CostTable = ((359, -110), (359, -110), (359, -110))
+_YMMM_CHAR_COST16: _CostTable = ((336, 62), (336, 62), (336, 62))
+_LMMV_CHAR_COST16: _CostTable = ((367, 264), (367, 264), (367, 264))
+_LMMM_CHAR_COST16: _CostTable = ((519, 291), (519, 291), (519, 291))
+# Text modes: TEXT 1 and TEXT 2.
+_HMMV_TEXT_COST16: _CostTable = ((215, -22), (215, -22), (215, -22))
+_HMMM_TEXT_COST16: _CostTable = ((453, -294), (453, -294), (453, -294))
+_YMMM_TEXT_COST16: _CostTable = ((368, 182), (368, 182), (368, 182))
+_LMMV_TEXT_COST16: _CostTable = ((449, 312), (449, 312), (449, 312))
+_LMMM_TEXT_COST16: _CostTable = ((603, 254), (603, 254), (603, 254))
+# Untimed commands: every line total is the units, so a rescale is a no-op.
+_NO_COST16: _CostTable = ((1, 0), (1, 0), (1, 0))
+# Which table set a command was timed with (_cmd_cost_set, saved).
+_COST_SET_BITMAP = 0
+_COST_SET_CHAR = 1
+_COST_SET_TEXT = 2
 
 
-def _cost16_of(cmd: int) -> tuple[int, int, int]:
-    """The cost table of a timed block command (HMMV also outside GRAPHIC 4-7)."""
+def _cost16_of(cmd: int, cost_set: int) -> _CostTable:
+    """The cost table of a timed block command for a table set."""
+    if cost_set == _COST_SET_CHAR:
+        if cmd == _CMD_HMMV:
+            return _HMMV_CHAR_COST16
+        if cmd == _CMD_HMMM:
+            return _HMMM_CHAR_COST16
+        if cmd == _CMD_YMMM:
+            return _YMMM_CHAR_COST16
+        if cmd == _CMD_LMMV:
+            return _LMMV_CHAR_COST16
+        if cmd == _CMD_LMMM:
+            return _LMMM_CHAR_COST16
+        return _NO_COST16
+    if cost_set == _COST_SET_TEXT:
+        if cmd == _CMD_HMMV:
+            return _HMMV_TEXT_COST16
+        if cmd == _CMD_HMMM:
+            return _HMMM_TEXT_COST16
+        if cmd == _CMD_YMMM:
+            return _YMMM_TEXT_COST16
+        if cmd == _CMD_LMMV:
+            return _LMMV_TEXT_COST16
+        if cmd == _CMD_LMMM:
+            return _LMMM_TEXT_COST16
+        return _NO_COST16
     if cmd == _CMD_HMMV:
         return _HMMV_COST16
     if cmd == _CMD_HMMM:
@@ -274,10 +323,21 @@ def _cost16_of(cmd: int) -> tuple[int, int, int]:
         return _LMMM_COST16
     return _NO_COST16
 
+
+def _non_bitmap_cost_set(r1: int) -> int:
+    """The table set outside GRAPHIC 4-7: text for M1 set and M2 clear (TEXT
+    1, TEXT 2; the hr_start rule), character otherwise."""
+    if (r1 & 0x10) and not (r1 & 0x08):
+        return _COST_SET_TEXT
+    return _COST_SET_CHAR
+
 # HMMV outside GRAPHIC 4-7 writes one byte per line, at (Y * 128) | 0xFF
 # (real SONY HB-F1XD, 2026-11-12: Y 0-1023, DX and NX have no effect).
 _NON_BITMAP_LINE_BYTES: int = 128
 _NON_BITMAP_LINE_OFFSET: int = 0xFF
+# Dots per line that a timed block command clips NX to outside GRAPHIC 4-7,
+# as in GRAPHIC 7 (real HB-F1XD CMDTIME4: NX 256 runs 256 units per line).
+_NON_BITMAP_DOTS: int = 256
 
 
 def _non_bitmap_line_addr(y: int) -> int:
@@ -348,6 +408,8 @@ class V9938CmdEngineState(TypedDict):
     ppb: int
     bpp: int
     tr_delay: int
+    line_units: int
+    cost_set: int
 
 
 class V9938State(TypedDict):
@@ -440,6 +502,8 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "ppb": _state_int(engine, engine_label, "ppb", 1, 8),
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
         "tr_delay": _state_int(engine, engine_label, "tr_delay", _I32_MIN, _I32_MAX),
+        "line_units": _state_int(engine, engine_label, "line_units", 0, 512),
+        "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
     }
     return {
         "palette": _state_int_list(state, label, "palette", 16, 0, 0x1FF),
@@ -537,6 +601,10 @@ class V9938:
     _cmd_transfer: bool = field(default=False, init=False, repr=False)
     _cmd_remaining: int = field(default=0, init=False, repr=False)
     _cmd_code: int = field(default=0, init=False, repr=False)
+    # Units per line and table set of the timed command, kept from dispatch
+    # for the line-kind rescale (_cmd_cycles).
+    _cmd_line_units: int = field(default=0, init=False, repr=False)
+    _cmd_cost_set: int = field(default=_COST_SET_BITMAP, init=False, repr=False)
     _cmd_dx: int = field(default=0, init=False, repr=False)
     # _cmd_dy and _cmd_sy: the Y origin when the command started. The
     # transfers now take Y from the live DY/SY registers; these stay for the
@@ -788,6 +856,7 @@ class V9938:
             "xstep": self._cmd_xstep, "ystep": self._cmd_ystep,
             "bpl": self._cmd_bpl, "ppb": self._cmd_ppb, "bpp": self._cmd_bpp,
             "tr_delay": self._tr_delay,
+            "line_units": self._cmd_line_units, "cost_set": self._cmd_cost_set,
         }
         return {
             "palette": list(self.palette),
@@ -853,6 +922,8 @@ class V9938:
         self._cmd_ppb = engine["ppb"]
         self._cmd_bpp = engine["bpp"]
         self._tr_delay = engine["tr_delay"]
+        self._cmd_line_units = engine["line_units"]
+        self._cmd_cost_set = engine["cost_set"]
         self._line_kind = self._kind_of_line(self.display_line)
 
     @property
@@ -948,6 +1019,8 @@ class V9938:
         self._cmd_remaining = 0
         self._cmd_active = False
         self._cmd_code = 0
+        self._cmd_line_units = 0
+        self._cmd_cost_set = _COST_SET_BITMAP
         self._cmd_transfer = False
         self._tr_delay = 0
         self._cmd_x = 0
@@ -1012,13 +1085,15 @@ class V9938:
                 # Rescale the remaining T-states to the new line kind's cost,
                 # rounded up: a truncated 1 would become 0, and tick() then
                 # never clears CE (the command never ends).
+                # The ratio is that of the two line totals (units x U + L).
                 # PORT-NOTE: the product needs 64 bits (_cmd_remaining up to
-                #   about 34 M times a cost up to 525); the quotient fits the
-                #   32-bit field. _cmd_remaining > 0, so truncating and floor
-                #   division agree.
-                cost16 = _cost16_of(self._cmd_code)
-                old_cost = cost16[self._line_kind]
-                new_cost = cost16[kind]
+                #   about 34 M times a line total up to about 154 K); the
+                #   quotient fits the 32-bit field. _cmd_remaining > 0, so
+                #   truncating and floor division agree.
+                cost16 = _cost16_of(self._cmd_code, self._cmd_cost_set)
+                units = self._cmd_line_units
+                old_cost = units * cost16[self._line_kind][0] + cost16[self._line_kind][1]
+                new_cost = units * cost16[kind][0] + cost16[kind][1]
                 self._cmd_remaining = (
                     self._cmd_remaining * new_cost + old_cost - 1
                 ) // old_cost
@@ -1454,15 +1529,26 @@ class V9938:
         result = _apply_log(src, dst, log & 0x7, mask) & mask
         self.vram[addr] = (existing & ~(mask << shift) & 0xFF) | (result << shift)
 
-    def _cmd_cycles(self, units: int, ny: int, cost16: tuple[int, int, int]) -> int:
-        """CE duration of a block command, in T-states: units × ny elements at
-        the current line kind's cost (cost16 is in 1/16 T-state).
+    def _cmd_cycles(self, units: int, ny: int, cost_set: int) -> int:
+        """CE duration of a timed block command (_cmd_code), in T-states:
+        ny lines × (units × U + L) // 16 at the current line kind, (U, L)
+        from the cost table of cost_set (in 1/16 T-state).
 
-        units is bytes per line for HMMV/HMMM/YMMM and dots per line for
-        LMMV/LMMM. begin_scanline rescales the result when the line kind
-        changes.
+        units is per line: bytes for HMMV/HMMM/YMMM and dots for LMMV/LMMM
+        in GRAPHIC 4-7, NX dots outside them. Both are kept for the
+        rescale in begin_scanline, so a mode change does not change them.
         """
-        return units * ny * cost16[self._line_kind] // 16
+        self._cmd_line_units = units
+        self._cmd_cost_set = cost_set
+        unit16, line16 = _cost16_of(self._cmd_code, cost_set)[self._line_kind]
+        return ny * (units * unit16 + line16) // 16
+
+    def _non_bitmap_cycles(self, units: int, lines: int) -> int:
+        """CE duration of a timed block command outside GRAPHIC 4-7: units
+        NX dots per line (clipped as in GRAPHIC 7), with the character or
+        text costs of the mode at dispatch (real HB-F1XD CMDTIME4-6)."""
+        return self._cmd_cycles(
+            units, lines, _non_bitmap_cost_set(self.regs[1]))
 
     def _cmd_reg10(self, lo: int) -> int:
         """A coordinate register pair (R#32-R#43) as a 10-bit value."""
@@ -1633,9 +1719,11 @@ class V9938:
         elif cmd == _CMD_LINE:
             self._set_cmd_reg10(_REG_DY, self._draw_line(ops, non_bitmap=True))
         elif cmd == _CMD_HMMM:
-            self._cmd_byte_copy_non_bitmap(ops, _HMMM_COST16)
+            self._cmd_byte_copy_non_bitmap(
+                ops, _clip_nx_dot_pair(ops.sx, ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS))
         elif cmd == _CMD_YMMM:
-            self._cmd_byte_copy_non_bitmap(ops, _YMMM_COST16)
+            self._cmd_byte_copy_non_bitmap(
+                ops, _clip_nx_dot(ops.dx, 0, ops.dix, _NON_BITMAP_DOTS))
 
     def _cmd_dot_read(self, x: int, y: int) -> int:
         """The source dot of POINT, SRCH and LMCM at (x, y). Outside GRAPHIC
@@ -1673,7 +1761,8 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMV_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
         """LMMM outside GRAPHIC 4-7: the SY line's dot to the DY line's dot,
@@ -1689,12 +1778,13 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMM_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot_pair(ops.sx, ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_byte_copy_non_bitmap(self, ops: _CmdOperands,
-                                  cost16: tuple[int, int, int]) -> None:
+                                  units: int) -> None:
         """HMMM and YMMM outside GRAPHIC 4-7: the SY line's byte to the DY
-        line's byte, one per line."""
+        line's byte, one per line, timed for `units` dots per line."""
         sy = ops.sy
         dy = ops.dy
         ys = ops.ys
@@ -1706,7 +1796,7 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, cost16)
+        self._cmd_remaining = self._non_bitmap_cycles(units, lines)
 
     def _cmd_point(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1817,7 +1907,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMV_COST16)
+        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_lmmm(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1848,7 +1938,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_hmmv(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1875,7 +1965,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMV_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
         """HMMV outside GRAPHIC 4-7: one CLR byte per line at
@@ -1890,7 +1980,8 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _HMMV_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_hmmm(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1920,7 +2011,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_ymmm(self, ops: _CmdOperands) -> None:
         sy = ops.sy
@@ -1949,7 +2040,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _YMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_cpu_feed(self, cmd: int, ops: _CmdOperands) -> None:
         dx = ops.dx
