@@ -10,11 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 # S#0 bits: F (vertical scan interrupt), 5S (5th/9th sprite), C (sprite
-# coincidence), and the sprite number that 5S latches.
+# coincidence).
 _S0_F = 0x80
 _S0_5S = 0x40
 _S0_C = 0x20
-_S0_SPRITE = 0x1F
 
 # S#2 bit 1: current field (even/odd), toggles once per frame. Computed by
 # v9938_renderer._update_field_parity into the render status (once per render)

@@ -902,8 +902,8 @@ def _render_sprites_for_mode(
     row_vscroll, when given, supplies the per-scanline vscroll (banded mode,
     where R#23 may change mid-frame); otherwise the scalar regs[23] is
     used. row_spd likewise carries the per-scanline SPD (R#8 sprite-disable)
-    so a split screen can blank sprites over just one band. TEXT1 (M1) and
-    TEXT2 (M1+M4) draw no sprites, nor does a blanked display (BL=0).
+    so a split screen can blank sprites over just one band. The modes
+    without a sprite plane draw none (_sprite_mode_of).
     """
     mode = _sprite_mode_of(regs)
     if mode == _SPRITES_NONE:

@@ -1680,8 +1680,9 @@ class V9938:
 
     def _cmd_geometry(self) -> tuple[int, int, int]:
         """Return (bytes_per_line, pixels_per_byte, bits_per_pixel) for the
-        current screen mode. The command engine addresses raw VRAM linearly,
-        independent of the display base register R#2.
+        current screen mode, in CPU-linear byte units, independent of the
+        display base register R#2; _vram_byte_addr maps the result to
+        planar VRAM in GRAPHIC 6 and GRAPHIC 7.
         """
         r0 = self.regs[0]
         m3 = (r0 >> 1) & 1
@@ -1908,7 +1909,8 @@ class V9938:
 
         A real SONY HB-F1XD (CMDSCAN2-5) writes VRAM for HMMV, PSET, LMMV,
         LMMM, LINE, HMMM and YMMM there, one byte or dot per line at
-        _non_bitmap_line_addr(Y); DX, SX and NX have no effect. POINT, SRCH,
+        _non_bitmap_line_addr(Y); DX, SX and NX do not change which byte is
+        written, but NX (clipped as in GRAPHIC 7) sets the time. POINT, SRCH,
         LMCM, LMMC and HMMC (CMDSCAN6) run their GRAPHIC 4 paths, which read
         and write the line byte while _cmd_non_bitmap is set (_cmd_dot_read,
         _cmd_data_write); HMMC writes one byte per line. openMSX ends every
