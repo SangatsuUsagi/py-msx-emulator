@@ -46,9 +46,12 @@ def _make_vdp(r0: int = _G4) -> V9938:
 
 def _tick_to(vdp: V9938, total: int, done: int, num: int, den: int) -> None:
     """Tick until the HMMV has written `done` of its `total` bytes, with each
-    byte taking num/den of its normal time (the line kind does not change)."""
-    cost = _HMMV_COST16[vdp._line_kind]
-    target = (total - done) * cost * num // (16 * den)
+    byte taking num/den of its normal time (the line kind does not change).
+    A line of `cols` bytes costs (cols x U + L) / 16, L spread over its bytes."""
+    cols = vdp._cmd_line_units
+    unit16, line16 = _HMMV_COST16[vdp._line_kind]
+    line_cost = (cols * unit16 + line16) * num
+    target = (total - done) * line_cost // (16 * den * cols)
     vdp.tick(vdp._cmd_remaining - target)
 
 

@@ -2122,11 +2122,18 @@ class V9938:
     def _hmmv_bytes_done(self) -> int:
         """The bytes the followed HMMV has reached, from its time left."""
         geom = self._hmmv_geom
-        total = geom[_HG_COLS] * geom[_HG_ROWS]
+        cols = geom[_HG_COLS]
+        total = cols * geom[_HG_ROWS]
         if self._cmd_remaining <= 0:
             return total
-        cost = _HMMV_COST16[self._line_kind] * self._cmd_slow_num
-        left = (self._cmd_remaining * 16 * self._cmd_slow_den + cost - 1) // cost
+        # A line of `cols` bytes costs (cols x U + L) x num / (16 x den);
+        # its line cost L is spread evenly over the line's bytes.
+        # PORT-NOTE: the products need 64 bits.
+        unit16, line16 = _HMMV_COST16[self._line_kind]
+        line_cost = (cols * unit16 + line16) * self._cmd_slow_num
+        left = (
+            self._cmd_remaining * 16 * self._cmd_slow_den * cols + line_cost - 1
+        ) // line_cost
         if left >= total:
             return 0
         return total - left
