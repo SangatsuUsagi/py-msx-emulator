@@ -452,16 +452,18 @@ def test_rescale_when_the_line_kind_changes() -> None:
 
 
 def test_a_mode_change_keeps_the_dispatch_timing() -> None:
-    """Scenario: A mode change keeps the dispatch timing -- an HMMV started in
-    GRAPHIC 4 rescales with the GRAPHIC 4 costs after R#0 selects GRAPHIC 1."""
+    """Scenario: A mode change keeps the dispatch timing -- an LMMV started in
+    GRAPHIC 4 rescales with the GRAPHIC 4 costs after R#0 selects GRAPHIC 1
+    (an HMMV changes speed instead: test_v9938_hmmv_mode_switch.py)."""
     vdp = _make_vdp()
     _on_line(vdp, 211, lines_212=True)
-    _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=256, ny=212, clr=0x00)
+    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=256, ny=212, clr=0x00)
     vdp._cmd_remaining = 100000
     _write_reg(vdp, 0, 0x00)  # GRAPHIC 1
     vdp.begin_scanline(212)
     assert vdp._line_kind == _COST_BLANK
-    assert vdp._cmd_remaining == 73460
+    # LMMV, 256 dots: (256 x 260 + 182) / (256 x 367 + 276), rounded up
+    assert vdp._cmd_remaining == (100000 * 66742 + 94227) // 94228 == 70831
 
 
 def test_a_rescale_never_ends_a_command_at_0() -> None:
@@ -1070,12 +1072,16 @@ def test_the_line_kind_does_not_change_the_time_outside() -> None:
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
     # Real HB-F1XD (2026-10-07): CE still 1 right after R#0 selects GRAPHIC 1.
+    # An HMMV started in GRAPHIC 4 or 5 changes speed instead
+    # (test_v9938_hmmv_mode_switch.py), so this uses LMMV.
     vdp = _make_vdp()
-    _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=128, ny=200, clr=0x00)
+    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=128, ny=200, clr=0x00)
     assert vdp._status2 & _CE
+    left = vdp._cmd_remaining
     _write_reg(vdp, 0, 0x00)  # leave GRAPHIC 4 for GRAPHIC 1
     assert vdp._status2 & _CE
     assert vdp._cmd_active
+    assert vdp._cmd_remaining == left  # the same duration as without the switch
     vdp.tick(10_000_000)  # past the command's duration
     assert vdp._status2 & _CE == 0
 
