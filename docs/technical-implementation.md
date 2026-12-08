@@ -271,7 +271,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 
 `msx/vdp/v9938.py` implements the V9938, and `msx/vdp/v9938_renderer.py` holds its renderer. These are the main differences from the TMS9918A:
 
-- 128 KB VRAM
+- 128 KB VRAM. GRAPHIC 6 and GRAPHIC 7 store it planar, as a real SONY HB-F1XD does: the byte at CPU address A is at physical address `(A >> 1) | ((A & 1) << 16)`, so even bytes fill the first 64 KB and odd bytes the second. The CPU port, the command engine, the display and the sprite tables all use this map. `read_vram` and save states hold the physical layout
 - 24 control registers (R#0-R#23) plus 15 command-engine registers (R#32-R#46). A write to R#24-R#27 is only stored
 - Programmable 16-color palette (9-bit, 3 bits each of R, G and B). The `_MSX2_DEFAULT_PALETTE` that the VDP loads at reset matches the power-on values in the V9938 data book
 - Ten status registers S#0-S#9: S#0 (VBlank/sprite), S#1 (H-line FH), S#2 (command engine CE/TR, retrace HR/VR), S#3-S#6 (sprite collision coordinates), S#7 (color), S#8/S#9 (an X coordinate: the SX of the last command other than STOP, or the SRCH result, as on a real SONY HB-F1XD)
@@ -340,21 +340,31 @@ CE (S#2 bit 0) behaves in one of three ways, which depend on the command:
 
 While a command runs, the machine calls `tick(n)` after each instruction with the T-states that the instruction used. While no command runs, the machine only adds the T-states to `_line_cycle`, the horizontal-retrace timer that `tick(n)` also advances (see [H-line interrupt](#h-line-interrupt)). Software that busy-waits on S#2 bit 0 (CE) sees CE clear after the budget expires.
 
-Each block command has three costs per element, in 1/16 T-state, one for each kind of raster line. A line is blank when it is in the border or vertical blanking, or when the display is off (R#1 BL = 0). An active line is sprites-off when R#8 SPD = 1, and sprites-on otherwise. The number of sprites does not change the cost.
+A block command costs a unit cost U for each unit and a line cost L for each line, both in 1/16 T-state. In GRAPHIC 4-7 a unit is a VRAM byte for HMMV, HMMM and YMMM, and a dot for LMMV and LMMM. Each command has one (U, L) pair for each kind of raster line. A line is blank when it is in the border or vertical blanking, or when the display is off (R#1 BL = 0). An active line is sprites-off when R#8 SPD = 1, and sprites-on otherwise. The number of sprites does not change the cost.
 
-| Constant       | Blank | Sprites off | Sprites on | Unit          |
-| -------------- | ----- | ----------- | ---------- | ------------- |
-| `_HMMV_COST16` | 130   | 170         | 177        | per VRAM byte |
-| `_HMMM_COST16` | 246   | 263         | 366        | per VRAM byte |
-| `_YMMM_COST16` | 175   | 186         | 334        | per VRAM byte |
-| `_LMMV_COST16` | 261   | 331         | 368        | per dot       |
-| `_LMMM_COST16` | 347   | 356         | 525        | per dot       |
+| Constant       | Blank      | Sprites off | Sprites on | Unit          |
+| -------------- | ---------- | ----------- | ---------- | ------------- |
+| `_HMMV_COST16` | 129, 167   | 169, 161    | 176, 177   | per VRAM byte |
+| `_HMMM_COST16` | 245, 172   | 262, 162    | 364, 192   | per VRAM byte |
+| `_YMMM_COST16` | 174, 181   | 184, 248    | 333, 125   | per VRAM byte |
+| `_LMMV_COST16` | 260, 182   | 331, 127    | 367, 276   | per dot       |
+| `_LMMM_COST16` | 346, 151   | 355, 166    | 524, 264   | per dot       |
 
-At dispatch, `_cmd_remaining` is the element count times the cost of the current line kind, divided by 16. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` to the new cost. `_cmd_remaining` stays a count of T-states. The cost does not change inside a line.
+At dispatch, `_cmd_remaining` is lines × (units per line × U + L) of the current line kind, divided by 16. The engine keeps the units per line and the cost table of the command. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` by the ratio of the new and old line totals (units × U + L). `_cmd_remaining` stays a count of T-states. The cost does not change inside a line, and a mode change during a command does not change its costs.
 
-The costs come from timing full-page SCREEN 5 commands on a real SONY HB-F1XD with the display on and off, 192 and 212 lines, and sprites on and off. The emulator gives each of these times within 2 jiffies (1 jiffy is 1/60 s). GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
+The costs come from SCREEN 5 commands timed on a real SONY HB-F1XD (December 2026). Full-page commands with the display on and off, 192 and 212 lines, and sprites on and off set the time per full line. Commands 2 and 16 dots wide on lines of each kind set L. Every measured time is within 5.5%. GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
 
-Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command costs one element per line: the cost of one byte or dot of that command. POINT, SRCH, LMCM, LMMC and HMMC end at once with no VRAM write, as in openMSX. Their real behavior in these modes is not measured.
+Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command (HMMV, HMMM, YMMM, LMMV, LMMM) still costs NX dots per line, clipped at X 256 as in GRAPHIC 7 (YMMM: the dots from DX to the edge). The costs do not depend on the line kind: the HB-F1XD gives the same time with the display on and off. One table serves GRAPHIC 1-3 and MULTICOLOUR, and one serves TEXT 1 and TEXT 2. A negative L is a fitted constant, not a hardware time.
+
+| Command | GRAPHIC 1-3, MULTICOLOUR (U, L) | TEXT 1, TEXT 2 (U, L) |
+| ------- | ------------------------------- | --------------------- |
+| HMMV    | 174, 1                          | 215, -22              |
+| HMMM    | 359, -110                       | 453, -294             |
+| YMMM    | 336, 62                         | 368, 182              |
+| LMMV    | 367, 264                        | 449, 312              |
+| LMMM    | 519, 291                        | 603, 254              |
+
+These costs fit every time measured on the HB-F1XD in SCREEN 0 (WIDTH 40 and 80), 1, 2, 3 and 4, with NX 2, 16 and 256, within 2.6%. POINT, SRCH, LMCM, LMMC and HMMC end at once with no VRAM write, as in openMSX. Their real behavior in these modes is not measured.
 
 A command writes back the registers that a real HB-F1XD leaves. Each finished line moves SY, DY or both one line in the DIY direction and decrements NY. SX, DX and NX are not written back. A CPU transfer (HMMC, LMMC, LMCM) counts the lines left from the current Y register and NY, so a write during the transfer counts.
 
@@ -364,7 +374,7 @@ A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The f
 
 ### Known limitations
 
-- Command timing is approximate. The engine uses measured costs per element for each line kind, and LINE, PSET, POINT and SRCH take no time (see above). It does not model the VRAM access slots inside a line, and it does not use the per-command cycle counts of the V9938 data book.
+- Command timing is approximate. The engine uses measured costs per unit and per line, and LINE, PSET, POINT and SRCH take no time (see above). It does not model the VRAM access slots inside a line, and it does not use the per-command cycle counts of the V9938 data book.
 - The engine writes the VRAM results when the command starts, not incrementally. Software that reads VRAM while a command is nominally in progress can see the completed result before CE clears.
 - The emulator renders each frame (V9938 and TMS9918A) in one pass at the start of vertical blanking, after the CPU has run the active lines. It does not reproduce VRAM updates that follow the raster within a frame (beam-raced blits, double-buffered title screens). The banded renderer above recovers mid-frame _register_ changes, but not mid-frame VRAM content.
 
@@ -875,7 +885,7 @@ All of them are in `msx/boundary.py` and `msx/input.py`:
 | `VdpInfo`       | out            | The VDP query: the VDP kind, the control and command registers, the status registers, the palette and the command progress                                                                                                                                                                                                                                                                                                                                                                        |
 | media image     | in/out         | `bytes`, named by a `MediaId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-`MediaId` is a closed set of integer ids, 0 to 15 in this order: `SLOT1_SRAM`, `SLOT2_SRAM`, `SLOT<n>_SUB<sub>_SRAM` (an expanded-slot device, slots 1-2, sub-slots 0-3), `FMPAC_SRAM`, `RTC_CMOS`, and `DRIVE_A` to `DRIVE_D` (FDC drives 0-3). An id crosses the boundary as an integer. Python code formats a `MediaId` with `.name`.
+`MediaId` is a closed set of integer ids, 0 to 16 in this order: `SLOT1_SRAM`, `SLOT2_SRAM`, `SLOT<n>_SUB<sub>_SRAM` (an expanded-slot device, slots 1-2, sub-slots 0-3), `FMPAC_SRAM`, `RTC_CMOS`, `DRIVE_A` to `DRIVE_D` (FDC drives 0-3), and `S1985_RAM` (the S1985 switched I/O backup RAM). An id crosses the boundary as an integer. Python code formats a `MediaId` with `.name`.
 
 `VideoStandard` and `KeyboardLayout` are integer enums too. The machine YAML and the canonical MachineConfig document spell them as text (`ntsc` and `pal`, `int` and `jp`) through their `spelling` property and `from_spelling` class method.
 
@@ -910,7 +920,7 @@ All of them are in `msx/boundary.py` and `msx/input.py`:
 |  | `seek_tape(position) -> int` | Sets the position in T-states, 0 to the tape length. Another value returns `STATUS_BAD_ARGUMENT` (6), and no tape returns `STATUS_NO_MEDIUM` (5). Rewind is `seek_tape(0)`. None of the tape members changes the motor, which only the guest drives |
 | Inspection | `cpu_registers() -> CpuRegisters` | The register file |
 |  | `read_memory(addr, length) -> bytes` | Reads as the CPU would in the current slot selection, wrapping at 0xFFFF. It triggers no watchpoint. A memory-mapped device register reads with its side effects. A length outside 0-0x10000 gives `b""` and sets `last_error_text()` |
-|  | `vram_size()`, `read_vram(addr, length) -> bytes` | 0x4000 or 0x20000. The read wraps at the VRAM size by the low address bits, so a negative address wraps to the end. A length outside 0 to the VRAM size gives `b""` and sets `last_error_text()` |
+|  | `vram_size()`, `read_vram(addr, length) -> bytes` | 0x4000 or 0x20000. The read wraps at the VRAM size by the low address bits, so a negative address wraps to the end. A length outside 0 to the VRAM size gives `b""` and sets `last_error_text()`. The bytes are in physical order, planar for GRAPHIC 6/7 (see V9938) |
 |  | `vdp_info() -> VdpInfo` | It clears no status flag |
 |  | `frame_number()`, `cycle_count`, `drive_count()`, `main_ram_range()` | `cycle_count` is a property: the T-state count since power-on. `drive_count()` is 0 without a floppy interface |
 |  | `slot_layout() -> SlotLayout` | The port 0xA8 value, the expanded primary slots as a bit mask, and the 4 secondary slot registers (0 for a slot that is not expanded). The debugger's `sl` and `st` use it |
@@ -1041,7 +1051,7 @@ Each C type is wide enough for every value the core masks, clamps or rejects: th
 
 The host takes the audio rate, the frame height and the media sizes, the cartridge SRAM sizes included, from `msx/boundary.py` (`AUDIO_SAMPLE_RATE`, `OUTPUT_HEIGHT`, ...). It keeps the MSX key names (`host/key_names.py`) itself, because no core module uses them.
 
-The header is ABI version 1.9. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
+The header is ABI version 1.10. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
 - An added function or constant raises the minor version.
 - A changed or removed declaration or macro value raises the major version and resets the minor version to 0.

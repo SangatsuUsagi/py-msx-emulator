@@ -119,6 +119,23 @@
           "type": "null"
         }
       ]
+    },
+    "s1985": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 21,
+          "maxItems": 21
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -134,6 +151,7 @@
     "printer",
     "psg",
     "rtc",
+    "s1985",
     "scc",
     "slots",
     "tape",
@@ -2300,6 +2318,16 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
+        "line_units": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "cost_set": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
         "hmmv_copy": {
           "type": "string",
           "contentEncoding": "base64",
@@ -2342,12 +2370,14 @@
         "bpl",
         "bpp",
         "code",
+        "cost_set",
         "dx",
         "dy",
         "hmmv_base",
         "hmmv_copy",
         "hmmv_geom",
         "hmmv_segs",
+        "line_units",
         "log",
         "non_bitmap",
         "nx",

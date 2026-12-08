@@ -171,6 +171,11 @@ class MachineSpec:
     # read_back option.
     rtc_read_back: RtcReadBack = RtcReadBack.PLAIN
 
+    # Whether the machine has the S1985 switched I/O device (ID 0xFE) on
+    # ports 0x40-0x4F (msx/s1985.py), resolved from the s1985_switched_io
+    # device.
+    has_s1985_switched_io: bool = False
+
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves
     # every machine configured before this became configurable.

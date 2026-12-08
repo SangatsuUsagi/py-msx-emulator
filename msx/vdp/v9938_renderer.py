@@ -21,6 +21,8 @@ from msx.vdp._v9938_defs import (
     display_height_of,
     display_width_of,
     even_odd_enabled_of,
+    is_planar,
+    planar_addr,
 )
 from msx.vdp.renderer import _CB_ROWS, _ROW_BYTES
 from msx.vdp.vdp import FramebufferFormat, _channel_tables_indexed
@@ -1522,8 +1524,9 @@ def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
     counts = [0] * (hi - lo)
     best_line = _NO_LINE
     best_sprite = 0
+    planar = is_planar(regs[0])
     for i in range(32):
-        y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
+        y_byte = _table_byte(vdp, sat_base + i * 4, planar)
         if y_byte == terminator:
             break
         # The sprite's first display line; a sprite that runs past line 255
@@ -1649,6 +1652,9 @@ def _render_sprites_mode2(
     col_base_high = attr_reg & ~0x3FF & 0x1FFFF
     col_offset_mask = 0x7F | ((regs[5] & 3) << 7)
     spt_base = (regs[6] & 0x3F) << 11
+    # GRAPHIC 6/7 keep the sprite tables planar too (openMSX swizzles the
+    # table masks there): every table byte goes through _table_byte.
+    planar = is_planar(regs[0])
 
     # TP (R#8 bit 5): colour 0 is not transparent, so a colour-0 sprite can
     # collide (openMSX VDP.hh canSpriteColor0Collide() for a non-MSX1 VDP:
@@ -1695,12 +1701,12 @@ def _render_sprites_mode2(
     sprite_runs = _sprite_runs(row_vscroll, regs[23], y_start, scan_hi, row_spd)
 
     for i in range(32):
-        y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
+        y_byte = _table_byte(vdp, sat_base + i * 4, planar)
         if y_byte == _SPRITE2_TERMINATOR:
             break
 
-        x_byte = vdp.vram[(sat_base + i * 4 + 1) & 0x1FFFF]
-        pat_idx = vdp.vram[(sat_base + i * 4 + 2) & 0x1FFFF]
+        x_byte = _table_byte(vdp, sat_base + i * 4 + 1, planar)
+        pat_idx = _table_byte(vdp, sat_base + i * 4 + 2, planar)
         # SAT 4th byte is unused in sprite mode 2; colour/EC/CC/IC come from the
         # per-line colour table byte instead.
 
@@ -1728,7 +1734,7 @@ def _render_sprites_mode2(
             src_row = sprite_row // 2 if mag else sprite_row
             # Per-line colour byte: EC(7) | CC(6) | IC(5) | 0 | colour(3:0).
             col_addr = col_base_high | ((i * 16 + src_row) & col_offset_mask)
-            col_entry = vdp.vram[col_addr & 0x1FFFF]
+            col_entry = _table_byte(vdp, col_addr, planar)
             color = col_entry & 0x0F
             or_mode = bool(col_entry & 0x40)  # CC: OR-combine with same-priority sprite
             x_pos = x_byte - 32 if (col_entry & 0x80) else x_byte  # EC: per-line shift
@@ -1753,7 +1759,9 @@ def _render_sprites_mode2(
             if color == 0 and not can0collide:
                 continue  # transparent regardless of OR mode
 
-            pixels = _sprite_row_pixels(vdp, spt_base, pat_idx, si, src_row, mask=0x1FFFF)
+            pixels = _sprite_row_pixels(
+                vdp, spt_base, pat_idx, si, src_row, mask=0x1FFFF, planar=planar
+            )
             hit_x = _plot_mode2_row(
                 sprite_buf, sprite_touched, drawn, pixels, x_pos, 2 if mag else 1,
                 line * width, screen_scale, collides=collides, or_mode=or_mode, color=color,
@@ -1776,6 +1784,15 @@ def _render_sprites_mode2(
             st.collided = True
 
 
+def _table_byte(vdp: "V9938", addr: int, planar: bool) -> int:
+    """The sprite table byte at linear address `addr` (17-bit), read from
+    its planar position in GRAPHIC 6/7."""
+    addr &= 0x1FFFF
+    if planar:
+        return vdp.vram[planar_addr(addr)]
+    return vdp.vram[addr]
+
+
 def _sprite_row_pixels(
     vdp: "V9938",
     spt_base: int,
@@ -1783,19 +1800,20 @@ def _sprite_row_pixels(
     si: int,
     src_row: int,
     mask: int = 0x3FFF,
+    planar: bool = False,
 ) -> bytes:
     if si == 0:
-        b = vdp.vram[(spt_base + pat_idx * 8 + src_row) & mask]
+        b = _table_byte(vdp, (spt_base + pat_idx * 8 + src_row) & mask, planar)
         return _UNPACK8[b]
 
     base = pat_idx & 0xFC
     if src_row < 8:
-        left = vdp.vram[(spt_base + base * 8 + src_row) & mask]
-        right = vdp.vram[(spt_base + (base + 2) * 8 + src_row) & mask]
+        left = _table_byte(vdp, (spt_base + base * 8 + src_row) & mask, planar)
+        right = _table_byte(vdp, (spt_base + (base + 2) * 8 + src_row) & mask, planar)
     else:
         r = src_row - 8
-        left = vdp.vram[(spt_base + (base + 1) * 8 + r) & mask]
-        right = vdp.vram[(spt_base + (base + 3) * 8 + r) & mask]
+        left = _table_byte(vdp, (spt_base + (base + 1) * 8 + r) & mask, planar)
+        right = _table_byte(vdp, (spt_base + (base + 3) * 8 + r) & mask, planar)
 
     return _UNPACK8[left] + _UNPACK8[right]
 
@@ -1918,10 +1936,15 @@ def _render_g6(
     # Same hi/lo translate approach as G4 but 256 VRAM bytes → 512 output pixels.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
+    # Planar VRAM (is_planar): the even bytes of a 256-byte row sit at
+    # row_base >> 1 in the first bank, the odd bytes 64 KB above.
+    row = bytearray(256)
     for y in range(y_start, ye):
         row_base = (base + ((y + vscroll) & line_mask) * 256) & 0x1FFFF  # 256 bytes/line
         bx = y * w
-        row = bytes(vram[row_base : row_base + 256])
+        half = row_base >> 1
+        row[0::2] = vram[half : half + 128]
+        row[1::2] = vram[0x10000 + half : 0x10000 + half + 128]
         buf[bx : bx + w : 2] = row.translate(lut_hi)
         buf[bx + 1 : bx + w : 2] = row.translate(lut_lo)
 
@@ -1970,7 +1993,11 @@ def _render_g7(
     for y in range(y_start, ye):
         row_base = (base + ((y + vscroll) & line_mask) * _W) & 0x1FFFF
         bx = y * _W
-        buf[bx : bx + _W] = vram[row_base : row_base + _W]  # whole row, one C-level copy
+        # Planar VRAM (is_planar): even dots from the first bank at
+        # row_base >> 1, odd dots from the same offset 64 KB above.
+        half = row_base >> 1
+        buf[bx : bx + _W : 2] = vram[half : half + 128]
+        buf[bx + 1 : bx + _W : 2] = vram[0x10000 + half : 0x10000 + half + 128]
 
 
 # ---------------------------------------------------------------------------

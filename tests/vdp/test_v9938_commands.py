@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from msx.vdp.v9938 import _HMMV_COST16, _LMMV_COST16, V9938
+from tests.planar_vram import phys
 
 
 def _make_vdp() -> V9938:
@@ -645,7 +646,7 @@ def _srchx_vdp(r0: int, bpl: int, ppb: int) -> V9938:
     vdp.regs[0] = r0
     for x in (44, 252):
         addr = 50 * bpl + x // ppb
-        vdp.vram[addr] = 0x70 if ppb == 2 else 0x07
+        vdp.vram[phys(r0, addr)] = 0x70 if ppb == 2 else 0x07
     return vdp
 
 
@@ -803,8 +804,10 @@ def test_lmmv_ce_duration_is_pixel_unit() -> None:
     hmmv = _make_vdp()
     _dispatch_cmd(hmmv, cmd_code=0xC, dx=0, dy=0, nx=8, ny=2, clr=0x01)
     kind = lmmv._line_kind
-    assert lmmv._cmd_remaining == 8 * 2 * _LMMV_COST16[kind] // 16         # nx*ny dots
-    assert hmmv._cmd_remaining == (8 // 2) * 2 * _HMMV_COST16[kind] // 16  # (nx/ppb)*ny bytes
+    unit16, line16 = _LMMV_COST16[kind]
+    assert lmmv._cmd_remaining == 2 * (8 * unit16 + line16) // 16         # nx dots per line
+    unit16, line16 = _HMMV_COST16[kind]
+    assert hmmv._cmd_remaining == 2 * ((8 // 2) * unit16 + line16) // 16  # nx/ppb bytes per line
 
 
 def test_lmmm_ce_clears_after_full_tick() -> None:

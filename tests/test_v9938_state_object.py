@@ -59,6 +59,8 @@ def _busy_vdp() -> V9938:
     vdp._cmd_ppb = 2
     vdp._cmd_bpp = 4
     vdp._tr_delay = 7
+    vdp._cmd_line_units = 16
+    vdp._cmd_cost_set = 2
     vdp.blink_state = True
     vdp.blink_count = 17
     vdp._sprite_check_line = 57
@@ -106,7 +108,9 @@ def _corrupt(state: dict, path: tuple[str, ...], value: object) -> dict:
 @pytest.mark.parametrize(
     ("path", "value"),
     [
-        (("cmd_engine", "tr_delay"), "x"),       # last engine field, wrong type
+        (("cmd_engine", "cost_set"), "x"),       # last engine field, wrong type
+        (("cmd_engine", "cost_set"), 3),         # bitmap, character or text
+        (("cmd_engine", "line_units"), 513),     # units per line <= 512
         (("cmd_engine", "bpp"), 0),              # below range
         (("cmd_engine", "ystep"), 2),            # above range
         (("cmd_engine", "active"), 1),           # int where a bool is expected

@@ -155,7 +155,7 @@ def test_media_ids_are_integers() -> None:
     assert subslot_sram_id(1, 0) is MediaId.SLOT1_SUB0_SRAM
     assert subslot_sram_id(2, 3) is MediaId.SLOT2_SUB3_SRAM
     # The values are fixed, in declaration order.
-    assert [int(member) for member in MediaId] == list(range(16))
+    assert [int(member) for member in MediaId] == list(range(17))
 
 
 @pytest.mark.parametrize("make_id", [
