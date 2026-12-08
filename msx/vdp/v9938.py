@@ -560,6 +560,76 @@ def _parse_hmmv_follow(obj: object, label: str) -> V9938HmmvFollowState:
     }
 
 
+def _hmmv_copy_span(dy: int, ys: int, rows: int) -> tuple[int, int]:
+    """The VRAM a followed HMMV copies at dispatch: whole line pairs from
+    the first to the last line it fills, as (base, end) byte addresses."""
+    first = dy
+    last = dy + (rows - 1) * ys
+    if last < first:
+        first, last = last, first
+    return (first & ~1) * _FOLLOW_LINE_BYTES, ((last | 1) + 1) * _FOLLOW_LINE_BYTES
+
+
+def _check_hmmv_follow(engine: V9938CmdEngineState, label: str) -> None:
+    """Reject a followed-HMMV state the engine cannot make: one that is off
+    but not at its defaults, or one whose copy, segments or speed factor do
+    not fit its geometry (_start_hmmv_follow, _add_hmmv_seg)."""
+    follow = engine["hmmv"]
+    starts = follow["seg_start"]
+    rules = follow["seg_rule"]
+    lows = follow["seg_low"]
+    if not follow["active"]:
+        defaults: V9938HmmvFollowState = {
+            "active": False, "col": 0, "xs": 1, "cols": 0, "dy": 0, "ys": 1,
+            "rows": 0, "clr": 0, "base": 0, "copy": bytearray(),
+            "seg_start": [], "seg_rule": [], "seg_low": [],
+            "slow_num": 1, "slow_den": 1,
+        }
+        if follow != defaults:
+            raise SchemaError(f"{label}: an inactive follow must hold the defaults")
+        return
+    if not engine["active"] or engine["code"] != _CMD_HMMV:
+        raise SchemaError(f"{label}.active: no HMMV is running")
+    if follow["xs"] not in (-1, 1) or follow["ys"] not in (-1, 1):
+        raise SchemaError(f"{label}.xs/ys must be 1 or -1")
+    cols = follow["cols"]
+    rows = follow["rows"]
+    if cols < 1 or rows < 1:
+        raise SchemaError(f"{label}.cols/rows must be at least 1")
+    last = follow["dy"] + (rows - 1) * follow["ys"]
+    if last < 0 or last > 0x3FF:
+        raise SchemaError(f"{label}.rows: the last line {last} is outside 0-1023")
+    base, end = _hmmv_copy_span(follow["dy"], follow["ys"], rows)
+    if follow["base"] != base or len(follow["copy"]) != end - base:
+        raise SchemaError(f"{label}.copy must cover lines {base >> 7}-{(end >> 7) - 1}")
+    count = len(starts)
+    if count == 0 or len(rules) != count or len(lows) != count:
+        raise SchemaError(f"{label}.seg_*: the three lists need one entry per segment")
+    if starts[0] != 0:
+        raise SchemaError(f"{label}.seg_start must start at byte 0")
+    for k in range(1, count):
+        if starts[k] <= starts[k - 1] or starts[k] > cols * rows:
+            raise SchemaError(f"{label}.seg_start[{k}] must rise and stay within the bytes")
+    for k in range(count):
+        if rules[k] == _SEG_BITMAP and lows[k] != 0:
+            raise SchemaError(f"{label}.seg_low[{k}] must be 0 for a bitmap segment")
+    factor = (follow["slow_num"], follow["slow_den"])
+    if factor not in ((1, 1), _FOLLOW_SLOW, _FOLLOW_SLOW_TEXT):
+        raise SchemaError(f"{label}.slow_num/slow_den: {factor} is not a speed factor")
+
+
+def _check_line_total(engine: V9938CmdEngineState, remaining: int, label: str) -> None:
+    """Reject a timed command with time left whose line total (units x U +
+    L) is not positive on some line kind: begin_scanline divides by it."""
+    if remaining <= 0:
+        return
+    table = _cost16_of(engine["code"], engine["cost_set"])
+    units = engine["line_units"]
+    for kind in range(3):
+        if units * table[kind][0] + table[kind][1] <= 0:
+            raise SchemaError(f"{label}.line_units: {units} gives no positive line total")
+
+
 def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
     """Validate a JSON-decoded V9938 state object (the snapshot's
     `vdp.v9938`) into a V9938State.
@@ -597,6 +667,9 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "line_units": _state_int(engine, engine_label, "line_units", 0, 512),
         "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
     }
+    cmd_remaining = _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX)
+    _check_hmmv_follow(cmd_engine, f"{engine_label}.hmmv")
+    _check_line_total(cmd_engine, cmd_remaining, engine_label)
     return {
         "palette": _state_int_list(state, label, "palette", 16, 0, 0x1FF),
         "cmd_regs": _state_int_list(state, label, "cmd_regs", 15, 0, 0xFF),
@@ -604,7 +677,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "status2": _state_int(state, label, "status2", 0, 0xFF),
         "status8": _state_int(state, label, "status8", 0, 0xFF),
         "status9": _state_int(state, label, "status9", 0, 0xFF),
-        "cmd_remaining": _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX),
+        "cmd_remaining": cmd_remaining,
         "cmd_engine": cmd_engine,
         "collision_x": _state_int(state, label, "collision_x", 0, 0x3FF),
         "collision_y": _state_int(state, label, "collision_y", 0, 0x3FF),
@@ -2127,12 +2200,7 @@ class V9938:
         follow.ys = ys
         follow.rows = rows
         follow.clr = clr
-        first = dy
-        last = dy + (rows - 1) * ys
-        if last < first:
-            first, last = last, first
-        base = (first & ~1) * _FOLLOW_LINE_BYTES
-        end = ((last | 1) + 1) * _FOLLOW_LINE_BYTES  # at most 1024 lines: 128 KB
+        base, end = _hmmv_copy_span(dy, ys, rows)  # at most 1024 lines: 128 KB
         size = end - base
         self._hmmv_copy[0:size] = memoryview(self.vram)[base:end]
         self._hmmv_copy_len = size
