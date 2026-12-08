@@ -3,6 +3,7 @@ import pytest
 
 from msx.vdp._v9938_defs import even_odd_enabled_of
 from msx.vdp.v9938 import _MSX2_DEFAULT_PALETTE, V9938
+from tests.planar_vram import phys
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -162,7 +163,7 @@ def test_port_98_address_carries_in_every_m4_m5_mode(r0: int) -> None:
     _set_write_addr(vdp, 0x3FFF)
     vdp.write_port(0x98, 0xAA)
     vdp.write_port(0x98, 0xBB)
-    assert vdp.vram[0x4000] == 0xBB
+    assert vdp.vram[phys(r0, 0x4000)] == 0xBB  # planar in G6/G7
     assert vdp.regs[14] == 0x01
 
 

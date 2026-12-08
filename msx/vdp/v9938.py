@@ -31,6 +31,8 @@ from msx.vdp._v9938_defs import (
     _RegChange,
     display_height_of,
     display_width_of,
+    is_planar,
+    planar_addr,
 )
 from msx.vdp.vdp import FramebufferFormat, Rgb24RowCache
 
@@ -1159,7 +1161,10 @@ class V9938:
         value &= 0xFF
         port &= 0x03
         if port == 0:
-            self.vram[self._addr] = value
+            addr = self._addr
+            if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+                addr = (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+            self.vram[addr] = value
             # A data-port write also refills the read-ahead buffer: confirmed
             # on a real SONY HB-F1XD (2026-10-07: IN after OUT returns the
             # written byte); openMSX agrees.
@@ -1225,7 +1230,7 @@ class V9938:
                 # Combine 14-bit address from this write with R#14 high bits.
                 self._addr = (self.regs[14] & 0x07) << 14 | (value & 0x3F) << 8 | low
                 if not (value & 0x40):  # bit6=0 → read mode: preload buffer
-                    self._read_buf = self.vram[self._addr]
+                    self._read_buf = self._cpu_vram_read()
                     self._advance_addr()
 
     def _write_register(self, reg: int, value: int) -> None:
@@ -1286,7 +1291,10 @@ class V9938:
         port &= 0x03
         if port == 0:
             result = self._read_buf
-            self._read_buf = self.vram[self._addr]
+            addr = self._addr
+            if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+                addr = (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+            self._read_buf = self.vram[addr]
             addr = self._addr + 1
             if addr & 0x3FFF:  # no A13-A0 wrap: the common case, kept inline
                 self._addr = addr
@@ -1420,18 +1428,32 @@ class V9938:
             return 128, 4, 2
         return 128, 2, 4   # GRAPHIC 4 (SCREEN 5): 256 wide, 4 bpp (default)
 
+    def _cpu_vram_read(self) -> int:
+        """The VRAM byte at the CPU address pointer (planar in GRAPHIC 6/7)."""
+        if is_planar(self.regs[0]):
+            return self.vram[planar_addr(self._addr)]
+        return self.vram[self._addr]
+
     def _vram_byte_addr(self, x: int, y: int) -> int:
-        """Linear VRAM byte address for command-engine pixel (x, y).
+        """Physical VRAM byte address for command-engine pixel (x, y).
 
         The X byte offset wraps within its own row so a blit that runs past the
         right edge stays on its row instead of spilling into the next row.
-        In-bounds pixels (x < screen width) are unaffected.
+        In-bounds pixels (x < screen width) are unaffected. GRAPHIC 6 and
+        GRAPHIC 7 map the linear address to the planar one (is_planar).
         """
-        return (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
+        addr = (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
+        if is_planar(self.regs[0]):
+            return planar_addr(addr)
+        return addr
 
     def _vram_byte_addr_col(self, col: int, y: int) -> int:
-        """Linear VRAM address of byte column `col` on row y (byte-unit commands)."""
-        return (y * self._cmd_bpl + col % self._cmd_bpl) & 0x1FFFF
+        """Physical VRAM address of byte column `col` on row y (byte-unit
+        commands), planar in GRAPHIC 6 and GRAPHIC 7."""
+        addr = (y * self._cmd_bpl + col % self._cmd_bpl) & 0x1FFFF
+        if is_planar(self.regs[0]):
+            return planar_addr(addr)
+        return addr
 
     def _vram_pixel_read(self, x: int, y: int) -> int:
         """Return the pixel value at (x, y) for the current screen mode."""

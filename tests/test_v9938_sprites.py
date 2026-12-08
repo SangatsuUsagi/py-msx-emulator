@@ -1,6 +1,7 @@
 """Tests for V9938 sprite mode 2 (SCREEN 4–8)."""
 from msx.vdp._v9938_defs import _RegChange
 from msx.vdp.v9938 import V9938
+from tests.planar_vram import planar_from_linear
 from tests.render_geometry import active_region
 from tests.vdp.conftest import _render_frame_v9938 as render_frame
 
@@ -968,6 +969,7 @@ def test_sprite_mode2_screen8_uses_fixed_sprite_palette() -> None:
     _write_col_entry(vdp, 0, 0, color=8)
     vdp.vram[0] = 0x80  # sprite pattern row 0, leftmost pixel
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[1 * 256 + 0] == 0x9D   # fixed GRAPHIC7 sprite palette entry 8
     assert buf[1 * 256 + 0] != 0x3C   # not the programmable-palette result
@@ -1068,6 +1070,7 @@ def test_sprite_mode2_512_mode_doubles_horizontally() -> None:
     _write_col_entry(vdp, 0, 0, color=7)
     vdp.vram[0] = 0x80  # pattern row 0, leftmost dot
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert len(buf) == 512 * vdp.display_height
     # sprite dot at sx=10 → doubled to columns 20 and 21 on scan line 1
