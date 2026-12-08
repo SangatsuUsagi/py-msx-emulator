@@ -145,7 +145,7 @@ RPC のメソッドは、`--break-point`、`--watch-point` オプションや `b
 
 - **`memory.read`**：params は `{ address, length? }`（デフォルト 16）→ `{ address, data }`。`data` はスペース区切りの 16 進バイト列です。長さは 0〜0x10000 です。それ以外の長さは invalid-params エラー（`-32602`）になります。
 - **`memory.write`** _（一時停止が必要）_：params は `{ address, data }`（16 進バイト、例：`"3E 01 C9"`）→ `{ written }`。
-- **`memory.read_vram`**：params は `{ address, length? }`（デフォルト 32）→ `{ address, data }`。アドレスは VRAM サイズ（0x4000 か 0x20000）内でラップするので、MSX2 では 0xFFFF より上のアドレスで 64 KB より上の VRAM を読めます。そのとき結果の `address` は 16 進 5 桁（`0x1C000`）です。長さは 0〜VRAM サイズです。それ以外の長さは invalid-params エラー（`-32602`）になります。
+- **`memory.read_vram`**：params は `{ address, length? }`（デフォルト 32）→ `{ address, data }`。アドレスは VRAM サイズ（0x4000 か 0x20000）内でラップするので、MSX2 では 0xFFFF より上のアドレスで 64 KB より上の VRAM を読めます。そのとき結果の `address` は 16 進 5 桁（`0x1C000`）です。長さは 0〜VRAM サイズです。それ以外の長さは invalid-params エラー（`-32602`）になります。アドレスは VRAM の物理アドレスです。GRAPHIC 6 と GRAPHIC 7（SCREEN 7 と 8）では V9938 が VRAM を planar 配置で持つので、CPU がアドレス A に書いたバイトは `(A >> 1) | ((A & 1) << 16)` にあります。
 - **`memory.disassemble`**：params は `{ address, count? }`（デフォルト 10）→ `{ instructions: [{ address, bytes, mnemonic }] }`。
 
 ### VDP

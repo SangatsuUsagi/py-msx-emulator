@@ -38,6 +38,7 @@ from msx.vdp.v9938 import (
     _YMMM_COST16,
     V9938,
 )
+from tests.planar_vram import phys
 
 # Screen-mode register values for the four command-capable modes, plus one
 # mode in which the V9938 does not execute commands at all.
@@ -175,7 +176,7 @@ def test_pset_dot_geometry_per_screen_mode(
     any command register (GRAPHIC 4/5/6/7 = 4/2/4/8 bits per dot)."""
     vdp = _make_vdp(r0)
     _dispatch(vdp, cmd_code=0x5, dx=dot_x, dy=0, clr=colour)
-    assert vdp.vram[expected_addr] == expected_byte
+    assert vdp.vram[phys(r0, expected_addr)] == expected_byte  # linear address
 
 
 def test_graphic5_colour_is_masked_to_two_bits() -> None:

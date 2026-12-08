@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from msx.vdp.v9938 import _HMMV_COST16, _LMMV_COST16, V9938
+from tests.planar_vram import phys
 
 
 def _make_vdp() -> V9938:
@@ -645,7 +646,7 @@ def _srchx_vdp(r0: int, bpl: int, ppb: int) -> V9938:
     vdp.regs[0] = r0
     for x in (44, 252):
         addr = 50 * bpl + x // ppb
-        vdp.vram[addr] = 0x70 if ppb == 2 else 0x07
+        vdp.vram[phys(r0, addr)] = 0x70 if ppb == 2 else 0x07
     return vdp
 
 

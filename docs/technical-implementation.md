@@ -271,7 +271,7 @@ The bus holds the machine's trace buffer (`_trace`). While `TRACE_DEBUG` is on i
 
 `msx/vdp/v9938.py` implements the V9938, and `msx/vdp/v9938_renderer.py` holds its renderer. These are the main differences from the TMS9918A:
 
-- 128 KB VRAM
+- 128 KB VRAM. GRAPHIC 6 and GRAPHIC 7 store it planar, as a real SONY HB-F1XD does: the byte at CPU address A is at physical address `(A >> 1) | ((A & 1) << 16)`, so even bytes fill the first 64 KB and odd bytes the second. The CPU port, the command engine, the display and the sprite tables all use this map. `read_vram` and save states hold the physical layout
 - 24 control registers (R#0-R#23) plus 15 command-engine registers (R#32-R#46). A write to R#24-R#27 is only stored
 - Programmable 16-color palette (9-bit, 3 bits each of R, G and B). The `_MSX2_DEFAULT_PALETTE` that the VDP loads at reset matches the power-on values in the V9938 data book
 - Ten status registers S#0-S#9: S#0 (VBlank/sprite), S#1 (H-line FH), S#2 (command engine CE/TR, retrace HR/VR), S#3-S#6 (sprite collision coordinates), S#7 (color), S#8/S#9 (an X coordinate: the SX of the last command other than STOP, or the SRCH result, as on a real SONY HB-F1XD)
@@ -910,7 +910,7 @@ All of them are in `msx/boundary.py` and `msx/input.py`:
 |  | `seek_tape(position) -> int` | Sets the position in T-states, 0 to the tape length. Another value returns `STATUS_BAD_ARGUMENT` (6), and no tape returns `STATUS_NO_MEDIUM` (5). Rewind is `seek_tape(0)`. None of the tape members changes the motor, which only the guest drives |
 | Inspection | `cpu_registers() -> CpuRegisters` | The register file |
 |  | `read_memory(addr, length) -> bytes` | Reads as the CPU would in the current slot selection, wrapping at 0xFFFF. It triggers no watchpoint. A memory-mapped device register reads with its side effects. A length outside 0-0x10000 gives `b""` and sets `last_error_text()` |
-|  | `vram_size()`, `read_vram(addr, length) -> bytes` | 0x4000 or 0x20000. The read wraps at the VRAM size by the low address bits, so a negative address wraps to the end. A length outside 0 to the VRAM size gives `b""` and sets `last_error_text()` |
+|  | `vram_size()`, `read_vram(addr, length) -> bytes` | 0x4000 or 0x20000. The read wraps at the VRAM size by the low address bits, so a negative address wraps to the end. A length outside 0 to the VRAM size gives `b""` and sets `last_error_text()`. The bytes are in physical order, planar for GRAPHIC 6/7 (see V9938) |
 |  | `vdp_info() -> VdpInfo` | It clears no status flag |
 |  | `frame_number()`, `cycle_count`, `drive_count()`, `main_ram_range()` | `cycle_count` is a property: the T-state count since power-on. `drive_count()` is 0 without a floppy interface |
 |  | `slot_layout() -> SlotLayout` | The port 0xA8 value, the expanded primary slots as a bit mask, and the 4 secondary slot registers (0 for a slot that is not expanded). The debugger's `sl` and `st` use it |

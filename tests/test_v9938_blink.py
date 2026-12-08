@@ -3,6 +3,7 @@ GRAPHIC4-7 page alternation (openspec vdp-v9938 "V9938 R#13 blink timer",
 "V9938 TEXT2 mode", "V9938 interlace mode (R#9 IL/EO)")."""
 from msx.vdp.v9938 import V9938
 from msx.vdp.v9938_renderer import render_frame
+from tests.planar_vram import planar_from_linear
 from tests.render_geometry import active_region
 
 
@@ -146,6 +147,7 @@ def test_screen7_blink_on_shows_page_0() -> None:
     vdp.vram[0x00000] = 0x3E
     vdp.vram[0x10000] = 0x5E
     vdp.blink_state = True
+    planar_from_linear(vdp)  # built at linear addresses
     assert _active(vdp)[0] == 3
     vdp.blink_state = False
     assert _active(vdp)[0] == 5

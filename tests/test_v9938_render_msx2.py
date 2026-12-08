@@ -1,6 +1,7 @@
 """Tests for V9938 MSX2-specific screen modes: SCREEN 4–8."""
 from msx.vdp.v9938 import V9938
 from msx.vdp.v9938_renderer import grb332_to_rgb, render_frame
+from tests.planar_vram import planar_from_linear
 from tests.render_geometry import active_region
 
 
@@ -198,6 +199,7 @@ def test_screen8_second_pixel() -> None:
     vdp.regs[2] = 0x00
     vdp.vram[1] = 0x24  # second pixel
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[1] == 0x24
 
@@ -210,6 +212,7 @@ def test_screen8_vram_base_from_r2() -> None:
     vdp.vram[0x0000]  = 0xFF   # decoy at offset 0 — must NOT appear
     vdp.vram[0x10000] = 0x42   # first pixel at actual base
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[0] == 0x42
 
@@ -493,6 +496,7 @@ def test_screen7_second_byte_is_next_two_pixels() -> None:
     vdp.vram[0] = 0xAB
     vdp.vram[1] = 0xCD   # pixels 2 and 3
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[2] == 0x0C
     assert buf[3] == 0x0D
@@ -506,6 +510,7 @@ def test_screen7_vram_base_from_r2() -> None:
     vdp.vram[0x0000]  = 0xFF   # decoy
     vdp.vram[0x10000] = 0x5E   # high nibble = 5
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[0] == 5
 
@@ -530,6 +535,7 @@ def test_screen7_second_row_offset() -> None:
     vdp.regs[2] = 0x00
     vdp.vram[256] = 0x70   # row 1, first byte: high nibble = 7
 
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[1 * 512 + 0] == 7
 
@@ -686,6 +692,7 @@ def test_screen7_page_alternates_by_frame_parity_when_eo_enabled() -> None:
     vdp.vram[0x00000] = 0xCD
 
     vdp.frame_count = 0
+    planar_from_linear(vdp)  # built at linear addresses
     assert _active(vdp)[0] == 0x0C  # first field: page 0
 
     vdp.frame_count = 1
@@ -771,6 +778,7 @@ def test_screen8_page_alternates_by_frame_parity_when_eo_enabled() -> None:
     vdp.vram[0x00000] = 0xCD  # page 0 content
 
     vdp.frame_count = 0
+    planar_from_linear(vdp)  # built at linear addresses
     assert _active(vdp)[0] == 0xCD  # first field: page 0
 
     vdp.frame_count = 1
@@ -885,6 +893,7 @@ def test_r2_line_mask_keeps_the_page_in_g7() -> None:
     vdp.vram[0x10000 + 6 * 256] = 0x42
     vdp.vram[0x10000 + 70 * 256] = 0xFF  # decoy: the unmasked row
     vdp.vram[6 * 256] = 0x11             # decoy: page 0
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[70 * 256] == 0x42
 
@@ -905,5 +914,6 @@ def test_r2_line_mask_applies_in_g6() -> None:
     vdp.regs[2] = 0x1E
     vdp.vram[1 * 256] = 0x50
     vdp.vram[9 * 256] = 0xA0   # decoy
+    planar_from_linear(vdp)  # built at linear addresses
     buf = _active(vdp)
     assert buf[9 * 512] == 5
