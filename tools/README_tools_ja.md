@@ -131,7 +131,7 @@ python tools/bas2wav.py PROGRAM.BAS program.wav --invert   # 信号を反転
 2. MSX で `LOAD"CAS:"` を入力します（読み込み後にそのまま実行するなら `RUN"CAS:"`）。
 3. WAV を再生します。ファイルが見つかると、MSX に `Found:` とファイル名が表示されます。
 
-ファイルが見つからないときやエラーになるときは、まず音量を上げ、次に `--invert` を試してください。
+ファイルが見つからないときやエラーになるときは、まず音量を上げ、次に `--gap` を長くし、それでもだめなら `--invert` を試してください。
 
 | オプション    | 意味                                                                                                  |
 | ------------- | ----------------------------------------------------------------------------------------------------- |
@@ -140,7 +140,7 @@ python tools/bas2wav.py PROGRAM.BAS program.wav --invert   # 信号を反転
 | `--volume V`  | ピークの大きさ、0 より大きく 1 以下（デフォルト：0.8）                                                |
 | `--gap S`     | 256 バイトの各ブロックの前に入れる無音の秒数。BASIC がブロックを処理する時間になる（デフォルト：1.0） |
 
-入力の改行は CRLF にそろえます。出力は 48 kHz、16 ビット、モノラルです。このスクリプトで作った WAV は、[`wav2cas.py`](#wav2caspy) で変換するとエミュレータで読み込めます。実機での読み込みはまだ試していません。
+入力の改行は CRLF にそろえます。出力は 48 kHz、16 ビット、モノラルです。このスクリプトで作った WAV は、[`wav2cas.py`](#wav2caspy) で変換するとエミュレータで読み込めます。実機の SONY HB-F1XD では、`--gap 2.0` で作った WAV からプログラムを読み込めました。デフォルトの間隔で作った WAV では、同じプログラムが Device I/O error になりました。
 
 ## `wav2cas.py`
 
@@ -206,7 +206,7 @@ ROM とメディアはこのリポジトリに含めていません。メディ�
 | パス                           | 入手元                                                                                                                                                   | SHA-256                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `roms/cbios/`                  | [C-BIOS](https://cbios.sourceforge.net/)。C-BIOS の機種を使うときと同じ                                                                                  | （照合しない）                                                     |
-| `roms/hb_10/`、`roms/hb_f1xd/` | 自分の Sony HB-10 と HB-F1XD（ファイル名は `config/machines/hb_10.yaml` と `hb_f1xd.yaml`）                                                              | （照合しない）                                                     |
+| `roms/hb_10/`、`roms/hb_f1xd/` | 自分の SONY HB-10 と HB-F1XD（ファイル名は `config/machines/hb_10.yaml` と `hb_f1xd.yaml`）                                                              | （照合しない）                                                     |
 | `tests/media/noborunoca.rom`   | [NOBORUNOCA v1.0.2](https://github.com/h1romas4/noborunoca/releases/tag/v1.0.2) の `noborunoca.rom`（MIT）                                               | `57a3be2fe5c3190daa3e69cf23cd262cdc8af98c60993ea941d43c815cbb25f6` |
 | `tests/media/uno-msx2.rom`     | [commodore-uno v1.0.5](https://github.com/jhonnaker1/commodore-uno/releases/tag/v1.0.5) の `uno-msx2.rom`（MIT）、または v1.0.5 をビルドしたもの（下記） | `74d74d8720e623a7b8aadce8e0b0c9094f8a2162339a8e7c677c7732f673ddb8` |
 | `tests/media/FREEBALL.DSK`     | [MSX-10Liners](https://github.com/martin-rizzo/MSX-10Liners) のコミット `0d7d72c` の `05_FREEBALL/FREEBALL.DSK`（CC0）                                   | `359115f0bf475a172d7815d53a23ee447bd2f4c38e0ebc0b93116566642bdbcf` |
@@ -260,7 +260,7 @@ venvs/py-msx-emulator/bin/python tools/golden_state.py --vectors /tmp/golden_sta
 
 意図して動作を変えたときは、`--write` で記録し直し、新しいファイルをコミットします。
 
-テストスイートでは `tests/test_golden_state.py` が同じ照合をします。`hb_10` と `hb_f1xd` の ROM があると約 25 秒かかります。テープのケースは通常の速度で読み込むので、このケースだけで約 12 秒かかります。
+テストスイートでは `tests/test_golden_state.py` が同じ照合をします。`hb_10` と `hb_f1xd` の ROM があると約 30 秒かかります。テープのケースは通常の速度で読み込むので、このケースだけで約 12 秒かかります。
 
 ハッシュはこのコアの動作を記録したもので、実機の動作ではありません。動作が変われば、ハッシュでわかります。コアを移植したときも、同じケースを動かせば、移植先を Python のコアと比べられます。
 

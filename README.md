@@ -1,6 +1,6 @@
 # py-msx-emulator
 
-A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications.
+A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications. MSX is an 8-bit home computer standard from 1983, and MSX2 (1985) is its successor.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5377%20passing-brightgreen)
 
@@ -8,17 +8,17 @@ A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and dri
 
 ---
 
-Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. See [Spec-driven architecture](#spec-driven-architecture) for details. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
+The emulator needs the MSX BIOS ROMs, the built-in ROMs that start the machine and handle its I/O. The repository does not include them. The generic machines (`cbios_*`) model no specific real machine, and they work with the free replacement BIOS [C-BIOS](https://cbios.sourceforge.net/). [QUICK_START.md](QUICK_START.md) explains the setup.
+
+This README is for users who run the emulator and for contributors. It assumes basic Linux and Python knowledge, but no knowledge of MSX hardware. To try the emulator, start with [Installation](#installation) and [Usage](#usage). [Emulated hardware](#emulated-hardware) is a reference: it gives the scope and the known limitations of each component. To contribute, read [Spec-driven architecture](#spec-driven-architecture), [Running tests](#running-tests) and [Contributing](#contributing).
+
+Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. The specs are not published yet, but a later section describes their layout. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
 The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.10, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
-The emulator needs BIOS ROMs, which the repository does not include. The free [C-BIOS](https://cbios.sourceforge.net/) works for the generic machines. [QUICK_START.md](QUICK_START.md) explains the setup.
-
-To try the emulator, start with [Installation](#installation) and [Usage](#usage). [Emulated hardware](#emulated-hardware) is a reference: it gives the scope and the known limitations of each component.
-
 ### Verified hardware and software
 
-The author verified this emulator only against the hardware and software below, which the author owns. For commercial titles, the author tested it only with ROM, disk, and tape dumps from these physical items. There is no guarantee that other MSX1 or MSX2 titles work. Bug reports for other titles are welcome on [GitHub Issues](https://github.com/SangatsuUsagi/py-msx-emulator/issues), but support is best-effort.
+The author verified this emulator only against hardware and software that the author owns. The list below shows some of the hardware and software titles that the author owns and used to verify the emulator. For commercial titles, the author tested it only with ROM, disk, and tape dumps from these physical items. There is no guarantee that other MSX1 or MSX2 titles work. Bug reports for other titles are welcome on [GitHub Issues](https://github.com/SangatsuUsagi/py-msx-emulator/issues), but support is best-effort.
 
 **Hardware:**
 
@@ -43,6 +43,9 @@ The author verified this emulator only against the hardware and software below, 
 - **MSX2 (floppy disk):**
   - [Dragon Slayer VI - The Legend of Heroes (ドラゴンスレイヤー英雄伝説) by Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-vi-the-legend-of-heroes/1387)
   - [Letter Writer: Print Like Handwriting (はがき書右衛門) by Sony](https://generation-msx.nl/software/sony-corporation/letter-writer-print-like-handwriting/1181)
+  - [The Print Shop II (プリントショップII) by Broderbund Japan](https://generation-msx.nl/software/broderbund-japan/the-print-shop-ii/1347)
+  - [Balance of Power (バランス・オブ・パワー) by Mindscape](https://generation-msx.nl/software/mindscape/balance-of-power/1187)
+  - [Urusei Yatsura: Koi no Survival Birthday (うる星やつら 恋のサバイバル・バースディ) by Micro Cabin](https://generation-msx.nl/software/arrow-soft/urusei-yatsura-koi-no-survival-birthday/897)
 
 ---
 
@@ -80,34 +83,34 @@ The CPU has the full register file (AF, BC, DE, HL, IX, IY, SP, PC, I, R, and th
     - `BIT n,(HL)`: the internal MEMPTR register.
     - A repeating block instruction (`LDIR`/`LDDR`/`CPIR`/`CPDR`/`INIR`/`INDR`/`OTIR`/`OTDR`): its own address.
     - `SCF`/`CCF`: whether the previous instruction changed the flags.
-  - The emulator targets a Zilog-compatible Z80. A real Sony HB-10 (NEC D780C-1) and HB-F1XD give the NEC NMOS result: `SCF` and `CCF` take Y and X from A only. The emulator does not model this difference.
+  - The emulator does not model the NEC NMOS result of `SCF` and `CCF` on a real Sony HB-10 (NEC D780C-1, date code 8449) and HB-F1XD (Sharp LH0080A, date code 8725), where Y and X come from A only. The behavior of the LH0080A seems to depend on its production lot, and this lot at least gives the NEC result. The emulator targets a Zilog-compatible Z80.
 
 ### VDP (Video Display Processor): TMS9918A (MSX1)
 
-The VDP has 16 KB of VRAM and 8 control registers. It implements Screen modes 0-3 (Text 40-col, Graphic 1, Graphic 2, Multicolor). It also implements sprite rendering with size and magnification, the 5th-sprite and coincidence flags, and the VBlank interrupt.
+The VDP has 16 KB of VRAM and 8 control registers. It implements Screen modes 0-3 (Text 40-col, Graphic 1, Graphic 2, Multicolor). It also implements sprite rendering with size and magnification, the 5th-sprite and coincidence flags, and the VBlank (vertical blanking) interrupt, which occurs once per frame when the display area ends. The undocumented mixes of the mode bits work as on a real HB-10: M2+M3 is multicolor with a pattern set for each third of the screen, M1+M3 is Text 40-col with a pattern set for each third, and M1+M2 (with or without M3) draws fixed stripes in the text and background colors. The two mixes with M1 set (M1+M3 and M1+M2) draw no sprites.
 
 - Implementation: `msx/vdp/vdp.py`, `msx/vdp/renderer.py`
 - Known limitations:
   - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward.
-  - The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10. The emulator does not reproduce sprite clones.
+  - The emulator does not reproduce sprite clones. The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10.
 
 ### VDP: Yamaha V9938 (MSX2)
 
-The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). The line interrupt flag (FH) sets at the start of the horizontal retrace: T-state 160 of the line in the text modes, 176 in the others. It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes.
+The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 16-color palette (9-bit, 3 bits each of R, G and B). It implements Screen modes 0-8 (SCREEN 0 through SCREEN 8) and the horizontal line interrupt (R#19/R#23, IE1). The line interrupt flag (FH) sets at the start of the horizontal retrace: T-state 160 of the line in the text modes, 176 in the others. It also implements the hardware command engine: HMMV, HMMM, HMMC, LMMV, LMMM, LMCM, LMMC, YMMM, LINE, PSET, POINT, SRCH. A banded renderer handles mid-frame register and palette changes. In GRAPHIC 6 and 7, VRAM has the planar layout of the real chip: even addresses are in the first 64 KB and odd addresses in the second 64 KB. The CPU data port, the command engine, the display and the sprite tables use this layout in these modes. The debugger, the socket RPC and save states show VRAM in this physical layout.
 
 - Implementation: `msx/vdp/v9938.py`, `msx/vdp/v9938_renderer.py`
 - Known limitations:
-  - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. Each block command has a cost per byte or dot for each kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost.
-  - The emulator does not model the GRAPHIC 6/7 planar VRAM interleave. The real chip splits these modes across two VRAM ICs by even/odd byte. The emulator uses a linear addressing model instead. The result differs in only one case: a program writes VRAM in a planar mode, switches to a non-planar mode without a clear, and reads the data back.
+  - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. For each line, a block command takes a cost per byte or dot for each byte or dot of the line, plus a cost per line. In GRAPHIC 4-7, both costs depend on the kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. Outside GRAPHIC 4-7, the command runs every NX dot of a line, with one cost table for the character modes (GRAPHIC 1-3, MULTICOLOR) and one for the text modes (TEXT 1, TEXT 2), and the kind of line has no effect. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost.
   - The R#13 blink timer advances once per frame. This timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. Thus a mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing.
-  - The EO bit of R#9 drives the GRAPHIC4-7 automatic even/odd page alternation, as on a real V9938. The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast.
-  - Outside GRAPHIC 4-7, HMMV, PSET, LMMV, LMMM, LINE, HMMM and YMMM write VRAM as on a real HB-F1XD. POINT, SRCH, LMCM, LMMC and HMMC end at once there, as in openMSX. Their real behavior in these modes is not measured.
-  - R#0 with M5 and M4 set and M3 clear shows palette color 15 over the display area, as on a real HB-F1XD. The border color and the command engine in this mode are not checked.
-  - An S#5 read takes the scan position into S#3-S#6, as on a real HB-F1XD. The X value is not measured. A read at the start of the vertical blanking gives a Y value 2 more than real hardware.
+  - The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast. The EO bit of R#9 drives the GRAPHIC 4-7 automatic even/odd page alternation, as on a real V9938.
+  - Outside GRAPHIC 4-7, every command uses one VRAM byte per line, as HMMV, PSET, LMMV, LMMM, LINE, HMMM and YMMM do on a real HB-F1XD. Lines Y and Y + 1 share the byte, and X and NX do not change which byte it is. POINT, SRCH, LMCM, LMMC and HMMC also use this byte, as on a real HB-F1XD in SCREEN 1: POINT, SRCH and LMCM read its bits 7-6, LMMC writes each dot as PSET does, and HMMC writes one byte per line.
+  - An HMMV started in GRAPHIC 4 or 5 follows a later change of the screen mode, as on a real HB-F1XD. After a change to a mode outside GRAPHIC 4-7, the remaining bytes go to one byte per pair of lines, and the low byte of the write address stays that of the last byte written. The command then runs about 2.05 times slower, or 2.53 times in TEXT 1 and TEXT 2. Back in GRAPHIC 4-7, it writes full lines again. Other commands, and an HMMV started in another mode, keep the rule of the mode where they started.
+  - The undocumented mode mixes show palette color 15 over the display area, as on a real HB-F1XD: R#0 with M5 and M4 set and M3 clear, and, with M4 and M5 clear, the four mixes of M1, M2 and M3. The four M1/M2/M3 mixes draw no sprites. The border color and the command engine of the M5+M4 mix are not checked.
+  - An S#5 read takes the scan position into S#3-S#6, as on a real HB-F1XD, except that a read at the start of the vertical blanking gives a Y value 2 more than real hardware. The X value is not measured.
 
 ### PSG (Programmable Sound Generator): AY-3-8910
 
-The PSG has 16 registers, 3 tone channels, a noise channel, and an envelope generator with 8 waveform shapes. Its amplitude table comes from measured silicon. It uses the oscilloscope-measured AY-3-8910 DAC curve from ayumi, not an idealized geometric curve. The output is 44100 Hz PCM: 735 samples per frame on NTSC machines (60 fps) and 882 on PAL machines (50 fps).
+The PSG has 16 registers, 3 tone channels, a noise channel, and an envelope generator with 8 waveform shapes. Its amplitude table comes from measured silicon. It uses the oscilloscope-measured AY-3-8910 DAC curve from [ayumi](https://github.com/true-grue/ayumi), an AY-3-8910/YM2149 emulator, not an idealized geometric curve. The output is 44100 Hz PCM: 735 samples per frame on NTSC machines (60 fps) and 882 on PAL machines (50 fps).
 
 **Sub-frame software-PCM** is sound that the CPU plays by fast writes to a volume register. Its reproduction records the cycle timestamp of each volume-register write. It then replays each write at its sample position in the frame. The tone generator integrates over each output sample. Thus an ultrasonic period-0 PCM carrier gives its band-limited duty average and does not alias to a full/zero chop.
 
@@ -151,7 +154,7 @@ A mode register selects the Compatible or Plus mode of the SCC chip on the cartr
 
 ### FM-PAC: MSX-MUSIC cartridge (YM2413/OPLL)
 
-An optional overlay cartridge. Enable it with `--extension1`/`--extension2 fmpac`. See [`docs/README_extension.md`](docs/README_extension.md#fm-pac) for activation and ROM requirements. The cartridge has a 64 KB banked ROM, 8 KB of battery-backed SRAM that unlocks when 0x4D and 0x69 are written to 0x5FFE and 0x5FFF, and a YM2413 (OPLL) FM sound chip. The chip gives 9-channel 2-operator melody synthesis (15 built-in instruments plus a user-defined tone), ADSR envelopes, and rhythm mode (bass drum, snare, tom, top cymbal, hi-hat). The emulator mixes the chip output into the audio output with PSG/SCC.
+An optional overlay cartridge for MSX-MUSIC, the MSX standard for FM sound. Enable it with `--extension1`/`--extension2 fmpac`. See [`docs/README_extension.md`](docs/README_extension.md#fm-pac) for activation and ROM requirements. The cartridge has a 64 KB banked ROM, 8 KB of battery-backed SRAM that unlocks when 0x4D and 0x69 are written to 0x5FFE and 0x5FFF, and a YM2413 (OPLL) FM sound chip. The chip gives 9-channel 2-operator melody synthesis (15 built-in instruments plus a user-defined tone), ADSR envelopes, and rhythm mode (bass drum, snare, tom, top cymbal, hi-hat). The emulator mixes the chip output into the audio output with PSG/SCC.
 
 | Item             | Detail                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -184,7 +187,7 @@ The author physically owns this cartridge and dumped its ROMs. Their SHA1 values
 | Activation       | `--extension1`/`--extension2 hbi_j1` (see [`docs/README_extension.md`](docs/README_extension.md#sony-hbi-j1)), ROMs at `roms/hbi_j1/`                                                                                                 |
 | Kanji-ROM I/O    | Ports `0xD8-0xDB`: bit 1 selects JIS level (1/2), bit 0 selects column/row write vs. data read. A 5-bit read counter auto-increments per read and wraps to byte 0 of the same glyph every 32 reads, as checked on the author's HBI-J1 |
 | Sub-slot 0       | `HalnoteMapper`: 1 MB ROM (128 × 8 KB banks), 16 KB SRAM at `0x0000-0x3FFF` (bank-0 register bit 7), JIS2 dictionary sub-mapper over `0x7000-0x7FFF` (bank-1 register bit 7)                                                          |
-| Sub-slot 1       | Flat 32 KB Kanji driver + BASIC ROM at `0x4000-0xBFFF`. `0x0000-0x3FFF`/`0xC000-0xFFFF` are open bus                                                                                                                                  |
+| Sub-slot 1       | Flat 32 KB Kanji driver + BASIC ROM at `0x4000-0xBFFF`. `0x0000-0x3FFF`/`0xC000-0xFFFF` are open bus (0xFF on read)                                                                                                                   |
 | SRAM persistence | `saves/sram/hbi-j1_msx-je.sram`. The emulator loads it on start and saves it on exit if it changed                                                                                                                                    |
 
 ### Audio output filter
@@ -202,11 +205,11 @@ The PPI has the slot-select register (port 0xA8), the 11-row × 8-bit MSX keyboa
 - `bus_latch`: a byte latched from the last PPI access, as on the S3527 in `hb_10` and `hb_10_64k`. Checked on a real HB-10.
 
 - Implementation: `msx/ppi.py`
-- Known limitations: the emulator does not implement the cassette output (port 0xAA bit 5) or the CAPS LED (bit 6). Bit 4 drives the cassette motor (see "Cassette tape"). Bit 7 drives the key click (see "Key click: PPI Port C bit 7").
+- Known limitations: the emulator does not implement the cassette output (port 0xAA bit 5) or the CAPS LED (bit 6). Bit 4 drives the cassette motor (see [Cassette tape](#cassette-tape)). Bit 7 drives the key click (see [Key click: PPI Port C bit 7](#key-click-ppi-port-c-bit-7)).
 
 ### Memory bus / slot system
 
-MSX1 uses a 4-page × 4-slot dispatch. Slot 0 holds the BIOS ROM, slot 1 a cartridge, slot 2 an optional second cartridge, and slot 3 32 KB of RAM. On MSX2, primary slot 3 expands into 4 secondary slots. Sub-slot 3-0 holds the sub-ROM, and sub-slot 3-2 holds the RAM mapper.
+A slot is the MSX mechanism that maps ROM, RAM or a cartridge into the CPU's 64 KB address space, in 16 KB pages. Each cartridge connector is a slot. MSX1 uses a 4-page × 4-slot dispatch. Slot 0 holds the BIOS ROM, slot 1 a cartridge, slot 2 an optional second cartridge, and slot 3 32 KB of RAM. On MSX2, primary slot 3 expands into 4 secondary slots. Sub-slot 3-0 holds the sub-ROM, and sub-slot 3-2 holds the RAM mapper.
 
 `--extension1`/`--extension2` can also expand primary slot 1 and slot 2, each independently. These expansions coexist with the slot 3 expansion on the same machine, and each has its own secondary slot register. See [the "Slot model" section of `docs/README_extension.md`](docs/README_extension.md#slot-model) for what each slot can hold and which extensions expand a slot. At startup, the emulator rejects the same ROM or extension id on both cartridge slots.
 
@@ -231,11 +234,11 @@ Main RAM in 16 KB segments, with segment registers at ports 0xFC-0xFF. The stand
 
 ### RTC: RP5C01
 
-A real-time clock at ports 0xB4-0xB5. On a real machine the battery keeps every register of the chip, so the emulator saves all four register blocks (52 nibbles of 4 bits each). The blocks are the clock digits, the alarm and settings block with the 12/24-hour select (register 10, bit 0), and 26 nibbles of CMOS RAM (blocks 2/3).
+A real-time clock at ports 0xB4-0xB5. On a real machine the battery keeps every register of the chip, so the emulator saves all four register blocks (52 nibbles of 4 bits each). Block 0 holds the clock digits. Block 1 holds the alarm and the settings, including the 12/24-hour select (register 10, bit 0). Blocks 2 and 3 hold 26 nibbles of CMOS RAM.
 
 - Implementation: `msx/rtc.py`
 - Register persistence: `saves/sram/rtc_<machine_id>.sram` (52 bytes), one file per machine. Real hardware has one physical RTC and battery per machine, unlike cartridge SRAM. The emulator loads the file on start and saves it on exit if it changed.
-- Clock: starts at the host's local time when the emulator creates the machine, then advances with emulated time only. The saved clock digits are not used, because the emulator does not run the clock while the machine is off. The MSX can set the clock. The emulation is thus the same on every run with the same input. The clock runs at the emulated speed: fast under fast-forward, stopped while paused.
+- Clock: starts at the host's local time when the emulator creates the machine, then advances with emulated time only. The clock runs at the emulated speed: fast under fast-forward, stopped while paused. The emulation is thus the same on every run with the same input. The saved clock digits are not used, because the emulator does not run the clock while the machine is off. The MSX can set the clock.
 - Known limitations: there is no alarm or timer output.
 
 ### S1985 switched I/O
@@ -247,7 +250,7 @@ The S1985 MSX-ENGINE of the HB-F1XD answers on ports 0x40-0x47 when port 0x40 se
 
 ### Cartridge mappers
 
-The emulator supports Flat (no bank switching), ASCII8, ASCII16, Konami, KonamiSCC, Majutsushi (DAC), ASCII8SRAM2/8, ASCII16SRAM2/8, R-Type, a fixed-page mapper (Page2/0x4000/0x8000), KoeiSRAM32, and GameMaster2. A SHA1-based ROM database selects the mapper automatically. To override it, use `--mapper`/`--mapper1` (slot 1) or `--mapper2` (slot 2). Both options accept the same type list.
+A mapper is the bank-switching circuit in a cartridge. It shows a ROM larger than the 32 KB cartridge area one part at a time. It is not the [RAM mapper](#ram-mapper), which switches main RAM. The table also lists the types for cartridges with no bank switching (`FlatMapper`, `FixedPageMapper`). The emulator supports the mappers in the table below. A SHA1-based ROM database selects the mapper automatically. To override it, use `--mapper`/`--mapper1` (slot 1) or `--mapper2` (slot 2). Both options accept the same type list.
 
 | Mapper                         | Description                                                                                                                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -273,17 +276,17 @@ Slot 1 and slot 2 each select their mapper independently (`--mapper`/`--mapper1`
 
 ### Floppy disk drive (WD2793)
 
-A generic FDC (Floppy Disk Controller) layer with four parts: disk image, drive, controller, and connection-style interface. On this layer, the emulator implements a WD2793 controller with the Sony/Philips connection style, as used by the Sony HB-F1XD. The registers are memory-mapped in slot 3 sub-slot 0. `--fdd1` mounts a `*.dsk` image. The emulator supports Disk BASIC boot, `CALL FORMAT`, and file read/write. The emulator writes changed sectors back to the `.dsk` file on exit, before a save state, and when the disk leaves its drive. You can swap disks at runtime with F6/Shift+F6 (see [In-emulator key bindings](#in-emulator-key-bindings)) or from the debugger REPL, the interactive command prompt (`fdd1`/`fdd2`).
+A generic FDC (Floppy Disk Controller) layer with four parts: disk image, drive, controller, and connection-style interface. On this layer, the emulator implements a WD2793 controller with the Sony/Philips connection style, as used by the Sony HB-F1XD. The registers are memory-mapped in slot 3 sub-slot 0. `--fdd1` mounts a `*.dsk` image. The emulator supports the boot of Disk BASIC (MSX BASIC with disk commands, from the DISK ROM of the machine), `CALL FORMAT`, and file read/write. The emulator writes changed sectors back to the `.dsk` file on exit, before a save state, and when the disk leaves its drive. You can swap disks at runtime with F6/Shift+F6 (see [In-emulator key bindings](#in-emulator-key-bindings)) or from the debugger REPL, the interactive command prompt (`fdd1`/`fdd2`).
 
 Loading a save state does not swap disks. Each drive must already hold the disk that it held at the save: the same `.dsk` file, with the same contents. Otherwise the emulator refuses the load and changes nothing. For a multi-disk game, swap to that disk with F6 first, or, with `--resume`, list it first after `--fdd1`.
 
-Some copy-protected disks have a sector whose data field fails its CRC on purpose, and the program checks that a read of it fails. A `.dsk` image cannot hold this. The emulator therefore reads an optional text file beside the image, `<image>.bad` (for example `disk.dsk.bad`), each time it mounts the image. The file lists logical sector numbers (from 0) and `N-M` ranges, separated by commas. Text after `#` is a comment.
+Some copy-protected disks have a sector whose data field fails its CRC on purpose, and the program checks that a read of it fails. A `.dsk` image cannot hold this. The emulator therefore reads an optional text file beside the image, `<image>.bad` (for example `disk.dsk.bad`), each time it mounts the image. The file lists logical sector numbers (from 0) and `N-M` ranges, separated by commas. Text after `#` is a comment. Without the file, the image reads like a disk with no protection. With their `.bad` files, The Print Shop II and Balance of Power are confirmed to get past their protection check.
 
-A read of a listed sector returns its bytes and then ends with a CRC error, on the WD2793 and on the TC8566AF. A write of the sector clears the error until the next mount. An invalid file stops the mount with an error. `tools/dskdd.py read` writes the file for the sectors that stay unreadable on a USB floppy drive. Keep the file beside the `.dsk`: without it, the image reads like a disk with no protection. The emulator emulates only a data-field CRC error, not ID-field CRC errors or other protection methods.
+A read of a listed sector returns its bytes and then ends with a CRC error, on the WD2793 and on the TC8566AF. A write of the sector clears the error until the next mount. An invalid `.bad` file stops the mount with an error. `tools/dskdd.py read` writes the file for the sectors that stay unreadable on a USB floppy drive. The emulator emulates only a data-field CRC error, not ID-field CRC errors or other protection methods.
 
 A USB floppy drive cannot read the bytes of such a sector, so the image holds zeros there. A listed sector therefore reads as 512 bytes of 0xE5. This is the format filler that a real drive returns on a disk that checks only the error.
 
-Some programs also check the content of the sector. For them, put the sector's bytes in a file and name it after one sector number on its own line, for example `14 HPR-0006.bin`. The name is relative to the directory of the `.dsk`, has no spaces, `,` or `#`, and is not a number. The file holds 512 bytes, or it is the `SECDMP.BIN` that `tools/SECDUMP.BAS` writes on a real MSX (see [tools/README_tools.md](tools/README_tools.md)). Each sector needs its own line, and several images can name the same file. Add these lines after the last `dskdd.py read`, which replaces the file.
+Some programs also check the content of the sector. For them, put the sector's bytes in a file and name it after one sector number on its own line, for example `14 SECTOR14.bin`. The name is relative to the directory of the `.dsk`, has no spaces, `,` or `#`, and is not a number. The file holds 512 bytes, or it is the `SECDMP.BIN` that `tools/SECDUMP.BAS` writes on a real MSX (see [tools/README_tools.md](tools/README_tools.md)). Each sector needs its own line, and several images can name the same file. Add these lines after the last `dskdd.py read`, which replaces the file. Urusei Yatsura: Koi no Survival Birthday and Yajiuma Pennant Race are confirmed to get past their protection check when their `.bad` files name the files that `SECDUMP.BAS` read.
 
 The emulator changes only the mounted copy. When it writes the image back, a listed sector that the program did not write keeps the bytes of the `.dsk` file.
 
@@ -292,7 +295,7 @@ The emulator changes only the mounted copy. When it writes the image back, a lis
   - Only the Type I commands (RESTORE, SEEK, STEP) take time. Their step rate, head settle, and verify run on the machine clock, and the head-load (HLD) output is modelled. The Type II and III commands (sector, address, and track transfers) have no timing model. The DRQ of each byte paces the transfer, and there is no revolution-based ID search.
   - READ TRACK is a bare stub.
   - WRITE TRACK discards the stream content and formats by byte count only. It does not interpret real gap bytes or address marks.
-  - Bit 2 of the Sony/Philips drive register (0x7FFD) does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. After a write turns the motor off, bit 2 reads 0 after 1.96 s. Bit 7 stays 1 for 4.04 s. The real bit 2 time spreads from about 1.85 s to 2.10 s, and the emulator does not model this spread.
+  - The emulator does not model the spread of the time at which bit 2 of the Sony/Philips drive register (0x7FFD) turns 0 after the motor stops. On real hardware, it spreads from about 1.85 s to 2.10 s. Bit 2 does not show a disk swap, as on a real HB-F1XD. The DISK ROM finds a swap when it reads the FAT again. After a write turns the motor off, bit 2 reads 0 after 1.96 s. Bit 7 stays 1 for 4.04 s.
 
 ### Floppy disk drive (TC8566AF)
 
@@ -342,7 +345,7 @@ With no printer attached, the port reads busy. A real HB-F1XD with no printer re
 
 ### Cassette tape
 
-The cassette port plays a CAS tape image. `--tape FILE.cas` (or the `tape` key of `py_emulator.yaml`) mounts it at startup. The debugger, the socket RPC and the MCP server can insert, eject, rewind and seek the tape at run time. The host converts the CAS file into the tape signal at 1200 baud, the MSX BIOS default, with 2 s of silence and 8000 sync bits before the first block of a file, and 1 s and 2000 sync bits before each other block. The guest BIOS reads the signal with its own routines (`CLOAD`, `BLOAD"CAS:",R`, `RUN"CAS:"`). PPI Port C bit 4 starts and stops the motor, and the tape input is PSG register 14 bit 7. Every shipped machine has the port.
+The cassette port plays a CAS tape image. `--tape FILE.cas` (or the `tape` key of `py_emulator.yaml`) mounts it at startup. The debugger, the socket RPC and the MCP server can insert, eject, rewind and seek the tape at run time. The host converts the CAS file into the tape signal at 1200 baud, the MSX BIOS default, with 2 s of silence and 8000 sync bits before the first block of a file, and 1 s and 2000 sync bits before each other block. The guest BIOS reads the signal with its own routines (`CLOAD`, `BLOAD"CAS:",R`, `RUN"CAS:"`). PPI Port C bit 4 starts and stops the motor, and the tape input is PSG register 14 bit 7. A PPI reset stops the motor, and the tape keeps its position. Every shipped machine has the port.
 
 While a tape is mounted and the motor runs, the frontend runs as fast-forward and the window title shows `[TAPE]`. `--no-tape-fast` loads at normal speed. The speed does not change the result of a load. A save state records the identity of the tape signal (its size and SHA1), the position and the motor. It loads only with the same tape mounted.
 
@@ -350,11 +353,13 @@ While a tape is mounted and the motor runs, the frontend runs as fast-forward an
 - Known limitations:
   - CAS files only. Convert a WAV recording to CAS with `tools/wav2cas.py`. TSX files are not supported.
   - There is no recording: the cassette output (Port C bit 5) is not implemented.
-  - There is no fast loader. A load takes the time of the real tape, or less with tape-fast.
+  - There is no fast loader. A load takes the emulated time of the real tape. With tape-fast (on by default), it takes less wall-clock time.
   - Tape loads are not yet checked on real hardware.
   - While a tape is mounted, the CPU loop counts the clock at each instruction, so CPython runs slightly slower: 2.7% on an MSX2 cartridge game in the benchmark, with the motor off. PyPy shows no measurable difference. Eject the tape to get the full speed back.
 
 ### Keyboard / joystick input
+
+The keyboard layout line (PSG register 14 bit 6) reads 0, the 50-on layout, on `hb_10` and `hb_10_64k`, as on a real HB-10. It reads 1, the JIS layout, on the other machines.
 
 | Item               | Detail                                                                                                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -387,13 +392,27 @@ An optional MSX mouse that follows the host mouse. It connects to a joystick por
 
 The window is the 256×212 base resolution times the integer `--scale` factor (768×636 at the default scale 3), for every machine and mode. The rendered frame is always 212 lines. The renderer centers 192-line SCREEN modes with border rows, so the 4:3 CRT aspect stays the same for all values of R#9 LN. SCREEN 6/7 (512 pixels wide) scale down to the same window width to keep the pixel aspect.
 
-The frontend also gives the hardware palette, mono audio at 44100 Hz through the analog-style low-pass filter, a fullscreen toggle, screenshots, state save/load, pause, fast-forward, mute, and reset. The window title shows the fps, `[PAUSED]`/`[FF]`/`[TAPE]`/`[MUTE]` and the drive A disk. Fast-forward does not play audio. For automatic frame skip, see [Performance](#performance).
+The frontend shows the colors through the hardware palette and plays mono audio at 44100 Hz through the analog-style low-pass filter. It also has these functions:
+
+- Fullscreen toggle
+- Screenshots
+- State save and load
+- Pause
+- Fast-forward
+- Mute
+- Reset
+
+The window title shows the fps, `[PAUSED]`/`[FF]`/`[TAPE]`/`[MUTE]` and the drive A disk. Fast-forward does not play audio. For automatic frame skip, see [Performance](#performance).
 
 - Implementation: `frontend/sdl2_frontend.py`. The core mixes the audio every frame (`msx/audio_mixer.py`), also in headless runs (runs with no window). The frontend only queues it.
 
 ### State save/load
 
-A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout. The format version is 27. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the S1985 switched I/O, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout.
+
+The format version is 28. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+
+Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume.
 
 - Implementation: `msx/state.py` (snapshot encoding), `msx/snapshot.schema.json` (layout), `host/state_files.py` (files)
 
@@ -441,7 +460,7 @@ Each scenario maps directly to a unit test. For a new feature or a change to an 
 
 ## Performance
 
-The `--benchmark` CLI flag gives these measurements. It does a headless, unthrottled run (no `FrameTimer` pacing) from a cold boot through the full frame count. The measurement thus includes the BIOS boot time. As in interactive play, every frame runs full CPU emulation and mixes the frame's audio. It also renders the VDP output to an offscreen buffer and converts it to RGB. But `--benchmark` never opens an SDL window, queues audio, or uploads and blits textures. Real interactive sessions thus run somewhat slower than the numbers below.
+The `--benchmark` CLI flag gives these measurements. Real interactive sessions run somewhat slower than the numbers below, because `--benchmark` never opens an SDL window, queues audio, or uploads and blits textures. It does a headless, unthrottled run (no `FrameTimer` pacing) from a cold boot through the full frame count, so the measurement includes the BIOS boot time. As in interactive play, every frame runs full CPU emulation and mixes the frame's audio. It also renders the VDP output to an offscreen buffer and converts it to RGB.
 
 Since v2.8.0, the core synthesizes the sound chips every frame, also in headless runs, and `--benchmark` converts every frame to RGB. Up to v2.7.8, `--benchmark` did neither. Do not compare the numbers below with numbers from v2.7.8 or earlier. The RGB conversion reuses each row that it already converted for an earlier frame. On most frames it thus costs little, under PyPy as well as under CPython.
 
@@ -468,21 +487,23 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.54×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.7×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.8×, Dragon Slayer IV at ~2.5×, and Salamander on the HB-F1XD at ~1.5×.
 
-Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz. PyPy3 is a drop-in alternative. On the Raspberry Pi 5 it gives about 1.8 to 5.0 times the CPython throughput (see the table above). It is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi.
+Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz.
+
+PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 1.8 to 5.0 times the CPython throughput (see the table above).
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
-
-### Benchmark history
-
-Avg FPS (`--benchmark`) from v0.1.0 through v2.11.6, one chart per platform. Solid lines are CPython and dashed lines are PyPy. Up to v2.7.5 the author measured with the same cold-boot method as above, but without sound synthesis (the method up to v2.7.8). From v2.8.1 the author measured with the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1, v2.11.5 and v2.11.6, the versions that the author measured on that machine.
-
-![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
-
-![Benchmark history on Raspberry Pi 5](assets/bench-history-rpi5.png)
 
 Automatic frame skip (`--frame-skip auto`, the default) suppresses VDP pixel rendering on frames that miss the deadline. The VBlank interrupt still fires every frame, and the emulator still computes the sprite collision and 5th/9th-sprite flags. A skipped frame thus never changes what the game sees. This makes the display smoother on hosts that are near but below the 60 fps target. Frame skip saves only the drawing: on a title where sound synthesis dominates, such as an FM-PAC title, it gains little. Frame skip has no effect on audio quality: underruns stay on any platform below 60 fps. To disable frame skip, use `--frame-skip none`.
 
 `--speed` scales the target frame rate. For example, `--speed 2.0` runs the game at 2× real time on a sufficiently fast host. It does not compensate for slow host throughput, and it does not improve audio quality on slow hardware.
+
+### Benchmark history
+
+Avg FPS (`--benchmark`) from v0.1.0 through v2.11.6, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1, v2.11.5 and v2.11.6, the versions that the author measured on that machine.
+
+![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
+
+![Benchmark history on Raspberry Pi 5](assets/bench-history-rpi5.png)
 
 ---
 
@@ -720,7 +741,7 @@ F6, F7, F11, F12 and their Shift combinations are the built-in defaults. To assi
 
 **Note (macOS):** macOS can reserve some of these keys as system-wide shortcuts: `^F1`-`^F5` (Ctrl+F1..F5, e.g. "Move focus to the menu bar" = `^F2`), F11 ("Show Desktop") and F12. See System Settings → Keyboard → Keyboard Shortcuts, and the "Use F1, F2, etc. keys as standard function keys" setting. If a key does not reach the emulator, disable the shortcut there. You can also move F6, F7, F11 and F12 with `hotkeys` in `py_emulator.yaml`.
 
-**Note (JIS BIOS machines):** the HB-F1XD and other Japanese MSX machines run a Japanese BIOS ROM. The character-decode table of that ROM is always the JIS table, whatever the `keyboard_type` setting in the machine config is. `keyboard_type` controls only which host key maps to which cell of the MSX keyboard matrix. The BIOS decides the character for each cell. Thus, with an International host keyboard on one of these machines, the keytop and the typed character do not always match. `"_"` is the only character with no key on an International keyboard, so Shift+0 types it (see the table above). All other keys still type a character, but not always the character on the keytop.
+**Note (JIS BIOS machines):** with an International host keyboard on the HB-F1XD and other Japanese MSX machines, the keytop and the typed character do not always match. These machines run a Japanese BIOS ROM, and the character-decode table of that ROM is always the JIS table, whatever the `keyboard_type` setting in the machine config is. `keyboard_type` controls only which host key maps to which cell of the MSX keyboard matrix. The BIOS decides the character for each cell. `"_"` is the only character with no key on an International keyboard, so Shift+0 types it (see the table above). All other keys still type a character, but not always the character on the keytop.
 
 **Keyboard joystick emulation (Joy 1):** the table below shows the built-in defaults. To override the key for a function, set `keyboard_joystick.buttons` in `py_emulator.yaml` (see [Configuration file](#configuration-file-py_emulatoryaml)).
 
@@ -758,8 +779,6 @@ With `--rpc`, the emulator opens a local Unix-socket JSON-RPC server, and `tools
 ## Machine configuration
 
 YAML files in `config/machines/` declare the hardware topology: VDP type, RAM size, slot wiring, and ROM files. The `--machine` flag selects a configuration by ID. When you omit it, the ROM database selects the generation automatically (MSX1 ROM → `cbios_msx1_jp`, MSX2 ROM or no cartridge → `cbios_msx2_jp`).
-
-You edit the YAML files. They keep the comments that record why each machine has its wiring. At startup, the emulator resolves the chosen machine, its devices, the cartridges with their mappers and the extensions into one MachineConfig document. The document is canonical JSON (RFC 8785), with the layout that [`msx/machine_config.schema.json`](msx/machine_config.schema.json) defines. The emulator core builds the machine from that document and the ROM images that it names by SHA1, never from the YAML. Another implementation of the core can take the same document. A save state records the document's SHA-256.
 
 ### Available machine IDs
 
@@ -865,6 +884,8 @@ Key fields:
 
 To use a custom machine definition, add a new YAML file to `config/machines/` and pass its `id` to `--machine`. At load time, the emulator skips device entries with `implemented: false` in their device YAML and shows a warning.
 
+You edit the YAML files. They keep the comments that record why each machine has its wiring. At startup, the emulator resolves the chosen machine, its devices, the cartridges with their mappers and the extensions into one MachineConfig document. The document is canonical JSON (RFC 8785), with the layout that [`msx/machine_config.schema.json`](msx/machine_config.schema.json) defines. The emulator core builds the machine from that document and the ROM images that it names by SHA1, never from the YAML. Another implementation of the core can take the same document. A save state records the document's SHA-256.
+
 ---
 
 ## Running tests
@@ -899,7 +920,7 @@ Two CI workflows run ruff and mypy on Python 3.10, then pytest. After pytest, bo
   - On a branch other than main, the test job also runs pytest with coverage on Python 3.12 and reports the coverage of the lines that the branch changes from main (diff-cover). This report never fails the run either.
   - A nightly workflow runs the Z80 instruction exercisers (zexdoc, zexall, z80test) and all the SingleStepTests/z80 cases on the bare CPU core with PyPy (see [tools/README_tools.md](tools/README_tools.md)).
   - A nightly benchmark workflow runs the benchmark on a Raspberry Pi 5 runner and mails the results.
-- **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
+- **GitHub** (`.github/workflows/tests.yaml`): it runs pytest on Python 3.10, 3.12 and 3.13. It uses only C-BIOS 0.29a and the open-licensed golden test media that [tools/README_tools.md](tools/README_tools.md) lists. The licenses do not allow an upload of the HB-10, HB-F1XD, HBI-J1 and FM-PAC ROMs, so the tests that need them skip on GitHub. These include the tape and disk golden test cases.
 
 ---
 
@@ -951,6 +972,7 @@ py-msx-emulator/
 │   ├── kanji.py           # JIS Kanji font ROM I/O device
 │   ├── ram_mapper.py      # MSX2 RAM mapper (16 KB segments)
 │   ├── rtc.py             # RP5C01 real-time clock
+│   ├── s1985.py           # S1985 switched I/O (backup RAM, ports 0x40-0x47)
 │   ├── clock.py           # Shared emulated-time record (cycle, frame, instruction address)
 │   ├── sram.py            # Battery-backed SRAM value and its persisted shape
 │   ├── psg.py             # AY-3-8910 PSG + audio synthesis (sub-frame software PCM)
@@ -995,7 +1017,7 @@ py-msx-emulator/
 
 ## Contributing
 
-Issues and pull requests are welcome. The specs (`openspec/`, `allium/`) are not published yet, and development is currently AI-assisted. So contributors do not need to write specs. The author reviews each issue or pull request and then updates the OpenSpec specification and the Allium contracts to match.
+Issues and pull requests are welcome. Contributors do not need to write specs, because the specs (`openspec/`, `allium/`) are not published yet and development is currently AI-assisted. The author reviews each issue or pull request and then updates the OpenSpec specification and the Allium contracts to match.
 
 ### Coding conventions
 

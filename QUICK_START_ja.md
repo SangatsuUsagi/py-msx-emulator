@@ -33,7 +33,7 @@ brew install sdl2
 # Ubuntu / Debian:
 sudo apt install libsdl2-2.0-0 python3-venv
 
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
@@ -53,7 +53,7 @@ BIOS ROM は同梱していないので、自分で用意してください。
 
 1. [https://cbios.sourceforge.net/](https://cbios.sourceforge.net/) から最新のリリースをダウンロードします。
 2. アーカイブを展開します。
-3. 必要なファイルを、このリポジトリの `roms/cbios/` にコピーします。
+3. 次のファイルを、このリポジトリの `roms/cbios/` にコピーします。
 
 MSX1（`cbios_msx1_jp`）：ROM データベースで MSX1 用とされているカートリッジを起動するときのデフォルトです。
 
