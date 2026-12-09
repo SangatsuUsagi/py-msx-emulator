@@ -468,28 +468,28 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 | Platform                   | Runtime                      | Game                                                                | Avg FPS (`--benchmark`) | vs. 60 fps target |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------- | ----------------------- | ----------------- |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 396.03                  | ~6.6×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 555.31                  | ~9.3×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 121.30                  | ~2.0×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 350.62                  | ~5.8×             |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1135.04                 | ~18.9×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1366.93                 | ~22.8×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 768.91                  | ~12.8×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1084.39                 | ~18.1×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 105.67                  | ~1.8×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 149.27                  | ~2.5×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 32.40                   | ~0.54×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 91.99                   | ~1.5×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 228.17                  | ~3.8×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 274.34                  | ~4.6×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 161.04                  | ~2.7×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 218.93                  | ~3.6×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 393.46                  | ~6.6×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 543.00                  | ~9.1×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 118.47                  | ~2.0×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 341.31                  | ~5.7×             |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1096.27                 | ~18.3×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1308.17                 | ~21.8×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 735.71                  | ~12.3×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1030.21                 | ~17.2×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 103.49                  | ~1.7×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 143.81                  | ~2.4×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 31.80                   | ~0.53×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 90.03                   | ~1.5×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 231.57                  | ~3.9×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 280.74                  | ~4.7×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 163.17                  | ~2.7×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 221.83                  | ~3.7×             |
 
-Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.54×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.7×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.8×, Dragon Slayer IV at ~2.5×, and Salamander on the HB-F1XD at ~1.5×.
+Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.53×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.7×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.7×, Dragon Slayer IV at ~2.4×, and Salamander on the HB-F1XD at ~1.5×.
 
 Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz.
 
-PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 1.8 to 5.0 times the CPython throughput (see the table above).
+PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 2.0 to 5.1 times the CPython throughput (see the table above).
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
 
@@ -499,7 +499,7 @@ Automatic frame skip (`--frame-skip auto`, the default) suppresses VDP pixel ren
 
 ### Benchmark history
 
-Avg FPS (`--benchmark`) from v0.1.0 through v2.11.6, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1, v2.11.5 and v2.11.6, the versions that the author measured on that machine.
+Avg FPS (`--benchmark`) from v0.1.0 through v2.13.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1 and for v2.11.5 and later, the versions that the author measured on that machine.
 
 ![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
 
