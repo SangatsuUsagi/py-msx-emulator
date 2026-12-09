@@ -1,4 +1,4 @@
-"""Tests for msx/dac.py EventDac (openspec/specs/audio-dac/spec.md)."""
+"""Tests for msx/dac.py EventDac (the audio-dac spec)."""
 
 import struct
 

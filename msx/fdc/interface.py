@@ -716,8 +716,7 @@ class TC8566AFInterface(FloppyDiskBase[TC8566AFState, TC8566AFConnectionState]):
     everywhere else in page 1, same as SonyPhilipsInterface.
     Unlike SonyPhilipsInterface's WD2793, the TC8566AF controller owns all
     drives directly (Control Register 0 addresses one of them) rather than
-    being handed a single externally-swapped "current drive" reference -- see
-    openspec/specs/fdc-tc8566af/spec.md.
+    being handed a single externally-swapped "current drive" reference.
     """
 
     kind: ClassVar[FdcKind] = FdcKind.TC8566AF

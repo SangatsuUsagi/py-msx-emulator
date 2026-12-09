@@ -1,4 +1,4 @@
-version 1.8
+version 1.10
 const msx_trace_event *msx_core_drain_trace(msx_core *core, size_t *count);
 int32_t msx_core_abi_version(void);
 int32_t msx_core_apply_input(msx_core *core, const msx_input_frame *frame_input);
@@ -77,13 +77,14 @@ macro MAPPER_R_TYPE 10
 macro MAPPER_SCC_I_CART 14
 macro MAX_BREAKPOINTS 4
 macro MAX_WATCHPOINTS 4
-macro MEDIA_COUNT 16
+macro MEDIA_COUNT 17
 macro MEDIA_DRIVE_A 12
 macro MEDIA_DRIVE_B 13
 macro MEDIA_DRIVE_C 14
 macro MEDIA_DRIVE_D 15
 macro MEDIA_FMPAC_SRAM 10
 macro MEDIA_RTC_CMOS 11
+macro MEDIA_S1985_RAM 16
 macro MEDIA_SLOT1_SRAM 0
 macro MEDIA_SLOT1_SUB0_SRAM 2
 macro MEDIA_SLOT1_SUB1_SRAM 3
@@ -99,6 +100,7 @@ macro MOUSE_RIGHT 2
 macro OUTPUT_HEIGHT 212
 macro PRINTER_BUFFER_SIZE 4096
 macro RTC_CMOS_SIZE 52
+macro S1985_RAM_SIZE 16
 macro SLOT_CONTENT_CARTRIDGE 3
 macro SLOT_CONTENT_CARTRIDGE_EMPTY 4
 macro SLOT_CONTENT_EMPTY 0

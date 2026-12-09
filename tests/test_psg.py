@@ -287,7 +287,7 @@ def test_reg14_reads_input_state_when_other_port_selected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end with a real MouseDevice (allium/js_mouse.allium: MousePin8Written
+# End-to-end with a real MouseDevice (js_mouse.allium: MousePin8Written
 # and ReadPortAWithMouseSelected are this file's hook into a real device --
 # the tests above only exercise the forwarding with a _FakeMouse stub)
 # ---------------------------------------------------------------------------
@@ -322,7 +322,7 @@ def test_real_mouse_device_button_state_via_psg_port() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Reset (allium/psg.allium rule Reset)
+# Reset (psg.allium rule Reset)
 # ---------------------------------------------------------------------------
 
 def test_reset_restores_register_defaults() -> None:
@@ -346,7 +346,7 @@ def test_reset_clears_pending_events() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unaddressed ports (allium/psg.allium rule ReadUnaddressedPort)
+# Unaddressed ports (psg.allium rule ReadUnaddressedPort)
 # ---------------------------------------------------------------------------
 
 def test_unmapped_data_write_port_read_returns_ff() -> None:
@@ -357,7 +357,7 @@ def test_unmapped_data_write_port_read_returns_ff() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hardware constants (allium/psg.allium config block)
+# Hardware constants (psg.allium config block)
 # ---------------------------------------------------------------------------
 
 def test_psg_clock_constant() -> None:
@@ -370,7 +370,7 @@ def test_max_events_constant() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Register-value masking (allium/psg.allium invariant RegistersAreEightBit)
+# Register-value masking (psg.allium invariant RegistersAreEightBit)
 # ---------------------------------------------------------------------------
 
 def test_register_write_masks_out_of_range_value_to_eight_bits() -> None:
@@ -574,3 +574,49 @@ def test_an_hb_f1xd_machine_gates_the_pins_on_the_io_bus() -> None:
     value = io.read_port(0xA2)
     assert value & 0x10 == 0
     assert value & 0x20 == 0x20
+
+
+# -- audio-psg "Register 14 bit 6 is the keyboard layout line"
+
+
+def test_the_jis_layout_reads_bit_6_as_1() -> None:
+    psg = _psg(InputLines())
+    psg.write_port(0xA0, 14)
+    assert psg.read_port(0xA2) & 0x40 == 0x40
+
+
+def test_the_50on_layout_reads_bit_6_as_0() -> None:
+    state = InputLines()
+    _press(state, 0, 0)  # Joy1 Up
+    psg = _psg(state)
+    psg.layout_bit = 0
+    psg.write_port(0xA0, 14)
+    value = psg.read_port(0xA2)
+    assert value & 0x40 == 0
+    assert value & 0x01 == 0
+
+
+def test_a_selected_mouse_reads_the_layout_bit() -> None:
+    psg = _psg(InputLines())
+    psg.layout_bit = 0
+    psg._mouse = MouseSlot(MouseDevice(), JoystickPort.JOY1)
+    psg.write_port(0xA0, 15)
+    psg.write_port(0xA1, 0x00)
+    psg.write_port(0xA0, 14)
+    assert psg.read_port(0xA2) & 0x40 == 0
+
+
+def test_an_hb_10_machine_reads_the_50on_layout_on_the_io_bus() -> None:
+    from host.machine_config import load_machine_config
+    from msx.machine_loader import build_machine
+    from tests.test_machine_config import _overrides, _spec
+
+    spec = _spec("hb_10")
+    io = build_machine(load_machine_config(spec, **_overrides(spec)).config).io
+    io.write_port(0xA0, 15)
+    io.write_port(0xA1, 0x8F)
+    io.write_port(0xA0, 14)
+    value = io.read_port(0xA2)
+    assert value & 0x3F == 0x3F
+    assert value & 0x40 == 0
+

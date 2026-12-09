@@ -9,6 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# S#0 bits: F (vertical scan interrupt), 5S (5th/9th sprite), C (sprite
+# coincidence).
+_S0_F = 0x80
+_S0_5S = 0x40
+_S0_C = 0x20
+
 # S#2 bit 1: current field (even/odd), toggles once per frame. Computed by
 # v9938_renderer._update_field_parity into the render status (once per render)
 # and committed only by render_frame -- the renderer owns frame-parity tracking
@@ -38,6 +44,20 @@ def display_width_of(regs: list[int]) -> int:
     m5 = (r0 >> 3) & 1
     is_text2 = bool(m4 and m1 and not m3 and not m5)
     return 512 if ((m5 and not m4) or is_text2) else 256
+
+
+def is_planar(r0: int) -> bool:
+    """GRAPHIC 6 and GRAPHIC 7 (R#0 M5 and M3 set) store VRAM planar: the
+    byte at CPU-linear address A sits at planar_addr(A). M1, M2 and M4 take no
+    part, so R#0 = 0x0C (M5 and M4 without M3) is not planar (openMSX
+    DisplayMode::isPlanar; real HB-F1XD R0CMD, 2026-12-08)."""
+    return (r0 & 0x0A) == 0x0A
+
+
+def planar_addr(addr: int) -> int:
+    """Physical VRAM address of CPU-linear address `addr` in a planar mode:
+    even bytes in the first 64 KB bank, odd bytes in the second."""
+    return ((addr >> 1) | ((addr & 1) << 16)) & 0x1FFFF
 
 
 def even_odd_enabled_of(regs: list[int]) -> bool:

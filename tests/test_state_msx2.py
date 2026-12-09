@@ -316,6 +316,8 @@ def test_msx2_roundtrip_cmd_remaining(saves_dir):
     machine = make_machine_msx2(_ROM, _ROM)
     machine.vdp._cmd_remaining = 1000
     machine.vdp._status2 = 0x01  # CE=1
+    machine.vdp._cmd_code = 0xC  # an HMMV of 4 bytes per line: a timed command
+    machine.vdp._cmd_line_units = 4
 
     save_state(machine, _RGB_MSX2, "test")
     machine.vdp._cmd_remaining = 0
@@ -401,7 +403,7 @@ def test_new_save_uses_format_version_25(saves_dir):
     machine = make_machine_msx2(_ROM, _EXTROM)
     state_path = save_state(machine, _RGB_MSX2, "test")
 
-    assert _load_state_json(state_path)["format_version"] == 27
+    assert _load_state_json(state_path)["format_version"] == 28
 
 
 def test_format_version_23_rejected(saves_dir):

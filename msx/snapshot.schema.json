@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 27
+      "const": 28
     },
     "machine_type": {
       "enum": [
@@ -119,6 +119,23 @@
           "type": "null"
         }
       ]
+    },
+    "s1985": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 21,
+          "maxItems": 21
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -134,6 +151,7 @@
     "printer",
     "psg",
     "rtc",
+    "s1985",
     "scc",
     "slots",
     "tape",
@@ -2208,6 +2226,112 @@
       ],
       "additionalProperties": false
     },
+    "V9938HmmvFollowState": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "xs": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128
+        },
+        "dy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "ys": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "clr": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 131071
+        },
+        "copy": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+          "maxLength": 174764
+        },
+        "seg_start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 131072
+          }
+        },
+        "seg_rule": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "seg_low": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "slow_num": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 81
+        },
+        "slow_den": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        }
+      },
+      "required": [
+        "active",
+        "base",
+        "clr",
+        "col",
+        "cols",
+        "copy",
+        "dy",
+        "rows",
+        "seg_low",
+        "seg_rule",
+        "seg_start",
+        "slow_den",
+        "slow_num",
+        "xs",
+        "ys"
+      ],
+      "additionalProperties": false
+    },
     "V9938CmdEngineState": {
       "type": "object",
       "properties": {
@@ -2215,6 +2339,9 @@
           "type": "boolean"
         },
         "transfer": {
+          "type": "boolean"
+        },
+        "non_bitmap": {
           "type": "boolean"
         },
         "code": {
@@ -2296,6 +2423,19 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "line_units": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "cost_set": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "hmmv": {
+          "$ref": "#/$defs/V9938HmmvFollowState"
         }
       },
       "required": [
@@ -2303,9 +2443,13 @@
         "bpl",
         "bpp",
         "code",
+        "cost_set",
         "dx",
         "dy",
+        "hmmv",
+        "line_units",
         "log",
+        "non_bitmap",
         "nx",
         "ny",
         "ppb",
@@ -2398,8 +2542,10 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
-        "f_before_vblank": {
-          "type": "boolean"
+        "sprite_check_line": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "scan_pending": {
           "type": "boolean"
@@ -2424,7 +2570,7 @@
         "collision_x",
         "collision_y",
         "control_pending",
-        "f_before_vblank",
+        "sprite_check_line",
         "first_byte",
         "palette",
         "palette_pending",

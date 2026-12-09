@@ -52,18 +52,15 @@ class Memory:
     # sub_slot_reg and slot 2's slot2_sub_slot_reg below) -- set only when
     # an extension needing an expanded slot 1 is active, so it and slots 2/3's
     # own expansions can all coexist (matching openMSX's per-primary-slot
-    # isExpanded/subSlotRegister model, scoped here to slots {1, 2, 3} -- see
-    # openspec/specs/memory-slot-bus's "Slot 1 secondary slot register
-    # field" Requirement). Same bit layout as sub_slot_reg.
+    # isExpanded/subSlotRegister model, scoped here to slots {1, 2, 3}).
+    # Same bit layout as sub_slot_reg.
     slot1_sub_slot_reg: int = 0x00
     slot1_sub_slot_enabled: bool = False
     # Primary slot 2's own secondary slot register (independent of slot 3's
     # sub_slot_reg above) -- set only when an extension needing an expanded
     # slot 2 (e.g. HBI-J1) is active, so it and slot 3's own expansion can
     # coexist (matching openMSX's per-primary-slot isExpanded/
-    # subSlotRegister model -- see openspec/specs/memory-slot-bus's "Slot 2
-    # secondary slot register field" Requirement). Same bit layout as
-    # sub_slot_reg.
+    # subSlotRegister model). Same bit layout as sub_slot_reg.
     slot2_sub_slot_reg: int = 0x00
     slot2_sub_slot_enabled: bool = False
     # Per-sub-slot Mapper for primary slot 1 when slot1_sub_slot_enabled is
@@ -360,8 +357,7 @@ class Memory:
             sub0_rom loaded falls through to RAM rather than open bus,
             because the original code reached this test only via an `elif`
             after an `if sub == sub_rom_subslot:` that had already claimed
-            the branch without returning (see allium/slots.allium ReadByte's
-            guidance) -- no machine does this, but this refactor preserves
+            the branch without returning -- no machine does this, but this refactor preserves
             it rather than silently changing it. This exclusion has no
             write-side counterpart -- see
             `_resolve_slot3_write_leaf_legacy`'s docstring.

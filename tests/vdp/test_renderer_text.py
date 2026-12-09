@@ -126,3 +126,106 @@ def test_text_no_sprites_rendered(flavor: RendererFlavor) -> None:
     # Text mode has no sprites; pixel at (8,1) should NOT be 15
     # It should be bg=2 (pattern byte 0 → all clear → bg)
     assert buf[1 * 256 + 8] == 2
+
+
+# ---------------------------------------------------------------------------
+# vdp-tms9918a "M1 and M3 together select text with a pattern set per third"
+# and "M1 and M2 together draw fixed stripes" (TMS9918A only; a real SONY
+# HB-10 shows both, MIXED4.BAS steps 4, 6 and 7, 2026-12-07).
+# ---------------------------------------------------------------------------
+
+def _make_mixed_vdp(r0: int, r1: int, r4: int = 0x03) -> VDP:
+    """MIXED4's VRAM: names 0xFC at 0x1800, pattern 0xFC per third 0xFF /
+    0x00 / 0xFF and 0x00 by line, R#7 0xF1, no sprites."""
+    vdp = VDP()
+    vdp.regs[0] = r0
+    vdp.regs[1] = r1
+    vdp.regs[2] = 0x06   # names at 0x1800
+    vdp.regs[4] = r4
+    vdp.regs[5] = 0x7E   # sprite attributes at 0x3F00, clear of the names
+    vdp.regs[6] = 0x07   # sprite patterns at 0x3800
+    vdp.regs[7] = 0xF1   # text colour 15, background 1
+    for i in range(960):
+        vdp.vram[0x1800 + i] = 0xFC
+    vdp.vram[0x3F00] = 0xD0  # no sprites
+    for i in range(8):
+        vdp.vram[0x07E0 + i] = 0xFF
+        vdp.vram[0x0FE0 + i] = 0x00
+        vdp.vram[0x17E0 + i] = 0xFF if i % 2 == 0 else 0x00
+    return vdp
+
+
+def _line(buf: bytearray, y: int) -> list[int]:
+    return list(buf[y * 256:(y + 1) * 256])
+
+
+def _cells(colour_a: int, colour_b: int) -> list[int]:
+    """One 256-dot text line: 8 border dots of colour_b, 40 cells of 6 dots
+    of colour_a, 8 border dots of colour_b."""
+    return [colour_b] * 8 + [colour_a] * 240 + [colour_b] * 8
+
+
+def _stripes() -> list[int]:
+    return [1] * 8 + [15, 15, 15, 15, 1, 1] * 40 + [1] * 8
+
+
+def _render_mixed(vdp: VDP) -> bytearray:
+    return active_region(render_frame(vdp), 192)
+
+
+def test_text_per_third_reads_each_thirds_pattern_block() -> None:
+    vdp = _make_mixed_vdp(0x02, 0x50)  # M3; BL, M1
+    buf = _render_mixed(vdp)
+    for y in range(0, 64):
+        assert _line(buf, y) == _cells(15, 1), y
+    for y in range(64, 128):
+        assert _line(buf, y) == _cells(1, 1), y
+    for y in range(128, 192):
+        assert _line(buf, y) == _cells(15 if y % 2 == 0 else 1, 1), y
+
+
+def test_text_per_third_r4_low_bits_clear_merge_thirds() -> None:
+    vdp = _make_mixed_vdp(0x02, 0x50, r4=0x00)
+    buf = _render_mixed(vdp)
+    for y in range(192):
+        assert _line(buf, y) == _cells(15, 1), y
+
+
+def test_text_per_third_draws_no_sprites() -> None:
+    vdp = _make_mixed_vdp(0x02, 0x50)
+    vdp.vram[0x3F00:0x3F05] = bytes([99, 100, 0, 0x08, 0xD0])  # sprite 0 at y 100, colour 8
+    for i in range(8):
+        vdp.vram[0x3800 + i] = 0xFF
+    buf = _render_mixed(vdp)
+    assert 8 not in buf
+
+
+def test_m1_m2_draw_fixed_stripes() -> None:
+    vdp = _make_mixed_vdp(0x00, 0x58)  # BL, M1, M2
+    buf = _render_mixed(vdp)
+    for y in range(192):
+        assert _line(buf, y) == _stripes(), y
+
+
+def test_m1_m2_m3_draw_the_same_stripes() -> None:
+    a = _render_mixed(_make_mixed_vdp(0x00, 0x58))
+    b = _render_mixed(_make_mixed_vdp(0x02, 0x58))
+    assert a == b
+
+
+def test_vram_does_not_change_the_stripes() -> None:
+    vdp = _make_mixed_vdp(0x00, 0x58)
+    vdp.vram[:] = bytes(len(vdp.vram))
+    a = _render_mixed(vdp)
+    vdp.vram[:] = b"\xff" * len(vdp.vram)
+    b = _render_mixed(vdp)
+    assert a == b
+
+
+def test_fixed_stripes_draw_no_sprites() -> None:
+    vdp = _make_mixed_vdp(0x00, 0x58)
+    vdp.vram[0x3F00:0x3F05] = bytes([99, 100, 0, 0x08, 0xD0])  # sprite 0 at y 100, colour 8
+    for i in range(8):
+        vdp.vram[0x3800 + i] = 0xFF
+    buf = _render_mixed(vdp)
+    assert 8 not in buf

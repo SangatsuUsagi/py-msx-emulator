@@ -28,6 +28,7 @@ from msx.machine_spec import (
     MapperPortForm,
     PpiControlRead,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RomEntry,
@@ -712,6 +713,47 @@ def test_an_unknown_pin67_read_form_is_rejected(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# PSG keyboard layout resolution (machine-loader "A machine declares its PSG
+# keyboard layout")
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("machine_id", ["hb_10", "hb_10_64k"])
+def test_hb_10_machines_declare_the_50on_layout(machine_id: str) -> None:
+    # machine-loader "HB-10 machines declare the 50on layout".
+    reg = load_device_registry(Path("config"))
+    spec = load_machine_spec(machine_id, Path("config"), reg, Path("."))
+    assert spec.psg_keyboard_layout is PsgKeyboardLayout.FIFTY_ON
+
+
+@pytest.mark.parametrize(
+    "machine_id",
+    ["hb_f1xd", "hb_f1xd_256k", "fs_a1f"]
+    + sorted(p.stem for p in Path("config/machines").glob("cbios_*.yaml")),
+)
+def test_other_machines_have_the_jis_layout(machine_id: str) -> None:
+    # machine-loader "Other machines have the jis layout".
+    reg = load_device_registry(Path("config"))
+    spec = load_machine_spec(machine_id, Path("config"), reg, Path("."))
+    assert spec.psg_keyboard_layout is PsgKeyboardLayout.JIS
+
+
+def test_an_unknown_keyboard_layout_is_rejected(tmp_path: Path) -> None:
+    # machine-loader "An unknown keyboard layout is rejected".
+    source = Path("config/machines/hb_10.yaml").read_text(encoding="utf-8")
+    config_dir = tmp_path / "config"
+    _write(
+        config_dir / "machines" / "hb_10.yaml",
+        source.replace("keyboard_layout: 50on", "keyboard_layout: ansi"),
+    )
+    (config_dir / "devices").mkdir()
+    for path in Path("config/devices").glob("*.yaml"):
+        (config_dir / "devices" / path.name).write_bytes(path.read_bytes())
+    reg = load_device_registry(config_dir)
+    with pytest.raises(MachineLoadError, match="ansi"):
+        load_machine_spec("hb_10", config_dir, reg, tmp_path)
+
+
+# ---------------------------------------------------------------------------
 # ppi_control_read resolution (ppi8255 device default + per-machine override)
 # ---------------------------------------------------------------------------
 
@@ -946,7 +988,7 @@ def test_parse_slot0_last_match_wins_for_each_role() -> None:
 # ---------------------------------------------------------------------------
 # Slot 0 flat RAM (e.g. Sony HB-10: 32 KB main ROM in pages 0-1, 16 KB RAM in
 # page 3) -- coexists with the ROM content items above; see
-# openspec/specs/memory-slot-bus/spec.md's "Slot 0 MAY host flat RAM at a
+# the memory-slot-bus spec's "Slot 0 MAY host flat RAM at a
 # configured page" Requirement.
 # ---------------------------------------------------------------------------
 
@@ -1002,7 +1044,7 @@ def test_parse_slot0_duplicate_ram_entry_raises() -> None:
 
 # ---------------------------------------------------------------------------
 # Flat (non-mapper) RAM sub-slot resolution: last declared sub-slot wins
-# (allium/slots.allium 1.1 — unlike SUB ROM/FDC, which are first-match-wins
+# (slots.allium 1.1 — unlike SUB ROM/FDC, which are first-match-wins
 # via an `if result.X is None` guard, flat_ram_subslot is assigned
 # unconditionally on every `type: ram` sub-slot, msx/machine_loader.py:710-712)
 # ---------------------------------------------------------------------------

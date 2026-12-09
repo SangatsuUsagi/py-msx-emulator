@@ -147,7 +147,7 @@ def test_out_of_range_address_reads_0xff() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Field ranges (allium/kanji-rom.allium's FieldsStayInRange invariant)
+# Field ranges (kanji-rom.allium's FieldsStayInRange invariant)
 # ---------------------------------------------------------------------------
 
 def test_column_write_masks_to_6_bits() -> None:

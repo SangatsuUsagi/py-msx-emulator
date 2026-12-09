@@ -127,7 +127,7 @@ def test_write_port_fc_sets_page0_bank() -> None:
 
 def test_read_port_fe_returns_page2_bank() -> None:
     # Unused high bits (3-7) read back as 1, not 0 (openMSX
-    # MSXMemoryMapperBase::peekIO; see allium/slots.allium
+    # MSXMemoryMapperBase::peekIO; see slots.allium
     # ReadRamMapperBankRegister): bank 3 = 0b011 -> 0xFB, not 0x03.
     rm = RamMapper()
     rm.banks[2] = 3

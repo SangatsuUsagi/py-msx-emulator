@@ -1,4 +1,5 @@
 """Tests for V9938 S#1 (status register 1) and irq_pending()."""
+from msx.vdp._geometry import NTSC_LINES_PER_FRAME
 from msx.vdp.v9938 import V9938
 
 
@@ -102,7 +103,54 @@ def test_irq_pending_true_both_sources() -> None:
 
 def test_irq_pending_false_no_flags() -> None:
     vdp = make_vdp()
+    assert not vdp.regs[0] & 0x20  # IE2 clear
     assert not vdp.irq_pending()
+
+
+def _write_reg(vdp: V9938, reg: int, value: int) -> None:
+    vdp.write_port(0x99, value)
+    vdp.write_port(0x99, 0x80 | reg)
+
+
+def test_ie2_asserts_irq_on_its_own() -> None:
+    """R#0 IE2 alone raises the interrupt (real HB-F1XD, S1LPIE.BAS, 2026-12-07)."""
+    vdp = make_vdp()
+    assert not vdp.irq_pending()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    assert vdp.irq_pending()
+    assert vdp.irq
+
+
+def test_status_reads_do_not_clear_ie2() -> None:
+    """S#0 and S#1 reads leave the IE2 interrupt asserted (real HB-F1XD,
+    S1LPIE2.BAS cases 2 and 3, 2026-12-07)."""
+    vdp = make_vdp()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    vdp.regs[15] = 0
+    vdp.read_port(0x99)
+    assert vdp.irq_pending()
+    vdp.regs[15] = 1
+    vdp.read_port(0x99)
+    assert vdp.irq_pending()
+    assert vdp.irq
+
+
+def test_clearing_ie2_deasserts_irq() -> None:
+    vdp = make_vdp()
+    _write_reg(vdp, 0, vdp.regs[0] | 0x20)
+    assert vdp.irq
+    _write_reg(vdp, 0, vdp.regs[0] & ~0x20 & 0xFF)
+    assert not vdp.irq
+    assert not vdp.irq_pending()
+
+
+def test_fl_raises_no_interrupt_without_ie2() -> None:
+    """LP sets FL but no interrupt without IE2 (real HB-F1XD, S1LPIE.BAS case 5)."""
+    vdp = make_vdp()
+    _write_reg(vdp, 8, vdp.regs[8] | 0x40)  # LP
+    assert vdp.peek_status_registers()[1] & 0x80  # FL
+    assert not vdp.irq_pending()
+    assert not vdp.irq
 
 
 def test_irq_deasserts_after_s0_read() -> None:
@@ -250,3 +298,145 @@ def test_s2_vr_clear_during_active_display() -> None:
     vdp.regs[15] = 2
     vdp.begin_scanline(100)  # active display
     assert not (vdp.read_port(0x99) & 0x40)
+
+
+# S#2 VR timing (openspec vdp-v9938 "V9938 S#2 VR timing"): real HB-F1XD
+# VREDGE.BAS and HRSYNC3.BAS.
+
+
+def _vr(vdp: V9938) -> bool:
+    vdp.regs[15] = 2
+    return bool(vdp.read_port(0x99) & 0x40)
+
+
+def _vr_after_fh(fh_line: int) -> bool:
+    """Read S#2 60 T after the FH of fh_line, with the line loop the machine
+    runs: hscan at the HR start, begin_scanline at the line end."""
+    vdp = make_vdp()
+    vdp.regs[0] |= 0x10  # IE1
+    vdp.regs[19] = fh_line
+    vdp.begin_scanline(fh_line - 1)
+    vdp._line_cycle = vdp.hr_start()
+    vdp.hscan(fh_line)
+    assert vdp._status1 & 0x01  # FH
+    elapsed = 60
+    left = 228 - vdp.hr_start()
+    if elapsed >= left:
+        vdp.begin_scanline(fh_line)
+        vdp._line_cycle = elapsed - left
+    else:
+        vdp._line_cycle += elapsed
+    return _vr(vdp)
+
+
+def _vr_lines(height_212: bool, lines: int) -> int:
+    vdp = V9938(lines_per_frame=lines)
+    vdp.regs[1] |= 0x40
+    if height_212:
+        vdp.regs[9] |= 0x80
+    count = 0
+    for line in range(lines):
+        vdp.begin_scanline(line)
+        if _vr(vdp):
+            count += 1
+    return count
+
+
+def test_vr_rises_after_the_fh_of_the_last_display_line() -> None:
+    assert _vr_after_fh(191)
+
+
+def test_vr_is_still_0_after_the_fh_of_the_line_before() -> None:
+    assert not _vr_after_fh(190)
+
+
+def test_vr_length_per_ntsc_frame() -> None:
+    assert _vr_lines(False, 262) == 69
+    assert _vr_lines(True, 262) == 49
+
+
+def test_vr_length_in_a_pal_frame() -> None:
+    assert _vr_lines(False, 313) == 120
+
+
+def test_vr_falls_one_line_before_the_display() -> None:
+    vdp = make_vdp()
+    # The second-last line runs after begin_scanline of the third-last.
+    vdp.begin_scanline(262 - 3)
+    assert _vr(vdp)
+    vdp.begin_scanline(262 - 2)  # now in the last line
+    assert not _vr(vdp)
+
+
+# ---------------------------------------------------------------------------
+# S#1 bit 7 (FL) with no light pen or mouse: vdp-interrupts "The V9938 S#1
+# FL with no light pen or mouse" (real SONY HB-F1XD, S1LPMS.BAS-S1LPMS3.BAS)
+# ---------------------------------------------------------------------------
+
+def _write_r8(vdp: V9938, value: int) -> None:
+    vdp.write_port(0x99, value)
+    vdp.write_port(0x99, 0x80 | 8)
+
+
+def _read_s1(vdp: V9938) -> int:
+    vdp.regs[15] = 1
+    return vdp.read_port(0x99)
+
+
+def _latch_fl(vdp: V9938) -> None:
+    _write_r8(vdp, 0x48)
+    _write_r8(vdp, 0x08)
+
+
+def test_fl_reads_1_while_lp_is_1() -> None:
+    vdp = make_vdp()
+    _write_r8(vdp, 0x48)
+    assert _read_s1(vdp) == 0xC0
+    assert _read_s1(vdp) == 0xC0
+
+
+def test_a_latched_fl_is_read_once_after_lp_is_cleared() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    assert _read_s1(vdp) == 0xC0
+    assert _read_s1(vdp) == 0x40
+
+
+def test_time_does_not_clear_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    for _ in range(60):
+        for line in range(NTSC_LINES_PER_FRAME):
+            vdp.begin_scanline(line)
+    assert _read_s1(vdp) == 0xC0
+
+
+def test_ms_latches_nothing() -> None:
+    vdp = make_vdp()
+    _write_r8(vdp, 0x88)
+    assert _read_s1(vdp) == 0xC0
+    _write_r8(vdp, 0x08)
+    assert _read_s1(vdp) == 0x40
+
+
+def test_a_reset_clears_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    vdp.reset()
+    assert _read_s1(vdp) == 0x40
+
+
+def test_a_save_state_keeps_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    restored = make_vdp()
+    restored.regs[8] = vdp.regs[8]  # the common VDP state carries R#0-R#27
+    restored.restore_state(vdp.snapshot_state())
+    assert _read_s1(restored) == 0xC0
+
+
+def test_an_inspection_read_does_not_clear_fl() -> None:
+    vdp = make_vdp()
+    _latch_fl(vdp)
+    assert vdp.peek_status_registers()[1] == 0xC0
+    assert _read_s1(vdp) == 0xC0

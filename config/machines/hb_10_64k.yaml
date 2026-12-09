@@ -40,8 +40,9 @@ builtin_devices:
   - ref: vdp_tms9918a
   - ref: psg_ay8910
     # Register 14 bits 4-5 (pins 6/7) are ANDed with the selected port's
-    # register 15 output bits (verified on a real HB-10).
-    overrides: { pin67_read: gated }
+    # register 15 output bits (verified on a real HB-10). Bit 6 reads 0,
+    # the 50-on keyboard layout (verified on a real HB-10).
+    overrides: { pin67_read: gated, keyboard_layout: 50on }
   - ref: cassette_port
     # Cassette input on PSG R#14 bit 7, motor on PPI Port C bit 4 (openMSX
     # machine files have a CassettePort).

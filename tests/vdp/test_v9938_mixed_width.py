@@ -118,7 +118,7 @@ def test_frame_without_a_width_change_is_unchanged() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Width runs, SAT segments and the frame-level passes (allium/v9938-renderer
+# Width runs, SAT segments and the frame-level passes (v9938-renderer.allium
 # ComposeBandWidthRuns, MergeSpriteAttributeTableSegments, RenderFramePixels,
 # ApplyDisplayAdjust)
 # ---------------------------------------------------------------------------

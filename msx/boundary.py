@@ -1,4 +1,4 @@
-"""Value types that cross the core boundary (allium/core-frontend.allium).
+"""Value types that cross the core boundary.
 
 Plain data only: the host and the frontend build these and hand them to the
 core, or receive them from it. No module here reads files or the host clock.
@@ -38,8 +38,7 @@ class VideoStandard(enum.IntEnum):
     def target_fps(self) -> int:
         """Real-time pacing target in frames per second, an integer: a
         round, host-vsync-friendly rate, not the exact field rate (NTSC
-        59.92 Hz / PAL 50.16 Hz) -- see openspec/specs/app-frame-timer/spec.md's
-        Purpose."""
+        59.92 Hz / PAL 50.16 Hz)."""
         if self is VideoStandard.NTSC:
             return 60
         if self is VideoStandard.PAL:
@@ -123,6 +122,7 @@ class MediaId(enum.IntEnum):
     DRIVE_B = 13
     DRIVE_C = 14
     DRIVE_D = 15
+    S1985_RAM = 16
 
 
 # The fixed sizes of the battery-backed media that are not a cartridge
@@ -131,6 +131,7 @@ class MediaId(enum.IntEnum):
 FMPAC_SRAM_SIZE = 8192      # MediaId.FMPAC_SRAM
 RTC_CMOS_SIZE = 52          # MediaId.RTC_CMOS: the 4 register blocks, one nibble per byte
 HALNOTE_SRAM_SIZE = 16384   # an HBI-J1 MSX-JE sub-slot's SRAM
+S1985_RAM_SIZE = 16         # MediaId.S1985_RAM: the S1985 switched I/O backup RAM
 
 # The SRAM size of each cartridge mapper with battery-backed SRAM: the host
 # reads and writes the save file at this size.
@@ -316,9 +317,7 @@ class FrameOutput:
     integers and bytes.
 
     `video_pixels` and `audio` are guaranteed only until the next step_frame,
-    reset or state load (allium/core-frontend.allium
-    FrameOutputValidUntilNextStep); a
-    frontend that keeps them longer copies them. Here they are fresh
+    reset or state load; a frontend that keeps them longer copies them. Here they are fresh
     immutable bytes, which satisfies that, but a native port may reuse its
     buffers.
     """
@@ -480,7 +479,8 @@ class RomImage:
 
 @dataclass(frozen=True)
 class MediaImage:
-    """The saved image of a battery-backed medium (an SRAM id or RTC_CMOS)."""
+    """The saved image of a battery-backed medium (an SRAM id, RTC_CMOS or
+    S1985_RAM)."""
 
     media_id: MediaId
     data: bytes
@@ -510,7 +510,7 @@ class MachineConfig:
     their resolved mappers, and extension overlays, every ROM a reference.
     `roms` holds the referenced ROM images, each with its SHA1. The rest are
     run inputs, outside the document: `media` holds initial battery-backed
-    images (the SRAM ids and RTC_CMOS of MediaId; an absent id starts
+    images (the SRAM ids, RTC_CMOS and S1985_RAM of MediaId; an absent id starts
     blank), `disks` the images to mount by drive index, and
     `rtc_initial_time` the RTC's start time (RTC_DEFAULT_START,
     2000-01-01 00:00:00, unless the host gives one). The three image fields

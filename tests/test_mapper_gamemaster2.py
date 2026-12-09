@@ -59,7 +59,7 @@ class TestBankSwitching:
         assert m.read(0x6010) == rom[1 * _PAGE + 0x10]
 
     def test_write_entirely_outside_register_zones_has_no_effect(self):
-        # allium/konami-mapper.allium GameMaster2BankSelect: its requires
+        # konami-mapper.allium GameMaster2BankSelect: its requires
         # clause accepts only the low 4 KB of windows 1-3's own regions.
         # An address in neither that range nor the 0xB000-0xBFFF SRAM-write
         # zone (e.g. window 0's own body, or above 0xC000) falls through
@@ -108,7 +108,7 @@ class TestSramRouting:
         assert m.sram_image.read(0x100) == 0x00  # write ignored
 
     def test_sram_write_outside_0xb000_zone_has_no_effect_even_when_enabled(self):
-        # allium/konami-mapper.allium GameMaster2WriteSram: its own requires
+        # konami-mapper.allium GameMaster2WriteSram: its own requires
         # clause bounds address to 0xB000-0xBFFF specifically (the *high*
         # 4 KB of window 3's own region, the opposite half from
         # GameMaster2BankSelect's own trigger zone for that same window).
@@ -189,7 +189,7 @@ class TestSnapshotRestore:
 
 class TestInvariants:
     def test_banks_list_has_four_entries(self):
-        # allium/konami-mapper.allium invariant GameMaster2BanksAreOnePerWindow.
+        # konami-mapper.allium invariant GameMaster2BanksAreOnePerWindow.
         m = GameMaster2Mapper(rom=_ROM_128K)
         assert len(m._banks) == 4
         m.write(0x6000, 0x07)

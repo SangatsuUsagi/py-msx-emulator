@@ -20,7 +20,7 @@ _ALL_SLOT3 = 0xFF  # every page -> slot 3
 class _StubFdc:
     """Minimal FloppyDisk stand-in: records calls, does not model the wd2793
     controller/register protocol (out of scope for Memory delegation tests --
-    see allium/slots.allium's external entity FloppyDisk)."""
+    see slots.allium's external entity FloppyDisk)."""
 
     def __init__(self) -> None:
         self.reads: list[int] = []
@@ -152,7 +152,7 @@ def test_fdc_requires_a_ram_strategy() -> None:
 
 
 def test_sub_rom_subslot_1_without_image_still_falls_through_to_ram_on_read() -> None:
-    """Pre-existing quirk (allium/slots.allium ReadByte guidance), preserved
+    """Pre-existing quirk (slots.allium ReadByte guidance), preserved
     by the msx/memory.py refactor for FDC+RAM-mapper coexistence: a machine
     with sub_rom_subslot == 1 and no sub0_rom loaded reads sub-slot 1 from
     the RAM mapper rather than open bus -- because the original code reached

@@ -60,6 +60,7 @@ from msx.mouse import TRIGGER_A_BIT, TRIGGER_B_BIT, MouseDevice
 from msx.ppi import PPI
 from msx.printer import PrinterPort
 from msx.psg import PSG, JoystickPort
+from msx.s1985 import S1985SwitchedIo
 from msx.scc import SCC
 from msx.snapshot_schema import SnapshotError
 from msx.sram import Medium, SramImage
@@ -110,6 +111,8 @@ class Machine:
     # The cassette port's tape deck, or None when the machine has no port.
     cassette: CassettePort | None = field(default=None, repr=False)
     rtc: "RTC | None" = field(default=None, repr=False)
+    # The S1985 switched I/O device on ports 0x40-0x4F, or None.
+    s1985: S1985SwitchedIo | None = field(default=None, repr=False)
     input: InputLines = field(default_factory=InputLines)
     # Per-frame audio mix, produced by run_frame() and read with take_audio().
     audio: AudioMixer = field(default_factory=AudioMixer, repr=False)
@@ -226,6 +229,7 @@ class Machine:
         present), VDP, FDC (if present), Kanji ROM (if present), PPI (if
         present), the RTC's MODE/TEST/RESET and latch (if present), the printer
         port (if present), the S1985 mapper port latch (if present), the
+        S1985 switched I/O device (if present; its pattern and RAM stay), the
         primary/secondary slot
         registers, the slot-3 RAM mapper (if present), and every `Mapper` --
         `memory.mapper1`, `memory.mapper2`, and every non-`None` sub-slot
@@ -257,6 +261,8 @@ class Machine:
             self.printer.reset()
         if self.mapper_latch is not None:
             self.mapper_latch.reset()
+        if self.s1985 is not None:
+            self.s1985.reset()
         # Power-on slot state: all pages select slot 0 (matches construction).
         self.memory.set_slot_register(0x00)
         self.memory.set_sub_slot_reg(0x00)
@@ -288,7 +294,7 @@ class Machine:
     def sram_media(self) -> Mapping[MediaId, SramImage]:
         """Every SRAM medium by id: SLOT1_SRAM/SLOT2_SRAM (cartridge
         mapper), SLOT<n>_SUB<m>_SRAM (expanded-slot device), FMPAC_SRAM,
-        RTC_CMOS. Fixed when build_machine finished wiring (no device is
+        RTC_CMOS, S1985_RAM. Fixed when build_machine finished wiring (no device is
         replaced afterwards), so this is a read-only view of that table."""
         return self._sram_table
 
@@ -1086,7 +1092,7 @@ class Machine:
 
     def step_frame(self, frame_input: InputFrame, render_video: bool) -> FrameOutput:
         """Run one frame with `frame_input` held for the whole frame (the
-        core's per-frame API, allium/core-frontend.allium FrameStepping).
+        core's per-frame API).
 
         Applies the input (apply_input), feeds the frame's mouse motion to the
         attached mouse once, runs the frame, and returns its RGB24 video (when

@@ -1170,7 +1170,7 @@ def _ed_rrd(cpu: Z80, op: int) -> int:
 # Y/X from PC bits 13/11 instead of the A + byte (A - byte - H) value (David
 # Banks, hoglet67/Z80Decoder wiki "Undocumented Flags") and sets MEMPTR to the
 # ED address + 1, as references/z80 does and real NEC, Sharp and Zilog Z80s give
-# (extras/HB-10/LDIRWZ.BAS; openMSX gives + 2). The repeat case is tested
+# (real SONY HB-10, LDIRWZ.BAS; openMSX gives + 2). The repeat case is tested
 # first so each iteration computes Y/X once (the hot path of a block copy).
 
 

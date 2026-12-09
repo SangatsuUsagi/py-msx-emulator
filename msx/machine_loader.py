@@ -49,6 +49,7 @@ from msx.machine_spec import (
     MachineSpec,
     MapperPortForm,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RtcReadBack,
@@ -81,11 +82,13 @@ from msx.memory import Memory
 from msx.opll import Opll
 from msx.ppi import PPI
 from msx.printer import PrinterPort
-from msx.psg import AY8910_READ_MASK, PSG, YM2149_READ_MASK
+from msx.psg import AY8910_READ_MASK, PORT_A_LAYOUT_BIT, PSG, YM2149_READ_MASK
 from msx.ram_mapper import RamMapper
 from msx.rtc import PLAIN_READ_VALUES, RTC, S1985_READ_VALUES, check_start
+from msx.s1985 import S1985SwitchedIo
 from msx.scc import SCC
 from msx.sram import SramImage
+from msx.vdp._geometry import lines_per_frame
 from msx.vdp.v9938 import V9938
 from msx.vdp.vdp import VDP, VdpDevice
 
@@ -263,7 +266,7 @@ def _media_by_id(config: MachineConfig) -> dict[MediaId, bytes]:
             raise MachineLoadError(
                 f"MachineConfig has a medium image for {MediaId(mid).name}, a drive id"
             )
-        if mid < 0 or mid > MediaId.RTC_CMOS:
+        if mid < 0 or (mid > MediaId.RTC_CMOS and mid != MediaId.S1985_RAM):
             raise MachineLoadError(f"MachineConfig has a medium image for unknown id {mid}")
         media_id = MediaId(mid)
         if media_id in media:
@@ -955,6 +958,9 @@ def _build(machine_config: MachineConfig) -> "Machine":
     psg = PSG(
         read_mask=read_mask,
         pin67_gated=spec.psg_pin67_read is PsgPin67Read.GATED,
+        layout_bit=(
+            PORT_A_LAYOUT_BIT if spec.psg_keyboard_layout is PsgKeyboardLayout.JIS else 0
+        ),
         _input=input_state,
     )
     io = IOBus()
@@ -1012,6 +1018,8 @@ def _sram_table(machine: Machine) -> dict[MediaId, SramImage]:
         table[MediaId.FMPAC_SRAM] = machine.fmpac.sram_image
     if machine.rtc is not None:
         table[MediaId.RTC_CMOS] = machine.rtc.cmos
+    if machine.s1985 is not None:
+        table[MediaId.S1985_RAM] = machine.s1985.ram
     memory = machine.memory
     slots = (
         (1, memory.mapper1, memory.mapper1_subslots),
@@ -1156,7 +1164,11 @@ def _build_msx2(
         slot2_sub_slot_enabled=wiring.slot2_sub_slot_enabled,
         mapper2_subslots=wiring.mapper2_subslots,
     )
-    vdp: V9938 | VDP = V9938() if spec.has_v9938 else VDP()
+    vdp: V9938 | VDP = (
+        V9938(lines_per_frame=lines_per_frame(spec.video_standard))
+        if spec.has_v9938
+        else VDP()
+    )
     rtc: RTC | None = None
     if spec.has_rtc:
         rtc_sram = config.media.get(MediaId.RTC_CMOS)
@@ -1180,6 +1192,12 @@ def _build_msx2(
             # Read-only: a write to 0xB6/0xB7 is not measured, so it stays
             # unconnected.
             io.register_read(0xB6, 0xB7, rtc.read_port)
+    s1985: S1985SwitchedIo | None = None
+    if spec.has_s1985_switched_io:
+        s1985 = S1985SwitchedIo.with_image(config.media.get(MediaId.S1985_RAM))
+        # The switched I/O ports are fixed at 0x40-0x4F (MSX standard).
+        io.register_read(0x40, 0x4F, s1985.read_port)
+        io.register_write(0x40, 0x4F, s1985.write_port)
 
     cpu = Z80(read_byte=memory.read, write_byte=memory.write,
               m1_wait_states=spec.m1_wait_states)
@@ -1191,4 +1209,5 @@ def _build_msx2(
         fdc=fdc_device,
         rtc=rtc,
         ppi=ppi,
+        s1985=s1985,
     )

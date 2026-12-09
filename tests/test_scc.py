@@ -159,7 +159,7 @@ def test_waveform_initialises_to_zero() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Reset (allium/scc.allium: rule Reset — not previously exercised via an
+# Reset (scc.allium: rule Reset — not previously exercised via an
 # explicit scc.reset() call, only via fresh-construction defaults)
 # ---------------------------------------------------------------------------
 
@@ -475,7 +475,7 @@ def test_052539_compatible_mode_deform_range_still_ff() -> None:
 
 
 def test_register_writes_do_not_cross_contaminate() -> None:
-    # allium/scc.allium: rule_failure for WriteWaveformByte/WriteFrequency
+    # scc.allium: rule_failure for WriteWaveformByte/WriteFrequency
     # Register/WriteVolumeRegister/WriteChannelEnableRegister -- writing to
     # one register's offset must leave every other register type untouched
     # (each rule's guard must genuinely gate on its own offset range).

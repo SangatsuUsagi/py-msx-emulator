@@ -109,7 +109,10 @@ def _render(vdp: VDP, skip_render: bool) -> tuple[bytearray, int]:
     # M1/M2 (R#1 bits 4/3), M3 (R#0 bit 1): TMS9918A screen-mode select. R#0
     # has no M4 on this chip (TI data manual §2.2.1). M1=1: Text (SCREEN 0).
     # M3=1: Graphic 2 (SCREEN 2). M2=1: Multicolor (SCREEN 3). All clear:
-    # Graphic 1 (SCREEN 1).
+    # Graphic 1 (SCREEN 1). The mixes, as a real SONY HB-10 shows them
+    # (MIXED3.BAS, MIXED4.BAS) and openMSX draws them on TMS
+    # VDPs: M2+M3 multicolour per third, M1+M3 text per third, M1+M2 (with or
+    # without M3) fixed stripes. No M1 mode draws sprites.
     m1 = (r1 >> 4) & 1
     m2 = (r1 >> 3) & 1
     m3 = (r0 >> 1) & 1
@@ -126,9 +129,16 @@ def _render(vdp: VDP, skip_render: bool) -> tuple[bytearray, int]:
         return bytearray(0), status
 
     if m1:
-        _render_text(vdp, buf)
+        if m2:
+            _render_fixed_stripes(vdp, buf)
+        elif m3:
+            _render_text_per_third(vdp, buf)
+        else:
+            _render_text(vdp, buf)
     else:
-        if m3:
+        if m3 and m2:
+            _render_mc_per_third(vdp, buf)
+        elif m3:
             _render_g2(vdp, buf)
         elif m2:
             _render_mc(vdp, buf)
@@ -255,6 +265,44 @@ def _render_text(vdp: VDP, buf: bytearray) -> None:
                     buf[y * _W + 8 + col * 6 + px] = c
 
 
+def _render_text_per_third(vdp: VDP, buf: bytearray) -> None:
+    """M1 + M3: text 1 whose pattern number is the name byte plus 256 per
+    screen third, with the pattern address masked as in graphic 2 (R#4 bit 2
+    the 8 KB half, bits 1-0 keep or merge the thirds). A real SONY HB-10
+    shows this (MIXED4.BAS step 4, 2026-12-07), as openMSX's
+    TEXT1Q mode does (TMS VDPs only)."""
+    name_base = (vdp.regs[2] & 0x0F) << 10
+    pat_base = (vdp.regs[4] & 0x04) << 11
+    pat_mask = ((vdp.regs[4] & 0x03) << 11) | 0x7FF
+    bg = vdp.regs[7] & 0x0F
+    fg = _color((vdp.regs[7] >> 4) & 0x0F, bg)
+
+    buf[:] = bytes([bg]) * (_W * _H)
+
+    for row in range(24):
+        third = row >> 3
+        for col in range(40):
+            tile = vdp.vram[(name_base + row * 40 + col) & 0x3FFF]
+            tile_offset = ((third << 8) | tile) * 8
+            start = row * 8 * _W + 8 + col * 6
+            for py in range(8):
+                pat = vdp.vram[pat_base | ((tile_offset + py) & pat_mask)]
+                for px in range(6):
+                    buf[start + px] = fg if (pat >> (7 - px)) & 1 else bg
+                start += _W
+
+
+def _render_fixed_stripes(vdp: VDP, buf: bytearray) -> None:
+    """M1 + M2 (M3 either): every line is 8 background dots, 40 cells of 4
+    text-colour and 2 background dots, then 8 background dots; VRAM is not
+    read. A real SONY HB-10 shows this (MIXED4.BAS steps 6 and 7,
+    2026-12-07), as openMSX's renderBogus does (TMS VDPs only)."""
+    bg = vdp.regs[7] & 0x0F
+    fg = _color((vdp.regs[7] >> 4) & 0x0F, bg)
+    line = bytes([bg]) * 8 + bytes([fg, fg, fg, fg, bg, bg]) * 40 + bytes([bg]) * 8
+    buf[:] = line * _H
+
+
 # ---------------------------------------------------------------------------
 # Multicolor (SCREEN 3) — 64×48 blocks of 4×4 pixels
 # ---------------------------------------------------------------------------
@@ -283,6 +331,35 @@ def _render_mc(vdp: VDP, buf: bytearray) -> None:
                     buf[y * _W + bx + px] = rc
 
 
+def _render_mc_per_third(vdp: VDP, buf: bytearray) -> None:
+    """M2 + M3: multicolour whose pattern number is the name byte plus 256 per
+    screen third, with the pattern address masked as in graphic 2 (R#4 bit 2
+    the 8 KB half, bits 1-0 keep or merge the thirds). A real SONY HB-10
+    shows this (MIXED3.BAS, 2026-12-06), as openMSX's MULTIQ
+    mode does (TMS VDPs only)."""
+    name_base = (vdp.regs[2] & 0x0F) << 10
+    pat_base = (vdp.regs[4] & 0x04) << 11
+    pat_mask = ((vdp.regs[4] & 0x03) << 11) | 0x7FF
+    bd = _backdrop(vdp)
+
+    for row in range(24):
+        third = row >> 3
+        seg = (row & 3) * 2
+        for col in range(32):
+            tile = vdp.vram[(name_base + row * 32 + col) & 0x3FFF]
+            tile_offset = ((third << 8) | tile) * 8 + seg
+            bx = col * 8
+            for py in range(8):
+                pat = vdp.vram[pat_base | ((tile_offset + (py >> 2)) & pat_mask)]
+                lc = _color((pat >> 4) & 0x0F, bd)
+                rc = _color(pat & 0x0F, bd)
+                start = (row * 8 + py) * _W + bx
+                for px in range(4):
+                    buf[start + px] = lc
+                for px in range(4, 8):
+                    buf[start + px] = rc
+
+
 # ---------------------------------------------------------------------------
 # Sprite rendering — shared across G1, G2, MC
 # ---------------------------------------------------------------------------
@@ -293,7 +370,7 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
 
     5S and its number are written only while F and 5S are both clear (TI
     data manual Sec. 2.3.3; openMSX SpriteChecker; real SONY HB-10,
-    extras/HB-10/SPR5S.BAS). While 5S stays clear, bits 4:0 hold the index
+    SPR5S.BAS). While 5S stays clear, bits 4:0 hold the index
     where the scan stopped (the terminator, or 32), limited to 31. F here is
     the value before this frame's vblank: Machine.run_frame renders before
     VDP.begin_vblank() sets it."""

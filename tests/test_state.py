@@ -26,7 +26,7 @@ def machine():
 
 def _make_msx1_machine_with_slot0_ram():
     """Sony HB-10 shape: 16 KB flat RAM in slot 0 page 3, coexisting with the
-    main ROM (see openspec/specs/memory-slot-bus's "Slot 0 MAY host flat RAM
+    main ROM (see the memory-slot-bus spec's "Slot 0 MAY host flat RAM
     at a configured page" Requirement)."""
     spec = MachineSpec(
         name="test_msx1_slot0ram",

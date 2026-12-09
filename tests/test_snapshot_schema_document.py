@@ -170,6 +170,7 @@ _TYPED_DICTS: dict[str, type] = {
     "MouseState": mouse.MouseState,
     "V9938State": v9938.V9938State,
     "V9938CmdEngineState": v9938.V9938CmdEngineState,
+    "V9938HmmvFollowState": v9938.V9938HmmvFollowState,
     "OpllState": opll.OpllState,
     "OpllPatch": opll._PatchState,
     "OpllSlot": opll._SlotState,

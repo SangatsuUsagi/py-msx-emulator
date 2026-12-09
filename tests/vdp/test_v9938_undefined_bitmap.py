@@ -6,6 +6,7 @@ renderBogus). R#0 = 0x0E stays GRAPHIC 7."""
 from msx.vdp.v9938 import V9938
 from msx.vdp.v9938_renderer import render_frame
 from msx.vdp.vdp import FramebufferFormat
+from tests.planar_vram import planar_from_linear
 
 _W = 256
 _LINES = 212
@@ -76,6 +77,7 @@ def test_r0_0x0e_is_still_graphic7_with_sprites() -> None:
     vdp = _vdp(0x0E)
     vdp.regs[2] = 0x1F          # page 0
     _place_collision(vdp)
+    planar_from_linear(vdp)  # built at linear addresses
     buf = render_frame(vdp)
     assert vdp.framebuffer_format is FramebufferFormat.GRB332
     assert buf[0] == 0xAA                        # the GRB332 bitmap byte

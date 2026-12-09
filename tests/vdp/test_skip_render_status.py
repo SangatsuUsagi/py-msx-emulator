@@ -12,8 +12,8 @@ from hypothesis import strategies as st
 
 from msx.vdp.renderer import render_frame
 from msx.vdp.v9938 import V9938, _RegChange
-from msx.vdp.v9938_renderer import render_frame as render_frame_v9938
 from msx.vdp.vdp import VDP
+from tests.vdp.conftest import _render_frame_v9938 as render_frame_v9938
 
 
 def _v9938_status(vdp: V9938) -> tuple[int, int, int, int]:

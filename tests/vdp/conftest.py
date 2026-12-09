@@ -5,8 +5,16 @@ import pytest
 
 from msx.vdp.renderer import render_frame as _render_frame_tms9918a
 from msx.vdp.v9938 import V9938
-from msx.vdp.v9938_renderer import render_frame as _render_frame_v9938
+from msx.vdp.v9938_renderer import render_frame as _v9938_render_frame
 from msx.vdp.vdp import VDP
+
+
+def _render_frame_v9938(vdp: V9938, *args: object, **kwargs: object) -> bytearray:
+    """A V9938 frame as the machine runs it: the vblank start checks the
+    frame's sprite lines for 5S (without setting F here), then the render."""
+    vdp.check_sprite_lines(vdp.display_height)
+    vdp._sprite_check_line = 0
+    return _v9938_render_frame(vdp, *args, **kwargs)  # type: ignore[arg-type]
 
 
 @pytest.fixture

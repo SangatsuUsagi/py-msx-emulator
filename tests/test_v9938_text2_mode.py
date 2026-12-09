@@ -154,7 +154,7 @@ def test_text2_name_table_reaches_high_vram_via_wide_mask() -> None:
 def test_text2_reports_no_sprite_overflow_or_collision_status() -> None:
     """Even with a SAT that would set both 5S (5th sprite on a line) and C
     (collision) in a sprite-drawing mode, TEXT2 must leave S#0's sprite flags
-    untouched: sprites_active excludes text2 (allium/v9938.allium's
+    untouched: sprites_active excludes text2 (v9938.allium's
     RenderFrame), so the sprite scan that sets vdp.status never runs at all --
     not just "no sprite pixels", but no status side effect either."""
     vdp = V9938()

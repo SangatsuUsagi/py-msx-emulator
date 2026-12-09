@@ -1,6 +1,6 @@
 """Tests for the optional flat RAM region in primary slot 0 (e.g. Sony HB-10:
 32 KB main ROM in pages 0-1, 16 KB RAM in page 3), coexisting with the main
-ROM at the slot's other pages. See openspec/specs/memory-slot-bus/spec.md's
+ROM at the slot's other pages. See the memory-slot-bus spec's
 "Slot 0 MAY host flat RAM at a configured page" Requirement.
 """
 import pytest

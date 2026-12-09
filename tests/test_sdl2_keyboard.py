@@ -176,7 +176,7 @@ def test_key_up_space_restores_matrix_bit() -> None:
     assert state.matrix[row] & (1 << bit) != 0
 
 
-# --- allium/ppi.allium: AssertMatrixCell's row dispatch (row_0..row_10) --
+# --- ppi.allium: AssertMatrixCell's row dispatch (row_0..row_10) --
 # rows 3 and 4 (letters C-J, K-R) had no key ever exercised against the
 # matrix bit directly before (only via joystick assertions on the same key).
 
@@ -353,7 +353,7 @@ def test_jp_specific_symbol_cells() -> None:
     assert KEY_MATRIX_JP[_K_RIGHTBRACKET] == (2, 1)   # ] differs from int
     assert KEY_MATRIX_JP[_K_LEFTBRACKET] == (1, 6)    # [ differs from int
     # JIS apostrophe is reported to be SHIFT+"7" (row-0 bit-7) on real
-    # hardware, colliding on sym with SDLK_QUOTE -- see allium/ppi.allium's
+    # hardware, colliding on sym with SDLK_QUOTE -- see ppi.allium's
     # Open Questions for the (unverified) detail. Harmless belt-and-braces
     # entry either way.
     assert KEY_MATRIX_JP[_K_QUOTE] == (0, 7)
@@ -396,7 +396,7 @@ def test_jp_backquote_repurposed_as_caret_cell() -> None:
     # JIS has no keyboard key at the host's "`"/"~" position; it is
     # deliberately repurposed onto "^"'s cell (row-1 bit-3) so the character
     # is reachable even when the host misdetects the keyboard layout and the
-    # real JIS "^" key's own sym isn't SDLK_CARET (see allium/ppi.allium).
+    # real JIS "^" key's own sym isn't SDLK_CARET (see ppi.allium).
     assert KEY_MATRIX_JP[_K_BACKQUOTE] == KEY_MATRIX_JP[_K_CARET] == (1, 3)
     kjp = _Kb(keyboard_type="jp")
     kjp.key_down(_K_BACKQUOTE)
@@ -624,7 +624,7 @@ def test_key_name_to_sdlkey_covers_joy_map_keys() -> None:
     assert KEY_NAME_TO_SDLKEY["comma"] == _K_COMMA
 
 
-# --- allium/frontend.allium: KeyRepeatIsUnhandled ---------------------------
+# --- frontend.allium: KeyRepeatIsUnhandled ---------------------------
 # No repeat-suppression logic exists anywhere in this codebase; a repeated
 # KEYDOWN for an already-held key must be a harmless no-op (idempotent Set
 # add + matrix bit already cleared), not an error or a state change.

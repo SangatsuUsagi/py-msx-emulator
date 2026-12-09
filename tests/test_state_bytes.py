@@ -208,10 +208,10 @@ def test_an_msx1_machine_without_extras() -> None:
     assert set(decoded) == {
         "format_version", "machine_type", "machine_config_sha256", "cpu", "memory", "slots",
         "vdp", "psg", "ppi", "scc", "fdc", "rtc", "mouse", "printer", "mapper_latch",
-        "tape",
+        "s1985", "tape",
     }
     assert isinstance(decoded["ppi"], dict)
-    for key in ("scc", "fdc", "rtc", "mouse", "printer", "mapper_latch", "tape"):
+    for key in ("scc", "fdc", "rtc", "mouse", "printer", "mapper_latch", "s1985", "tape"):
         assert decoded[key] is None
     assert decoded["vdp"]["v9938"] is None
     assert decoded["memory"]["ram_mapper"] is None
@@ -301,19 +301,20 @@ def test_an_earlier_version_with_a_float_is_rejected_as_a_version_mismatch() -> 
     decoded["out_time"] = 22458.33333141287   # an older format with a float
     target = _ran(1)
     before = state.save_state(target)
-    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 27"):
+    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 28"):
         state.load_state(target, json.dumps(decoded).encode("utf-8"))
     assert state.save_state(target) == before
 
 
 
-def test_a_snapshot_of_format_version_26_is_rejected() -> None:
-    # Format 27 added the CRC-error sector fields; no migration from 26.
+def test_a_snapshot_of_format_version_27_is_rejected() -> None:
+    # Format 28 added the command engine's non_bitmap flag and replaced the
+    # V9938's f_before_vblank with sprite_check_line; no migration from 27.
     decoded = json.loads(state.save_state(_ran(1)))
-    decoded["format_version"] = 26
+    decoded["format_version"] = 27
     target = _ran(1)
     before = state.save_state(target)
-    with pytest.raises(ValueError, match="incompatible state file: version 26, expected 27"):
+    with pytest.raises(ValueError, match="incompatible state file: version 27, expected 28"):
         state.load_state(target, json.dumps(decoded).encode("utf-8"))
     assert state.save_state(target) == before
 

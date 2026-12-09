@@ -1,4 +1,4 @@
-"""Regression tests for allium/machine-config-loader.allium's
+"""Regression tests for machine-config-loader.allium's
 RejectSubRomSubslotOutOfRange / RejectFdcSubslotOutOfRange /
 RejectFlatRamSubslotOutOfRange / RejectRamMapperAndFlatRamBothDeclared rules.
 
@@ -6,7 +6,7 @@ Generated via `/allium:propagate` from those four rules (previously Open
 Questions #3 and #5 in that spec, now resolved). `_parse_slot3_msx2` does not
 implement any of this validation yet -- these tests are EXPECTED TO FAIL
 (red) until that follow-up lands. See the four rules' own @guidance in
-allium/machine-config-loader.allium for the full rationale (in particular
+machine-config-loader.allium for the full rationale (in particular
 RejectRamMapperAndFlatRamBothDeclared's guidance, which states this
 not-yet-implemented status explicitly).
 """
@@ -17,9 +17,9 @@ import pytest
 from host.machine_config import _parse_slot3_msx2
 from msx.machine_spec import MachineLoadError
 
-# allium/machine-config-loader.allium's config.max_sub_slot_index (= 3):
+# machine-config-loader.allium's config.max_sub_slot_index (= 3):
 # derived from the secondary slot register's 2-bit-per-page sub-slot field
-# (openspec/specs/memory-slot-bus/spec.md's "Secondary slot register field" /
+# (the memory-slot-bus spec's "Secondary slot register field" /
 # "Slot 3 sub-slot dispatch" Requirements), not picked by this test.
 _OUT_OF_RANGE_SUBSLOT = 4
 
@@ -99,7 +99,7 @@ def test_in_range_subslot_3_still_accepted() -> None:
 def test_ram_mapper_and_flat_ram_both_declared_rejected() -> None:
     """A slot 3 declaring `mapper: standard` in one sub-slot and `type: ram`
     (flat, non-mapper) in another names both mutually-exclusive MSX2 RAM
-    strategies at once -- allium/slots.allium's SlotThreeStrategyIsExclusive
+    strategies at once -- slots.allium's SlotThreeStrategyIsExclusive
     invariant on Memory. Must be rejected at parse time rather than silently
     resolved by BuildMsx2Machine's mapper-wins precedence."""
     slot3 = {

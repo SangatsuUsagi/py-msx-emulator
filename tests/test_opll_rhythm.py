@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from array import array
 
-from msx.opll import _RELEASE, Opll
+from msx.opll import _PERC_RELEASE_RATE, _RELEASE, _SUS_RELEASE_RATE, Opll
 
 _RHYTHM_ENABLE = 0x20
 _BD_BIT = 0x10
@@ -177,7 +177,7 @@ def test_tom_pitch_independent_of_tom_volume_register() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium SelectInstrumentAndVolume: Hi-Hat's and Tom-tom's
+# ym2413-core.allium SelectInstrumentAndVolume: Hi-Hat's and Tom-tom's
 # independent volume nibble (registers 0x37/0x38 high nibble, in addition to
 # the shared carrier volume every rhythm instrument gets from the low
 # nibble) -- the existing tests above always leave it at a single fixed
@@ -211,7 +211,7 @@ def test_tom_independent_volume_changes_amplitude() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium UpdateKeyStatus: a rhythm channel's own key-on
+# ym2413-core.allium UpdateKeyStatus: a rhythm channel's own key-on
 # bit (registers 0x20-0x28 bit 4) also gates its rhythm-repurposed
 # operators, independently of (OR'd with) the rhythm instrument key bits in
 # register 0x0E -- the existing bass-drum test above only ever uses the
@@ -230,7 +230,7 @@ def test_channel_own_key_on_bit_also_triggers_rhythm_instrument() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium UpdateKeyStatus / KeyOn: retains_phase_on_retrigger
+# ym2413-core.allium UpdateKeyStatus / KeyOn: retains_phase_on_retrigger
 # -- Hi-Hat's modulator and Top Cymbal's carrier keep their phase running
 # across a retrigger (their free-running phase is their own noise source),
 # unlike every other operator (Bass Drum included), which resets to 0.
@@ -260,7 +260,7 @@ def test_bass_drum_phase_resets_but_hihat_phase_persists_on_retrigger() -> None:
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium SelectInstrumentAndVolume: a register 0x36-0x38
+# ym2413-core.allium SelectInstrumentAndVolume: a register 0x36-0x38
 # high-nibble write made *while rhythm mode is on* is not inert -- it is
 # staged, and takes effect as that channel's melody instrument selection the
 # moment rhythm mode turns back off, even though it was being read as
@@ -278,7 +278,7 @@ def test_instrument_nibble_staged_during_rhythm_takes_effect_after_rhythm_off() 
 
 
 # ---------------------------------------------------------------------------
-# allium/ym2413-core.allium KeyOff: Hi-Hat and Tom-tom (nominally the
+# ym2413-core.allium KeyOff: Hi-Hat and Tom-tom (nominally the
 # "modulator" role) release independently on their own key-off, just like an
 # ordinary carrier would -- rhythm mode's single-slot-mode flag makes them
 # standalone voices rather than true FM operator pairs.
@@ -304,3 +304,33 @@ def test_tom_releases_independently_on_its_own_key_off() -> None:
     o.write_reg(0x0E, _RHYTHM_ENABLE)  # Tom-tom key off, rhythm mode stays on
     o.generate_samples(100)
     assert o._slot[16].eg_state == _RELEASE  # Tom-tom = MOD(8) = slot 16
+
+
+# ---------------------------------------------------------------------------
+# audio-ym2413 "Rhythm Hi-Hat and Tom-tom read the sustain bit at release":
+# a real YM2413 (SONY HB-F1XD + FM-PAC, 2026-12-06) honours a sustain bit
+# written before the rhythm mode is turned on.
+# ---------------------------------------------------------------------------
+
+def _drum_release_rate(fnum_reg: int, sus: int, key_bit: int, slot: int) -> int:
+    o = Opll()
+    o.write_reg(fnum_reg - 0x10, 0x50)
+    o.write_reg(fnum_reg, 0x06 | (sus << 5))  # block 3, written with rhythm mode off
+    o.write_reg(0x0E, _RHYTHM_ENABLE | key_bit)
+    o.generate_samples(500)
+    o.write_reg(0x0E, _RHYTHM_ENABLE)  # key off, rhythm mode stays on
+    o.generate_samples(10)
+    assert o._slot[slot].eg_state == _RELEASE
+    return o._get_parameter_rate(o._slot[slot])
+
+
+def test_hihat_sustain_bit_written_before_rhythm_mode_counts() -> None:
+    assert _drum_release_rate(0x27, 1, _HH_BIT, 14) == _SUS_RELEASE_RATE
+
+
+def test_tom_sustain_bit_written_before_rhythm_mode_counts() -> None:
+    assert _drum_release_rate(0x28, 1, _TOM_BIT, 16) == _SUS_RELEASE_RATE
+
+
+def test_hihat_clear_sustain_bit_keeps_percussive_release() -> None:
+    assert _drum_release_rate(0x27, 0, _HH_BIT, 14) == _PERC_RELEASE_RATE

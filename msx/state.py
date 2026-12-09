@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 
 from msx.canonical_json import decode_strict, encode_canonical, mismatched_version, to_jsonable
 from msx.mapper import MapperKind
+from msx.s1985 import S1985_STATE_LENGTH
 from msx.snapshot_schema import (
     SAFE_INT_MAX,
     SchemaError,
@@ -99,10 +100,8 @@ if TYPE_CHECKING:
 #   (V9938.snapshot_state()/restore_state()); None for MSX1. No other field
 #   changed.
 # Version 15: slot0_ram: bytearray | None added (the optional flat RAM
-#   region in primary slot 0, e.g. Sony HB-10's 16 KB page 3 -- see
-#   openspec/specs/memory-slot-bus's "Slot 0 MAY host flat RAM at a
-#   configured page" Requirement). None unless machine.memory.slot0_ram is
-#   configured.
+#   region in primary slot 0, e.g. Sony HB-10's 16 KB page 3). None
+#   unless machine.memory.slot0_ram is configured.
 # Version 16: rtc_state and mouse_state added (the RTC's start time,
 #   elapsed emulated cycles and register blocks; the mouse's scan state),
 #   each None when the machine has no RTC / no attached mouse. See
@@ -150,7 +149,16 @@ if TYPE_CHECKING:
 #   crc_error_sectors, the WD2793 crc_error_pending and the TC8566AF
 #   exec_crc_error added (machine-state "The CRC-error sectors and a pending
 #   CRC error are saved").
-CURRENT_FORMAT_VERSION: int = 27
+# Version 28: v9938 cmd_engine.non_bitmap added -- set when a command was
+#   dispatched outside GRAPHIC 4-7, so a running LMCM/LMMC/HMMC keeps the
+#   line-byte rule (vdp-command-engine "A mode change does not stop a
+#   command"). The same version also replaces v9938.f_before_vblank by
+#   v9938.sprite_check_line -- the first display line not yet checked for
+#   5S; the V9938 checks 5S line by line (vdp-sprites "The V9938 checks 5S
+#   line by line"). The same version also adds s1985, the S1985 switched
+#   I/O device, None when the machine has none (io-s1985). One version per
+#   release: these changes go out together.
+CURRENT_FORMAT_VERSION: int = 28
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
@@ -235,9 +243,7 @@ class MemorySnapshot:
     ram: bytearray
     primary_slot_register: int
     # Optional flat RAM region in primary slot 0 (e.g. Sony HB-10's 16 KB
-    # page 3), None unless machine.memory.slot0_ram is configured. See
-    # openspec/specs/memory-slot-bus's "Slot 0 MAY host flat RAM at a
-    # configured page" Requirement.
+    # page 3), None unless machine.memory.slot0_ram is configured.
     slot0_ram: bytearray | None
     # MSX2 only; None for MSX1 and for an MSX2 machine without a RAM mapper.
     ram_mapper: RamMapperSnapshot | None
@@ -358,6 +364,9 @@ class MachineSnapshot:
     printer: PrinterSnapshot | None
     # The four S1985 mapper port latches; None when the machine has no latch.
     mapper_latch: list[int] | None
+    # The S1985 switched I/O device (S1985SwitchedIo.snapshot()); None when
+    # the machine has no device.
+    s1985: list[int] | None
     # None when the machine has no cassette port.
     tape: TapeSnapshot | None
 
@@ -648,6 +657,7 @@ def _snapshot_from_machine(machine: "Machine") -> MachineSnapshot:
         mapper_latch=(
             machine.mapper_latch.snapshot() if machine.mapper_latch is not None else None
         ),
+        s1985=machine.s1985.snapshot() if machine.s1985 is not None else None,
         tape=_tape_snapshot(machine),
     )
 
@@ -865,6 +875,14 @@ def _parse_mapper_latch(value: object) -> list[int] | None:
     return check_int_list(value, "mapper_latch", 4, 0, 0xFF)
 
 
+def _parse_s1985(value: object) -> list[int] | None:
+    if value is None:
+        return None
+    state = check_int_list(value, "s1985", S1985_STATE_LENGTH, 0, 0xFF)
+    check_int(state[1], "s1985[1]", 0, 0x0F)  # the 4-bit RAM address
+    return state
+
+
 def _parse_tape(value: object) -> TapeSnapshot | None:
     if value is None:
         return None
@@ -958,6 +976,8 @@ def parse_snapshot(decoded: object) -> MachineSnapshot:
         printer = _parse_printer(data["printer"])
         field_name = "mapper_latch"
         mapper_latch = _parse_mapper_latch(data["mapper_latch"])
+        field_name = "s1985"
+        s1985 = _parse_s1985(data["s1985"])
         field_name = "tape"
         tape = _parse_tape(data["tape"])
     except SchemaError as exc:
@@ -978,6 +998,7 @@ def parse_snapshot(decoded: object) -> MachineSnapshot:
         mouse=mouse,
         printer=printer,
         mapper_latch=mapper_latch,
+        s1985=s1985,
         tape=tape,
     )
 
@@ -1039,6 +1060,7 @@ def _validate_snapshot(machine: "Machine", snap: MachineSnapshot) -> _ParsedProd
     _check_optional_wiring(
         "mapper port latch", machine.mapper_latch is not None, snap.mapper_latch
     )
+    _check_optional_wiring("S1985 switched I/O", machine.s1985 is not None, snap.s1985)
     _check_tape(machine, snap.tape)
     parsed = _parse_producer_objects(machine, snap)
     # Last of the identity checks: the specific ones above and in the
@@ -1225,6 +1247,8 @@ def _apply_sound_and_io(
         machine.printer.apply_state({"data": snap.printer.data, "strobe": snap.printer.strobe})
     if machine.mapper_latch is not None and snap.mapper_latch is not None:
         machine.mapper_latch.apply_state(snap.mapper_latch)
+    if machine.s1985 is not None and snap.s1985 is not None:
+        machine.s1985.apply_state(snap.s1985)
     if machine.cassette is not None and snap.tape is not None:
         # After the clock: the position counts from the restored cycle.
         machine.cassette.apply_state(snap.tape.position, snap.tape.motor)

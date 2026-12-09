@@ -59,6 +59,7 @@ from msx.boundary import (
     KOEI_SRAM32_SIZE,
     RTC_CMOS_SIZE,
     RTC_DEFAULT_START,
+    S1985_RAM_SIZE,
     DiskMount,
     KeyboardLayout,
     MachineConfig,
@@ -101,6 +102,7 @@ from msx.machine_spec import (
     MapperPortForm,
     PpiControlRead,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RomEntry,
@@ -120,10 +122,9 @@ _SRAM_SIZES: dict[str, int] = {
 }
 
 # The MSX2 secondary slot register selects each page's sub-slot via a 2-bit
-# field (openspec/specs/memory-slot-bus/spec.md's "Secondary slot register
-# field" Requirement: bits 7:6/5:4/3:2/1:0 select the sub-slot for pages
-# 3/2/1/0 respectively; the "Slot 3 sub-slot dispatch" Requirement extracts
-# it as `(sub_slot_reg >> (page * 2)) & 0x03`, matching msx/memory.py's own
+# field (bits 7:6/5:4/3:2/1:0 select the sub-slot for pages 3/2/1/0
+# respectively; the slot 3 sub-slot dispatch extracts it as
+# `(sub_slot_reg >> (page * 2)) & 0x03`, matching msx/memory.py's own
 # `& 0x03` masks). A 2-bit field can only ever hold 0-3 -- this is not a
 # bound the loader is free to pick independently of that register layout.
 _MAX_SUB_SLOT_INDEX = 3
@@ -479,9 +480,7 @@ def _parse_slot0(
 ) -> tuple[RomEntry | None, RomEntry | None, Slot0RamEntry | None]:
     """Extract main ROM (pages [0,1]), optional logo ROM (page [2]), and an
     optional flat RAM region (e.g. Sony HB-10's 16 KB page 3) from slot 0's
-    content list. RAM coexists with the ROM entries -- see
-    openspec/specs/memory-slot-bus/spec.md's "Slot 0 MAY host flat RAM at a
-    configured page" Requirement."""
+    content list. RAM coexists with the ROM entries."""
     main_rom: RomEntry | None = None
     logo_rom: RomEntry | None = None
     ram_entry: Slot0RamEntry | None = None
@@ -603,7 +602,6 @@ def _parse_slot3_msx2(slot3: Slot3Msx2Yaml, machine_id: str) -> _Slot3Msx2:
             0-_MAX_SUB_SLOT_INDEX, or if a mapper: standard sub-slot and a
             flat (non-mapper) RAM sub-slot are both declared -- these are
             mutually exclusive MSX2 slot 3 RAM strategies (see
-            allium/slots.allium's SlotThreeStrategyIsExclusive invariant and
             Memory.__post_init__'s corresponding construction-time check) --
             or if the flat RAM or the RAM mapper shares its sub-slot with
             the SUB ROM or the fdc.
@@ -719,7 +717,9 @@ class _BuiltinDevices(NamedTuple):
     mapper_io: MapperPortForm
     psg_read_back: PsgReadBack
     psg_pin67_read: PsgPin67Read
+    psg_keyboard_layout: PsgKeyboardLayout
     rtc_read_back: RtcReadBack
+    has_s1985_switched_io: bool
     io_ports: dict[str, tuple[int, int]]
 
 
@@ -764,7 +764,8 @@ def _parse_form_option(
     device: str, key: str, form_type: type[_FormT], default: _FormT, other: _FormT,
 ) -> _FormT:
     """A two-valued device option (printer_port and mapper_io `form`,
-    psg_ay8910 and rtc_rp5c01 `read_back`, psg_ay8910 `pin67_read`):
+    psg_ay8910 and rtc_rp5c01 `read_back`, psg_ay8910 `pin67_read` and
+    `keyboard_layout`):
     `default` when absent, else `default` or `other`."""
     form = _device_option(dev, entry.get("overrides"), key, default.value)
     if form != default.value and form != other.value:
@@ -790,7 +791,9 @@ def _parse_builtin_devices(
     mapper_io = MapperPortForm.PLAIN
     psg_read_back = PsgReadBack.YM2149
     psg_pin67_read = PsgPin67Read.PLAIN
+    psg_keyboard_layout = PsgKeyboardLayout.JIS
     rtc_read_back = RtcReadBack.PLAIN
+    has_s1985_switched_io = False
     device_io_ports: dict[str, tuple[int, int]] = {}
 
     for entry in raw.get("builtin_devices", []):
@@ -828,6 +831,8 @@ def _parse_builtin_devices(
             )
         elif ref_str == "cassette_port":
             cassette_port = True
+        elif ref_str == "s1985_switched_io":
+            has_s1985_switched_io = True
         elif ref_str == "mapper_io":
             mapper_io = _parse_form_option(
                 dev, entry, machine_path, "mapper_io", "form",
@@ -842,13 +847,18 @@ def _parse_builtin_devices(
                 dev, entry, machine_path, "psg_ay8910", "pin67_read",
                 PsgPin67Read, PsgPin67Read.PLAIN, PsgPin67Read.GATED,
             )
+            psg_keyboard_layout = _parse_form_option(
+                dev, entry, machine_path, "psg_ay8910", "keyboard_layout",
+                PsgKeyboardLayout, PsgKeyboardLayout.JIS, PsgKeyboardLayout.FIFTY_ON,
+            )
         ports_raw: Any = dev.raw.get("io_ports")
         if isinstance(ports_raw, list) and len(ports_raw) >= 1:
             device_io_ports[ref_str] = (int(ports_raw[0]), int(ports_raw[-1]))
 
     return _BuiltinDevices(
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
-        mapper_io, psg_read_back, psg_pin67_read, rtc_read_back, device_io_ports,
+        mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
+        has_s1985_switched_io, device_io_ports,
     )
 
 
@@ -952,10 +962,7 @@ def load_machine_spec(
         ram_size_kb = _parse_slot3_msx1(cast(Slot3Msx1Yaml, slot3))
 
     # --- Builtin device resolution ---
-    (
-        has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
-        mapper_io, psg_read_back, psg_pin67_read, rtc_read_back, device_io_ports,
-    ) = _parse_builtin_devices(raw, device_registry, machine_path)
+    devices = _parse_builtin_devices(raw, device_registry, machine_path)
 
     # --- Machine-level global I/O device (e.g. a built-in Kanji font ROM) ---
     io_device_raw = raw.get("io_device")
@@ -980,17 +987,19 @@ def load_machine_spec(
         has_ram_mapper=s3.has_ram_mapper,
         ram_mapper_size_kb=s3.ram_mapper_size_kb,
         ram_size_kb=ram_size_kb,
-        has_v9938=has_v9938,
-        has_rtc=has_rtc,
-        keyboard_type=keyboard_type,
-        ppi_control_read=ppi_control_read,
-        printer_port=printer_port,
-        cassette_port=cassette_port,
-        mapper_io=mapper_io,
-        psg_read_back=psg_read_back,
-        psg_pin67_read=psg_pin67_read,
-        rtc_read_back=rtc_read_back,
-        device_io_ports=device_io_ports,
+        has_v9938=devices.has_v9938,
+        has_rtc=devices.has_rtc,
+        keyboard_type=devices.keyboard_type,
+        ppi_control_read=devices.ppi_control_read,
+        printer_port=devices.printer_port,
+        cassette_port=devices.cassette_port,
+        mapper_io=devices.mapper_io,
+        psg_read_back=devices.psg_read_back,
+        psg_pin67_read=devices.psg_pin67_read,
+        psg_keyboard_layout=devices.psg_keyboard_layout,
+        rtc_read_back=devices.rtc_read_back,
+        has_s1985_switched_io=devices.has_s1985_switched_io,
+        device_io_ports=devices.io_ports,
         video_standard=video_standard,
         m1_wait_states=m1_wait_states,
         flat_ram_subslot=s3.flat_ram_subslot,
@@ -1248,7 +1257,8 @@ class LoadedMachineConfig:
 def sram_paths(config: LoadedMachineConfig) -> dict[int, Path]:
     """The file each battery-backed medium of `config` is persisted in, by
     media id: an SRAM cartridge's `saves/sram/<sha1>.sram`, an extension's
-    own `sram:` file, and an RTC machine's `saves/sram/rtc_<machine_id>.sram`."""
+    own `sram:` file, an RTC machine's `saves/sram/rtc_<machine_id>.sram`,
+    and an S1985 machine's `saves/sram/s1985_<machine_id>.sram`."""
     return dict(config.sram_files)
 
 
@@ -1281,6 +1291,8 @@ def _resolve_sram_files(spec: MachineSpec, carts: _Cartridges) -> dict[int, Path
             paths[int(MediaId.FMPAC_SRAM)] = overlay.sram_save_path
     if spec.generation == "msx2" and spec.has_rtc:
         paths[int(MediaId.RTC_CMOS)] = Path(f"saves/sram/rtc_{spec.machine_id}.sram")
+    if spec.has_s1985_switched_io:
+        paths[int(MediaId.S1985_RAM)] = Path(f"saves/sram/s1985_{spec.machine_id}.sram")
     return paths
 
 
@@ -1294,6 +1306,8 @@ def _sram_size_and_label(carts: _Cartridges, media_id: int) -> tuple[int, str]:
         return FMPAC_SRAM_SIZE, "FM-PAC "
     if media_id == MediaId.RTC_CMOS:
         return RTC_CMOS_SIZE, "RTC "
+    if media_id == MediaId.S1985_RAM:
+        return S1985_RAM_SIZE, "S1985 "
     for slot in (1, 2):
         for sub in range(_MAX_SUB_SLOT_INDEX + 1):
             if media_id == subslot_sram_id(slot, sub):

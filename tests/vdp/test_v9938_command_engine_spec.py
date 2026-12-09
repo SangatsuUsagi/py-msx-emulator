@@ -1,4 +1,4 @@
-"""V9938 command-engine obligations from allium/v9938_command_engine.allium.
+"""V9938 command-engine obligations from v9938_command_engine.allium.
 
 Complements tests/vdp/test_v9938_commands.py, which already covers most of the
 spec's rules (dispatch, STOP, PSET/POINT, SRCH, LINE, LMMV/LMMM/HMMV/HMMM/YMMM,
@@ -38,6 +38,13 @@ from msx.vdp.v9938 import (
     _YMMM_COST16,
     V9938,
 )
+from tests.planar_vram import phys
+
+
+def _duration(units: int, lines: int, table: tuple[tuple[int, int], ...], kind: int) -> int:
+    """CE time of a block command: lines x (units x U + L) // 16."""
+    unit16, line16 = table[kind]
+    return lines * (units * unit16 + line16) // 16
 
 # Screen-mode register values for the four command-capable modes, plus one
 # mode in which the V9938 does not execute commands at all.
@@ -175,7 +182,7 @@ def test_pset_dot_geometry_per_screen_mode(
     any command register (GRAPHIC 4/5/6/7 = 4/2/4/8 bits per dot)."""
     vdp = _make_vdp(r0)
     _dispatch(vdp, cmd_code=0x5, dx=dot_x, dy=0, clr=colour)
-    assert vdp.vram[expected_addr] == expected_byte
+    assert vdp.vram[phys(r0, expected_addr)] == expected_byte  # linear address
 
 
 def test_graphic5_colour_is_masked_to_two_bits() -> None:
@@ -246,7 +253,7 @@ def test_hmmv_ny_zero_means_1024_lines() -> None:
     1024 rows of VRAM."""
     vdp = _make_vdp()
     _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=8, ny=0, clr=0x00)
-    assert vdp._cmd_remaining == (8 // 2) * 1024 * _HMMV_COST16[vdp._line_kind] // 16
+    assert vdp._cmd_remaining == _duration(8 // 2, 1024, _HMMV_COST16, vdp._line_kind)
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +276,7 @@ def test_ymmm_ce_duration_is_byte_unit() -> None:
     vdp = _make_vdp()
     # DIX clear, DX=0 -> the strip spans the whole 128-byte line.
     _dispatch(vdp, cmd_code=0xE, dx=0, sy=0, dy=1, ny=4)
-    duration = 128 * 4 * _YMMM_COST16[vdp._line_kind] // 16
+    duration = _duration(128, 4, _YMMM_COST16, vdp._line_kind)
     assert vdp._cmd_remaining == duration
     vdp.tick(duration)
     assert vdp._status2 & _CE == 0
@@ -339,24 +346,24 @@ def _on_line(vdp: V9938, line: int, sprites: bool = True, lines_212: bool = Fals
 
 
 def test_cycle_cost_defaults() -> None:
-    """Scenario: Each command uses its own cost -- 1/16 T-state per element for a
-    blank, sprites-off and sprites-on line (real HB-F1XD, CMDTIME2/CMDTIME3), and
-    the HMMC/LMMC TR re-assert delay."""
-    assert _HMMV_COST16 == (130, 170, 177)
-    assert _HMMM_COST16 == (246, 263, 366)
-    assert _YMMM_COST16 == (175, 186, 334)
-    assert _LMMV_COST16 == (261, 331, 368)
-    assert _LMMM_COST16 == (347, 356, 525)
+    """Scenario: Each command uses its own cost -- (unit, line) costs in 1/16
+    T-state for a blank, sprites-off and sprites-on line (real HB-F1XD,
+    CMDTIME2/3/5), and the HMMC/LMMC TR re-assert delay."""
+    assert _HMMV_COST16 == ((129, 167), (169, 161), (176, 177))
+    assert _HMMM_COST16 == ((245, 172), (262, 162), (364, 192))
+    assert _YMMM_COST16 == ((174, 181), (184, 248), (333, 125))
+    assert _LMMV_COST16 == ((260, 182), (331, 127), (367, 276))
+    assert _LMMM_COST16 == ((346, 151), (355, 166), (524, 264))
     assert (_COST_BLANK, _COST_SPRITES_OFF, _COST_SPRITES_ON) == (0, 1, 2)
     assert _TR_REASSERT_CYCLES == 8
 
 
-@pytest.mark.parametrize(("cmd_code", "dy", "units", "cost16"), [
-    (0xC, 0, 27136, _HMMV_COST16),    # HMMV
-    (0xD, 256, 27136, _HMMM_COST16),  # HMMM page 0 -> 1
-    (0xE, 256, 27136, _YMMM_COST16),  # YMMM page 0 -> 1
-    (0x8, 0, 54272, _LMMV_COST16),    # LMMV
-    (0x9, 256, 54272, _LMMM_COST16),  # LMMM page 0 -> 1
+@pytest.mark.parametrize(("cmd_code", "dy", "units", "cost16", "old"), [
+    (0xC, 0, 128, _HMMV_COST16, (130, 170, 177)),    # HMMV
+    (0xD, 256, 128, _HMMM_COST16, (246, 263, 366)),  # HMMM page 0 -> 1
+    (0xE, 256, 128, _YMMM_COST16, (175, 186, 334)),  # YMMM page 0 -> 1
+    (0x8, 0, 256, _LMMV_COST16, (261, 331, 368)),    # LMMV
+    (0x9, 256, 256, _LMMM_COST16, (347, 356, 525)),  # LMMM page 0 -> 1
 ])
 @pytest.mark.parametrize(("line", "sprites", "kind"), [
     (200, True, _COST_BLANK),
@@ -364,13 +371,18 @@ def test_cycle_cost_defaults() -> None:
     (0, True, _COST_SPRITES_ON),
 ])
 def test_full_page_command_durations(cmd_code: int, dy: int, units: int,
-                                     cost16: tuple[int, int, int], line: int,
+                                     cost16: tuple[tuple[int, int], ...],
+                                     old: tuple[int, int, int], line: int,
                                      sprites: bool, kind: int) -> None:
-    """Each command covers the whole GRAPHIC 4 page, on each line kind."""
+    """Scenario: A full page keeps the measured time -- each command covers
+    the whole GRAPHIC 4 page on each line kind, within 1% of the earlier
+    per-element cost that CMDTIME2/CMDTIME3 measured."""
     vdp = _make_vdp()
     _on_line(vdp, line, sprites)
     _dispatch(vdp, cmd_code=cmd_code, sx=0, sy=0, dx=0, dy=dy, nx=256, ny=212)
-    assert vdp._cmd_remaining == units * cost16[kind] // 16
+    assert vdp._cmd_remaining == _duration(units, 212, cost16, kind)
+    earlier = 212 * units * old[kind] // 16
+    assert abs(vdp._cmd_remaining - earlier) < earlier // 100
 
 
 def test_hmmv_ce_held_on_a_sprites_on_line() -> None:
@@ -379,8 +391,8 @@ def test_hmmv_ce_held_on_a_sprites_on_line() -> None:
     _on_line(vdp, 0)
     _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=256, ny=212, clr=0x00)
     assert vdp._status2 & _CE
-    assert vdp._cmd_remaining == 300192
-    vdp.tick(300191)
+    assert vdp._cmd_remaining == 212 * (128 * 176 + 177) // 16 == 300841
+    vdp.tick(300840)
     assert vdp._status2 & _CE
     vdp.tick(1)
     assert vdp._status2 & _CE == 0
@@ -391,7 +403,7 @@ def test_lmmm_uses_pixel_unit_coefficient() -> None:
     vdp = _make_vdp()
     _on_line(vdp, 250)
     _dispatch(vdp, cmd_code=0x9, sx=0, sy=0, dx=0, dy=4, nx=256, ny=1)
-    assert vdp._cmd_remaining == 5552
+    assert vdp._cmd_remaining == (256 * 346 + 151) // 16 == 5545
 
 
 @pytest.mark.parametrize(("r1", "r8", "r9", "line", "kind"), [
@@ -436,7 +448,22 @@ def test_rescale_when_the_line_kind_changes() -> None:
     vdp._cmd_remaining = 100000
     vdp.begin_scanline(212)
     assert vdp._line_kind == _COST_BLANK
-    assert vdp._cmd_remaining == 73447
+    assert vdp._cmd_remaining == (100000 * 16679 + 22704) // 22705 == 73460
+
+
+def test_a_mode_change_keeps_the_dispatch_timing() -> None:
+    """Scenario: A mode change keeps the dispatch timing -- an LMMV started in
+    GRAPHIC 4 rescales with the GRAPHIC 4 costs after R#0 selects GRAPHIC 1
+    (an HMMV changes speed instead: test_v9938_hmmv_mode_switch.py)."""
+    vdp = _make_vdp()
+    _on_line(vdp, 211, lines_212=True)
+    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=256, ny=212, clr=0x00)
+    vdp._cmd_remaining = 100000
+    _write_reg(vdp, 0, 0x00)  # GRAPHIC 1
+    vdp.begin_scanline(212)
+    assert vdp._line_kind == _COST_BLANK
+    # LMMV, 256 dots: (256 x 260 + 182) / (256 x 367 + 276), rounded up
+    assert vdp._cmd_remaining == (100000 * 66742 + 94227) // 94228 == 70831
 
 
 def test_a_rescale_never_ends_a_command_at_0() -> None:
@@ -470,7 +497,7 @@ def test_smallest_command_duration() -> None:
     needed."""
     vdp = _make_vdp()
     _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=2, ny=1, clr=0x00)  # one byte
-    assert vdp._cmd_remaining == _HMMV_COST16[vdp._line_kind] // 16
+    assert vdp._cmd_remaining == _duration(1, 1, _HMMV_COST16, vdp._line_kind)
     assert vdp._cmd_remaining >= 8
 
 
@@ -571,7 +598,7 @@ def test_origin_past_the_right_edge_processes_one_element_per_line() -> None:
     element per row rather than a full-width run."""
     vdp = _make_vdp()
     _dispatch(vdp, cmd_code=0x8, dx=300, dy=0, nx=8, ny=1, clr=0xF)
-    assert vdp._cmd_remaining == 1 * 1 * _LMMV_COST16[vdp._line_kind] // 16
+    assert vdp._cmd_remaining == _duration(1, 1, _LMMV_COST16, vdp._line_kind)
 
 
 def test_copy_clips_against_whichever_operand_is_nearer_the_edge() -> None:
@@ -718,24 +745,110 @@ def test_nx_is_ten_bits() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Commands are confined to the bitmap modes
+# Read and CPU-transfer commands outside the bitmap modes (real SONY
+# HB-F1XD, CMDSCAN6, 2026-12-06)
 # ---------------------------------------------------------------------------
 
-def test_commands_do_nothing_outside_the_bitmap_modes() -> None:
-    # vdp-command-engine "Dispatch in TEXT1": LMMC is not measured outside
-    # GRAPHIC 4-7 and ends at once.
-    vdp = _make_vdp(r0=0x00, r1=0x70)  # TEXT1
-    _dispatch(vdp, cmd_code=0xB, dx=0, dy=4, nx=8, ny=2, clr=0xFF)  # LMMC
-    assert not any(vdp.vram)
-    assert vdp._status2 & _CE == 0
+_POINT, _SRCH, _LMCM, _LMMC, _HMMC = 0x4, 0x6, 0xA, 0xB, 0xF
+_G1_R0, _G1_R1 = 0x00, 0x60  # GRAPHIC 1
 
 
-@pytest.mark.parametrize("cmd_code", [0x4, 0x6, 0xA, 0xB, 0xF])
-def test_unmeasured_commands_end_at_once_outside_the_bitmap_modes(cmd_code: int) -> None:
-    vdp = _make_vdp(r0=0x00, r1=0x60)  # GRAPHIC 1
-    _dispatch(vdp, cmd_code=cmd_code, dy=0, nx=8, ny=2, clr=0xFF)
-    assert not any(vdp.vram)
-    assert vdp._status2 & _CE == 0
+def _cmdscan6_vdp() -> V9938:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    vdp.vram[0x000FF] = 0xA5
+    vdp.vram[0x001FF] = 0x5A
+    return vdp
+
+
+@pytest.mark.parametrize(("sy", "expected"), [(0, 0x02), (1, 0x02), (2, 0x01), (3, 0x01)])
+def test_point_outside_reads_bits_7_6(sy: int, expected: int) -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_POINT, sx=0, sy=sy)
+    assert _read_status(vdp, 7) == expected
+    assert _read_status(vdp, 2) & _CE == 0
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x000FF: 0xA5, 0x001FF: 0x5A}
+
+
+@pytest.mark.parametrize(("clr", "arg", "bd", "s9"),
+                         [(0x03, 0x00, 0, 0xFF), (0x03, 0x02, _BD, 0xFE), (0x00, 0x00, 0, 0xFF)])
+def test_srch_outside_finds_the_dot_at_sx_or_runs_to_the_border(
+        clr: int, arg: int, bd: int, s9: int) -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_SRCH, sx=0, sy=0, clr=clr, arg=arg)
+    assert _read_status(vdp, 2) & (_BD | _CE) == bd
+    assert _read_status(vdp, 8) == 0x00
+    assert _read_status(vdp, 9) == s9
+
+
+def test_lmcm_outside_reads_nx_by_ny_dots() -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_LMCM, sx=0, sy=0, nx=2, ny=1)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR | _CE
+    assert _read_status(vdp, 7) == 0x02
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert _read_status(vdp, 7) == 0x02
+    assert _read_status(vdp, 2) & (_TR | _CE) == 0
+
+
+def test_lmmc_outside_writes_each_dot_to_the_line_byte() -> None:
+    vdp = _cmdscan6_vdp()
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    assert _read_status(vdp, 2) & _CE
+    assert vdp.vram[0x000FF] == 0x45  # the CLR dot
+    _write_data(vdp, 0x02)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert vdp.vram[0x000FF] == 0x85
+
+
+def test_hmmc_outside_writes_the_clr_byte_and_ends() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_HMMC, dy=2, nx=2, ny=1, clr=0xC3)
+    assert _read_status(vdp, 2) & (_TR | _CE) == _TR
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x001FF: 0xC3}
+    _write_data(vdp, 0x3C)
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x001FF: 0xC3}
+    assert _read_status(vdp, 2) & _TR == 0
+
+
+def test_hmmc_outside_ignores_nx() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_HMMC, dy=0, nx=8, ny=2, clr=0xC3)
+    assert _read_status(vdp, 2) & _CE  # line 1 still to come
+    _write_data(vdp, 0x3C)
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x000FF: 0x3C}
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_a_transfer_keeps_the_rule_chosen_at_dispatch() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    _write_reg(vdp, 0, _G4)
+    _write_data(vdp, 0x02)
+    assert vdp.vram[0x000FF] == 0x80
+    assert vdp.vram[0x00000] == 0x00
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_the_dispatch_time_rule_survives_a_save_state() -> None:
+    vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
+    _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
+    saved = vdp.snapshot_state()
+    assert saved["cmd_engine"]["non_bitmap"] is True
+    other = _make_vdp()  # GRAPHIC 4: the rule must come from the state
+    other.vram[:] = vdp.vram
+    other.restore_state(saved)
+    _write_data(other, 0x02)
+    assert other.vram[0x000FF] == 0x80
+    assert other.vram[0x00000] == 0x00
+
+
+def test_a_bitmap_transfer_keeps_its_rule_after_leaving_the_bitmap_modes() -> None:
+    vdp = _make_vdp()  # GRAPHIC 4
+    _dispatch(vdp, cmd_code=_LMMC, dx=0, dy=0, nx=2, ny=1, clr=0x01)
+    _write_reg(vdp, 0, _G1_R0)
+    _write_data(vdp, 0x02)
+    assert vdp.vram[0x00000] == 0x12
+    assert vdp.vram[0x000FF] == 0x00
 
 
 # ---------------------------------------------------------------------------
@@ -773,10 +886,10 @@ def test_hmmv_outside_reaches_the_end_of_the_first_bank() -> None:
 
 
 def test_hmmv_outside_with_ny_0_covers_all_128_kb() -> None:
-    vdp = _hmmv_outside(dy=0, nx=16, ny=0)
+    vdp = _hmmv_outside(dx=0, dy=0, nx=0, ny=0)
     assert _written(vdp) == {(block << 8) | 0xFF: 0xA5 for block in range(512)}
     assert vdp._status2 & _CE
-    assert vdp._cmd_remaining == 1024 * _HMMV_COST16[vdp._line_kind] // 16
+    assert vdp._cmd_remaining == 1024 * (256 * 174 + 1) // 16 == 2850880
 
 
 def test_hmmv_outside_runs_upward_with_diy() -> None:
@@ -887,19 +1000,88 @@ def test_line_outside_writes_one_dot_per_step() -> None:
 
 
 def test_lmmv_outside_ce_time() -> None:
-    vdp = _outside(_LMMV, dy=0, ny=4, clr=0xFF)
+    vdp = _outside(_LMMV, dx=0, dy=0, nx=2, ny=4, clr=0xFF)
     assert vdp._status2 & _CE
-    assert vdp._cmd_remaining == 4 * _LMMV_COST16[vdp._line_kind] // 16
+    assert vdp._cmd_remaining == 4 * (2 * 367 + 264) // 16 == 249
+
+
+# ---------------------------------------------------------------------------
+# Block command time outside the bitmap modes
+# ---------------------------------------------------------------------------
+
+_TEXT1 = (0x00, 0x70)
+_MULTICOLOUR = (0x00, 0x68)
+_GRAPHIC3 = (0x04, 0x60)
+_CHAR_COSTS = {0xC: (174, 1), 0x8: (367, 264), 0xD: (359, -110),
+               0xE: (336, 62), 0x9: (519, 291)}
+_TEXT_COSTS = {0xC: (215, -22), 0x8: (449, 312), 0xD: (453, -294),
+               0xE: (368, 182), 0x9: (603, 254)}
+
+
+def _timed_outside(mode: tuple[int, int], cmd_code: int, **kwargs: int) -> V9938:
+    vdp = _make_vdp(r0=mode[0], r1=mode[1])
+    _dispatch(vdp, cmd_code=cmd_code, **kwargs)
+    return vdp
+
+
+@pytest.mark.parametrize("mode", [_GRAPHIC1, (0x02, 0x60), _GRAPHIC3, _MULTICOLOUR])
+@pytest.mark.parametrize("cmd_code", [0xC, 0x8, 0xD, 0xE, 0x9])
+def test_character_mode_costs(mode: tuple[int, int], cmd_code: int) -> None:
+    """Scenario: Character-mode costs (GRAPHIC 1-3, MULTICOLOUR); YMMM with
+    DX 254 runs 2 dots, the others NX 2."""
+    vdp = _timed_outside(mode, cmd_code, sx=0, sy=0, dx=254 if cmd_code == 0xE else 0,
+                         dy=256, nx=2, ny=8)
+    unit16, line16 = _CHAR_COSTS[cmd_code]
+    assert vdp._cmd_remaining == 8 * (2 * unit16 + line16) // 16
+
+
+@pytest.mark.parametrize("mode", [_TEXT1, _TEXT2])
+@pytest.mark.parametrize("cmd_code", [0xC, 0x8, 0xD, 0xE, 0x9])
+def test_text_mode_costs(mode: tuple[int, int], cmd_code: int) -> None:
+    """Scenario: Text-mode costs (TEXT 1, TEXT 2)."""
+    vdp = _timed_outside(mode, cmd_code, sx=0, sy=0, dx=254 if cmd_code == 0xE else 0,
+                         dy=256, nx=2, ny=8)
+    unit16, line16 = _TEXT_COSTS[cmd_code]
+    assert vdp._cmd_remaining == 8 * (2 * unit16 + line16) // 16
+
+
+def test_nx_dots_are_the_units() -> None:
+    """Scenario: NX dots are the units -- clipped at X 256 as in GRAPHIC 7."""
+    vdp = _timed_outside(_GRAPHIC1, 0xC, dx=0, nx=2, ny=128)
+    assert vdp._cmd_remaining == 128 * (2 * 174 + 1) // 16 == 2792
+    vdp = _timed_outside(_GRAPHIC1, 0xC, dx=250, nx=16, ny=128)
+    assert vdp._cmd_remaining == 128 * (6 * 174 + 1) // 16 == 8360
+
+
+def test_ymmm_runs_from_dx_to_the_edge() -> None:
+    """Scenario: YMMM runs from DX to the edge."""
+    vdp = _timed_outside(_TEXT1, 0xE, dx=254, ny=128)
+    assert vdp._cmd_remaining == 128 * (2 * 368 + 182) // 16 == 7344
+
+
+def test_the_line_kind_does_not_change_the_time_outside() -> None:
+    """Scenario: The line kind does not change the time."""
+    vdp = _timed_outside(_GRAPHIC1, 0x8, dx=0, nx=16, ny=512)
+    vdp.regs[9] = 0x80
+    vdp.begin_scanline(0)
+    before = vdp._cmd_remaining
+    for line in (211, 212, 0):
+        vdp.begin_scanline(line)
+    assert vdp._cmd_remaining == before
 
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
     # Real HB-F1XD (2026-10-07): CE still 1 right after R#0 selects GRAPHIC 1.
+    # An HMMV started in GRAPHIC 4 or 5 changes speed instead
+    # (test_v9938_hmmv_mode_switch.py), so this uses LMMV.
     vdp = _make_vdp()
-    _dispatch(vdp, cmd_code=0xC, dx=0, dy=0, nx=128, ny=200, clr=0x00)
+    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=128, ny=200, clr=0x00)
     assert vdp._status2 & _CE
+    left = vdp._cmd_remaining
     _write_reg(vdp, 0, 0x00)  # leave GRAPHIC 4 for GRAPHIC 1
     assert vdp._status2 & _CE
     assert vdp._cmd_active
+    assert vdp._cmd_remaining == left  # the same duration as without the switch
     vdp.tick(10_000_000)  # past the command's duration
     assert vdp._status2 & _CE == 0
 

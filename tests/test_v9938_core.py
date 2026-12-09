@@ -3,6 +3,7 @@ import pytest
 
 from msx.vdp._v9938_defs import even_odd_enabled_of
 from msx.vdp.v9938 import _MSX2_DEFAULT_PALETTE, V9938
+from tests.planar_vram import phys
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -162,7 +163,7 @@ def test_port_98_address_carries_in_every_m4_m5_mode(r0: int) -> None:
     _set_write_addr(vdp, 0x3FFF)
     vdp.write_port(0x98, 0xAA)
     vdp.write_port(0x98, 0xBB)
-    assert vdp.vram[0x4000] == 0xBB
+    assert vdp.vram[phys(r0, 0x4000)] == 0xBB  # planar in G6/G7
     assert vdp.regs[14] == 0x01
 
 
@@ -197,7 +198,7 @@ def test_port_99_second_byte_0xc0_to_0xff_is_not_a_register_write() -> None:
     # Unlike an MSX1 VDP, a real V9938 performs no register write when the
     # second control byte has bits 7 and 6 both set (openMSX VDP.cc;
     # confirmed on real hardware, both an MSX1 VDP and a real V99x8 -- see
-    # allium/v9938.allium's WriteControlPort).
+    # v9938.allium's WriteControlPort).
     vdp = V9938()
     vdp.write_port(0x99, 0x42)
     vdp.write_port(0x99, 0xC0 | 3)

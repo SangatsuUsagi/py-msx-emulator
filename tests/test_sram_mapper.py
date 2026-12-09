@@ -174,7 +174,7 @@ class TestAscii8Sram2:
         assert m.read(0x8000 + 0x123) == 0x9A
 
     def test_write_outside_register_zone_does_not_change_bank(self):
-        # allium/ascii_mappers.allium Ascii8SramBankSelect: the register
+        # ascii_mappers.allium Ascii8SramBankSelect: the register
         # zone requires clause is 0x6000-0x7FFF; a write outside it (e.g.
         # window 0's own body) must not update any bank register.
         m = Ascii8Sram2Mapper(rom=_ROM_16K)
@@ -197,7 +197,7 @@ class TestAscii8Sram2:
         assert m.sram_image.data() == bytearray(2048)
 
     def test_banks_list_has_four_entries(self):
-        # allium/ascii_mappers.allium invariant Ascii8SramBanksCountIsFour.
+        # ascii_mappers.allium invariant Ascii8SramBanksCountIsFour.
         m = Ascii8Sram2Mapper(rom=_ROM_16K)
         assert len(m._banks) == 4
         m.write(0x6000, 1)
@@ -482,7 +482,7 @@ class TestAscii16Sram2:
         assert m.read(0x8000 + 0x321) == 0x5C
 
     def test_write_to_window1_body_when_not_sram_selected_does_not_write_sram(self):
-        # allium/ascii_mappers.allium Ascii16SramWriteSram: the second
+        # ascii_mappers.allium Ascii16SramWriteSram: the second
         # requires clause (bank_at(banks, 1) = ascii16_sram_select_code)
         # must fail cleanly -- a write to window 1's body while its bank
         # register selects a ROM page (not exactly 0x10) must not touch
@@ -493,7 +493,7 @@ class TestAscii16Sram2:
         assert m.sram_image.data() == bytearray(2048)
 
     def test_banks_list_has_two_entries(self):
-        # allium/ascii_mappers.allium invariant Ascii16SramBanksCountIsTwo.
+        # ascii_mappers.allium invariant Ascii16SramBanksCountIsTwo.
         m = Ascii16Sram2Mapper(rom=_ROM_32K)
         assert len(m._banks) == 2
         m.write(0x6000, 0x10)
@@ -736,7 +736,7 @@ class TestSnapshotRestore:
 
 
 # ---------------------------------------------------------------------------
-# allium/ascii_mappers.allium invariant Ascii8SramWindow1NeverSramCapable
+# ascii_mappers.allium invariant Ascii8SramWindow1NeverSramCapable
 # ---------------------------------------------------------------------------
 
 class TestAscii8SramWindow1NeverCapable:

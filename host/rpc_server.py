@@ -105,7 +105,7 @@ _STOP_TO_REASON: dict[int, PauseReason] = {
 DEFAULT_SOCKET_PATH = "/tmp/py_msx_emu.sock"
 PROTOCOL_VERSION = "1.0"
 
-# JSON-RPC / emulator error codes (see openspec/specs/remote-socket-rpc).
+# JSON-RPC / emulator error codes (docs/msx_emulator_rpc_spec.md).
 ERR_PARSE = -32700
 ERR_METHOD_NOT_FOUND = -32601
 ERR_INVALID_PARAMS = -32602

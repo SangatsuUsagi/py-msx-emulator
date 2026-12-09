@@ -14,12 +14,15 @@ from typing import TYPE_CHECKING, Iterable, NamedTuple
 from msx.boundary import OUTPUT_HEIGHT
 from msx.vdp._geometry import ZERO_BYTE, pad_rows, pad_to_output_height
 from msx.vdp._v9938_defs import (
+    _S0_C,
     _S2_EO,
     _PaletteChange,
     _RegChange,
     display_height_of,
     display_width_of,
     even_odd_enabled_of,
+    is_planar,
+    planar_addr,
 )
 from msx.vdp.renderer import _CB_ROWS, _ROW_BYTES
 from msx.vdp.vdp import FramebufferFormat, _channel_tables_indexed
@@ -43,6 +46,10 @@ _COLLISION_Y_OFFSET = 8
 # "No line yet" for the topmost overflow line and the first collision line
 # and x: above any line or x (at most 511), and fits a u16.
 _NO_LINE = 0xFFFF
+# TEXT1 name index bias: adding it moves the index (0-1059) down one 1 KB
+# block mod 4, so the index's bits 11:10 become 11 below 1024 (R#2 bits 1:0
+# pass the AND) and 00 for 1024-1059 (they clear).
+_TEXT1_INDEX_BIAS = 0xC00
 
 # Cache border-fill buffers per border pattern (see _border_pattern) so a band
 # prefill can slice-assign a memoryview instead of rebuilding the fill every
@@ -187,7 +194,8 @@ _TEXT6_BYTES: list[list[list[bytes]]] = [
 
 @dataclass(slots=True)
 class _RenderStatus:
-    """The chip status a render produces: S#0 (5S/9S, sprite index, C), the
+    """The chip status a render produces: S#0 C (5S and the sprite number
+    come from V9938.check_sprite_lines, not the render), the
     collision coordinates (S#3-S#6) and S#2 (EO). Seeded from the chip,
     updated by the frame's sprite passes (S#0, collision) and by
     _update_field_parity (S#2 EO), and written back to the chip only by
@@ -197,16 +205,6 @@ class _RenderStatus:
     collision_x: int
     collision_y: int
     status2: int
-    # 5S and its number may be written this frame: F (as it was before this
-    # frame's vblank) and 5S were both clear when the frame started (TI data
-    # manual Sec. 2.3.3; openMSX SpriteChecker). Taken once, before any band.
-    allow_5s: bool
-    # Topmost line on which a sprite overflowed this frame, across all sprite
-    # passes: S#0 bits 4:0 take the overflowing sprite on that line. They
-    # change only then: the V9938 keeps the number while 5S is clear (real
-    # SONY HB-F1XD, SPR5S2-SPR5S4 2026-11-25), unlike the TMS9918A, which
-    # stores the index where the scan stopped (msx/vdp/renderer.py).
-    overflow_line: int = _NO_LINE
     # The frame latched a collision position (cancels a pending S#5 scan
     # position: V9938.commit_render_status).
     collided: bool = False
@@ -238,8 +236,9 @@ def render_preview(vdp: "V9938") -> bytearray:
 
 def _render(vdp: "V9938", skip_render: bool) -> tuple[bytearray, _RenderStatus]:
     """Render a frame; return it with the status the render produces."""
-    allow_5s = not vdp._f_before_vblank and not (vdp.status & 0x40)
-    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2, allow_5s)
+    # 5S and the S#0 number are not the render's: the V9938 checks them line
+    # by line (V9938.check_sprite_lines, first_sprite_overflow below).
+    st = _RenderStatus(vdp.status, vdp.collision_x, vdp.collision_y, vdp.status2)
     if skip_render:
         _render_sprite_status_only(vdp, st)
         return bytearray(0), st
@@ -706,6 +705,10 @@ def _render_pass_range(
             _render_text2(vdp, regs, buf, y_start, y_end)
         else:
             _render_g2(vdp, regs, buf, y_start, y_end)
+    elif _is_undefined_mix(r0, r1):
+        # Palette colour 15 over the display area, no table read (real
+        # HB-F1XD MIXED4-6; openMSX renderBlank). No sprite plane.
+        buf[y_start * w : y_end * w] = b"\x0f" * ((y_end - y_start) * w)
     elif m1:
         _render_text(vdp, regs, buf, y_start, y_end)
     elif m3:
@@ -817,6 +820,72 @@ def _plot_mode2_row(
 
 
 
+# Sprites per line and the attribute-list terminator (V9938 data book):
+# sprite mode 1 shows 4 sprites on a line and ends the list at Y = 208,
+# sprite mode 2 shows 8 and ends it at Y = 216.
+_SPRITE1_LIMIT = 4
+_SPRITE2_LIMIT = 8
+_SPRITE1_TERMINATOR = 0xD0
+_SPRITE2_TERMINATOR = 0xD8
+
+# The sprite plane of a display mode (_sprite_mode_of).
+_SPRITES_NONE = 0
+_SPRITES_MODE1 = 1
+_SPRITES_MODE2 = 2
+
+
+def _is_undefined_mix(r0: int, r1: int) -> bool:
+    """True for an undefined M1/M2/M3 mix: M4 and M5 clear and two or three
+    of M1 (R#1 bit 4), M2 (R#1 bit 3) and M3 (R#0 bit 1) set. The V9938 shows
+    palette colour 15 over 256 dots and no sprite plane for these (real SONY
+    HB-F1XD MIXED4-7)."""
+    if r0 & 0x0C:
+        return False
+    count = ((r1 >> 4) & 1) + ((r1 >> 3) & 1) + ((r0 >> 1) & 1)
+    return count >= 2
+
+
+def _sprite_mode_of(regs: list[int]) -> int:
+    """The sprite plane of the display mode in `regs`: none with BL clear,
+    in TEXT1 and TEXT2, with M5+M4 without M3 (real HB-F1XD R0UNDEF.BAS),
+    and in the undefined M1/M2/M3 mixes (real HB-F1XD MIXED7.BAS);
+    sprite mode 2 in GRAPHIC 3-7; sprite mode 1 in GRAPHIC 1, GRAPHIC 2 and
+    MULTICOLOUR. The sprite passes and the 5S check (_sprite_overflow_in)
+    both use it, so 5S follows what is drawn. SPD (R#8) is per line: the
+    callers handle it."""
+    r0 = regs[0]
+    r1 = regs[1]
+    if not (r1 & 0x40):  # BL clear: display blanked
+        return _SPRITES_NONE
+    m1 = (r1 >> 4) & 1
+    m3 = (r0 >> 1) & 1
+    m4 = (r0 >> 2) & 1
+    m5 = (r0 >> 3) & 1
+    if m5:
+        return _SPRITES_NONE if (m4 and not m3) else _SPRITES_MODE2
+    if m1 or _is_undefined_mix(r0, r1):
+        return _SPRITES_NONE  # TEXT1, TEXT2, the undefined M1/M2/M3 mixes
+    return _SPRITES_MODE2 if m4 else _SPRITES_MODE1
+
+
+def _sprite_sat_base(regs: list[int], mode2: bool) -> int:
+    """The sprite attribute table base from R#5 and R#11: 512-byte aligned
+    (bits 8:0 cleared) in sprite mode 2, as written in sprite mode 1."""
+    attr_reg = ((regs[11] & 3) << 15) | (regs[5] << 7)
+    if mode2:
+        return attr_reg & 0x1FE00
+    return attr_reg & 0x1FFFF
+
+
+def _sprite_size_of(regs: list[int]) -> int:
+    """The lines a sprite covers: 8 or 16 (R#1 SI), doubled by MAG."""
+    r1 = regs[1]
+    size = 16 if r1 & 0x02 else 8
+    if r1 & 0x01:
+        size *= 2
+    return size
+
+
 def _render_sprites_for_mode(
     vdp: "V9938",
     regs: list[int],
@@ -833,62 +902,53 @@ def _render_sprites_for_mode(
     row_vscroll, when given, supplies the per-scanline vscroll (banded mode,
     where R#23 may change mid-frame); otherwise the scalar regs[23] is
     used. row_spd likewise carries the per-scanline SPD (R#8 sprite-disable)
-    so a split screen can blank sprites over just one band. TEXT1 (M1) and
-    TEXT2 (M1+M4) draw no sprites, nor does a blanked display (BL=0).
+    so a split screen can blank sprites over just one band. The modes
+    without a sprite plane draw none (_sprite_mode_of).
     """
-    r0 = regs[0]
-    r1 = regs[1]
-    if not (r1 & 0x40):  # BL clear → display blanked
+    mode = _sprite_mode_of(regs)
+    if mode == _SPRITES_NONE:
         return
-    m1 = (r1 >> 4) & 1
-    m3 = (r0 >> 1) & 1
-    m4 = (r0 >> 2) & 1
-    m5 = (r0 >> 3) & 1
-    h = display_height_of(regs)
-
-    if m5 and m4 and not m3:
-        pass  # M5+M4 without M3: no sprite plane (real HB-F1XD R0UNDEF.BAS)
-    elif m5:
-        if m4:
-            _render_sprites_mode2(
-                vdp,
-                regs,
-                st,
-                buf,
-                h,
-                y_start,
-                y_end,
-                grb_mode=True,
-                row_vscroll=row_vscroll,
-                row_spd=row_spd,
-            )
-        else:  # G5 and G6 both render sprites onto a 512-wide buffer
-            _render_sprites_mode2(
-                vdp,
-                regs,
-                st,
-                buf,
-                h,
-                y_start,
-                y_end,
-                width=512,
-                split_colour=not m3,  # G5 only (M3 clear)
-                row_vscroll=row_vscroll,
-                row_spd=row_spd,
-            )
-    elif m4 and m1:
-        pass  # TEXT2: no sprites
-    elif m4:
-        _render_sprites_mode2(
-            vdp, regs, st, buf, h, y_start, y_end, row_vscroll=row_vscroll, row_spd=row_spd
-        )
-    elif m1:
-        pass  # TEXT1: no sprites
-    else:  # G1 / G2(M3) / MULTICOLOR(M2): sprite mode 1
+    if mode == _SPRITES_MODE1:  # G1 / G2(M3) / MULTICOLOR(M2)
         _render_sprites(
             vdp, regs, st, buf, y_start, y_end, row_vscroll=row_vscroll, row_spd=row_spd
         )
-
+        return
+    h = display_height_of(regs)
+    r0 = regs[0]
+    m3 = (r0 >> 1) & 1
+    m4 = (r0 >> 2) & 1
+    m5 = (r0 >> 3) & 1
+    if m5 and m4:  # GRAPHIC 7
+        _render_sprites_mode2(
+            vdp,
+            regs,
+            st,
+            buf,
+            h,
+            y_start,
+            y_end,
+            grb_mode=True,
+            row_vscroll=row_vscroll,
+            row_spd=row_spd,
+        )
+    elif m5:  # G5 and G6 both render sprites onto a 512-wide buffer
+        _render_sprites_mode2(
+            vdp,
+            regs,
+            st,
+            buf,
+            h,
+            y_start,
+            y_end,
+            width=512,
+            split_colour=not m3,  # G5 only (M3 clear)
+            row_vscroll=row_vscroll,
+            row_spd=row_spd,
+        )
+    else:  # GRAPHIC 3 and GRAPHIC 4
+        _render_sprites_mode2(
+            vdp, regs, st, buf, h, y_start, y_end, row_vscroll=row_vscroll, row_spd=row_spd
+        )
 
 def _update_field_parity(vdp: "V9938", st: _RenderStatus) -> None:
     # S#2 bit 1 (current field) toggles once per frame, in step with the EO
@@ -1040,11 +1100,11 @@ def _render_g2(
 def _render_text(
     vdp: "V9938", regs: list[int], buf: bytearray, y_start: int = 0, y_end: int | None = None
 ) -> None:
-    # TEXT1 uses the same full-width R#2/R#4 bases (see _render_g1), but at
-    # LN=1 its 26.5 rows of 40 reach name index 1059: index bits 11:10 are
-    # ANDed with R#2 bits 1:0, so with those clear index 1024 wraps to the
-    # table start (real HB-F1XD, 2026-10-05; openMSX VDP::updateNameBase
-    # masks the text-mode index the same way).
+    # TEXT1 uses the same full-width R#2/R#4 bases (see _render_g1). Name
+    # address bits 11:10 are R#2 bits 1:0 below index 1024 (real HB-F1XD,
+    # R#2 = 0x06 reads 0x1800, 2026-12-07) and 0 for indices 1024-1059, the
+    # half row at LN=1 (real HB-F1XD wrap with R#2 = 0, 2026-10-05; openMSX
+    # gives the same addresses), through _TEXT1_INDEX_BIAS.
     name_mask = ((regs[2] & 0x7F) << 10) | 0x3FF
     pat_base = (regs[4] & 0x3F) << 11
     # TEXT1: R#7 high nibble = text colour, low nibble = background. A text
@@ -1063,7 +1123,7 @@ def _render_text(
 
     for row in range(row_start, row_end):
         for col in range(40):
-            tile = vdp.vram[name_mask & ((row * 40 + col) | 0x1F000)]
+            tile = vdp.vram[name_mask & ((row * 40 + col + _TEXT1_INDEX_BIAS) | 0x1F000)]
             for py in range(8):
                 scan = row * 8 + py
                 if scan < y_start or scan >= ye:
@@ -1226,8 +1286,7 @@ def _render_sprites(
     r1 = regs[1]
     si = (r1 >> 1) & 1
     mag = r1 & 1
-    pat_size = 16 if si else 8
-    render_size = pat_size * (2 if mag else 1)
+    render_size = _sprite_size_of(regs)
 
     # R#5/R#11 -> SAT base, matching sprite mode 2's addressing exactly (no
     # further alignment rounding needed here: unlike mode 2, which shares one
@@ -1238,7 +1297,7 @@ def _render_sprites(
     # unconditionally (only indexMask/alignment differs by mode: 7-bit for
     # mode 1, 10-bit for mode 2), so V9938 extends sprite mode 1's SAT into
     # the full 128 KB VRAM via R#11 exactly as it does for mode 2.
-    sat_base = (((regs[11] & 3) << 15) | (regs[5] << 7)) & 0x1FFFF
+    sat_base = _sprite_sat_base(regs, False)
     spt_base = (regs[6] & 0x3F) << 11
 
     # TP (R#8 bit 5): colour 0 is not transparent, so a colour-0 sprite can
@@ -1266,8 +1325,8 @@ def _render_sprites(
     # wise for the common single-segment case, where scan_hi already equals h.
     scan_hi = min(y_end if y_end is not None else h, h)
     line_count = [0] * scan_hi
-    # Two separate claim arrays (see allium/tms9918a.allium's RenderFrame
-    # for the base-class version of this split): sprite_painted tracks
+    # Two separate claim arrays (the TMS9918A renderer splits them the
+    # same way): sprite_painted tracks
     # z-order (only a pixel the VDP actually displays claims a pixel, so a
     # transparent higher-priority sprite does not block a lower-priority one
     # showing through); sprite_touched tracks coincidence.
@@ -1279,7 +1338,7 @@ def _render_sprites(
     # the first colliding line and stops there).
     col_line = _NO_LINE
     col_x = _NO_LINE
-    had_collision = bool(st.status & 0x20)  # C set since last cleared by an S#0 read
+    had_collision = bool(st.status & _S0_C)  # C set since last cleared by an S#0 read
     # Vertical scroll and SPD are both per scanline: split the range into runs
     # of constant vscroll AND constant sprite-enable, exactly as sprite mode 2
     # does (see _sprite_runs). With no per-line schedule this is one run over
@@ -1289,7 +1348,7 @@ def _render_sprites(
 
     for i in range(32):
         y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
-        if y_byte == 0xD0:
+        if y_byte == _SPRITE1_TERMINATOR:
             break
 
         x_byte = vdp.vram[(sat_base + i * 4 + 1) & 0x1FFFF]
@@ -1303,15 +1362,12 @@ def _render_sprites(
 
         # Scan only the sprite's visible band per constant-vscroll run, as
         # sprite mode 2 does -- see _sprite_scanlines. Per-sprite line order
-        # does not affect line_count / 5S / coincidence, and the runs
+        # does not affect line_count / coincidence, and the runs
         # partition the scanlines, so this matches a single-vscroll full
         # scan when there is no per-line schedule.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
-            if line_count[line] >= 4:  # V9938 sprite mode 1: 4 sprites per line
-                if st.allow_5s and line < st.overflow_line:  # mode 1: the 5th sprite sets 5S
-                    st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
-                    st.overflow_line = line
-                continue
+            if line_count[line] >= _SPRITE1_LIMIT:
+                continue  # over the line limit: not drawn (5S: V9938.check_sprite_lines)
 
             line_count[line] += 1
 
@@ -1332,7 +1388,7 @@ def _render_sprites(
                     col_x = hit_x
 
     if coincidence:
-        st.status |= 0x20
+        st.status |= _S0_C
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
@@ -1414,6 +1470,108 @@ def _sprite_scanlines(
             yield line, sprite_row
 
 
+def first_sprite_overflow(vdp: "V9938", lo: int, hi: int) -> int:
+    """The first sprite overflow on display lines [lo, hi): the number of
+    the first sprite over the limit, in attribute-table order, on the
+    topmost line that has a 5th sprite (sprite mode 1) or a 9th (sprite
+    mode 2); -1 when none. Each line uses the
+    registers in effect on it, from the frame's register write log as the
+    render's bands do (live registers when the log is empty), and the live
+    VRAM."""
+    log = vdp._reg_write_log
+    if not log:
+        return _sprite_overflow_in(vdp, vdp.regs, lo, hi)
+    regs = list(vdp._frame_start_regs)
+    seg_lo = lo
+    for entry in log:
+        if not isinstance(entry, _RegChange):
+            continue
+        # A write logged at display_line N takes effect from line N + 1
+        # (_build_bands).
+        effective = entry.line + 1
+        if effective > seg_lo and effective < hi:
+            found = _sprite_overflow_in(vdp, regs, seg_lo, effective)
+            if found >= 0:
+                return found
+            seg_lo = effective
+        regs[entry.reg] = entry.value
+    return _sprite_overflow_in(vdp, regs, seg_lo, hi)
+
+
+def _sprite_overflow_in(vdp: "V9938", regs: list[int], lo: int, hi: int) -> int:
+    """first_sprite_overflow over [lo, hi) with one register set: the sprite
+    passes' sprite plane, attribute base, size, terminator and limit (the
+    _sprite_* helpers above), and no sprites with SPD set.
+
+    Line membership is _sprite_scanlines' arithmetic for one run (R#23
+    vscroll), written out as two clipped line ranges instead of the
+    generator: an S#0 read during the display runs this for each new line,
+    so it stays free of per-sprite allocations."""
+    if regs[8] & 0x02:  # SPD
+        return -1
+    mode = _sprite_mode_of(regs)
+    if mode == _SPRITES_NONE:
+        return -1
+    hi = min(hi, display_height_of(regs))
+    if lo >= hi:
+        return -1
+    mode2 = mode == _SPRITES_MODE2
+    limit = _SPRITE2_LIMIT if mode2 else _SPRITE1_LIMIT
+    terminator = _SPRITE2_TERMINATOR if mode2 else _SPRITE1_TERMINATOR
+    sat_base = _sprite_sat_base(regs, mode2)
+    size = _sprite_size_of(regs)
+    vscroll = regs[23]
+    planar = is_planar(regs[0])
+    # No more sprites than the limit before the terminator: no line can
+    # overflow. The usual case; it skips the per-line count (hot path, the
+    # vblank check runs every frame).
+    shown = 0
+    for i in range(32):
+        if _table_byte(vdp, sat_base + i * 4, planar) == terminator:
+            break
+        shown += 1
+    if shown <= limit:
+        return -1
+    counts = [0] * (hi - lo)
+    best_line = _NO_LINE
+    best_sprite = 0
+    for i in range(32):
+        y_byte = _table_byte(vdp, sat_base + i * 4, planar)
+        if y_byte == terminator:
+            break
+        # The sprite's first display line; a sprite that runs past line 255
+        # wraps to the top, so it covers up to two line ranges.
+        base = (((y_byte + 1) & 0xFF) - vscroll) & 0xFF
+        end = base + size
+        # Conditional expressions, not min/max: this runs per sprite on
+        # every S#0 read that reaches a new display line.
+        if end <= 256:
+            first_lo = base if base > lo else lo
+            first_hi = end if end < hi else hi
+            second_lo = 0
+            second_hi = 0
+        else:
+            first_lo = lo
+            first_hi = end - 256 if end - 256 < hi else hi
+            second_lo = base if base > lo else lo
+            second_hi = hi
+        for piece in range(2):
+            line = first_lo if piece == 0 else second_lo
+            stop = first_hi if piece == 0 else second_hi
+            while line < stop:
+                n = counts[line - lo]
+                if n >= limit:
+                    if line < best_line:
+                        best_line = line
+                        best_sprite = i
+                else:
+                    counts[line - lo] = n + 1
+                line += 1
+    if best_line == _NO_LINE:
+        return -1
+    return best_sprite
+
+
 def _composite_sprite_buf(
     buf: bytearray,
     sprite_buf: bytearray,
@@ -1488,8 +1646,7 @@ def _render_sprites_mode2(
     r1 = regs[1]
     si = (r1 >> 1) & 1
     mag = r1 & 1
-    pat_size = 16 if si else 8
-    render_size = pat_size * (2 if mag else 1)
+    render_size = _sprite_size_of(regs)
     screen_scale = width // _W  # 1 (256-wide modes) or 2 (512-wide G5/G6)
 
     # SAT base = the R#11/R#5 attribute address with bits 8:0 cleared
@@ -1501,10 +1658,15 @@ def _render_sprites_mode2(
     # the V9938 data book's rule (Sprite Color Table base = SAT base - 512);
     # the AND behaviour for other R#5 values is openMSX-only.
     attr_reg = ((regs[11] & 3) << 15) | (regs[5] << 7)
-    sat_base = attr_reg & ~0x1FF & 0x1FFFF
+    sat_base = _sprite_sat_base(regs, True)
     col_base_high = attr_reg & ~0x3FF & 0x1FFFF
     col_offset_mask = 0x7F | ((regs[5] & 3) << 7)
     spt_base = (regs[6] & 0x3F) << 11
+    # GRAPHIC 6/7 keep the sprite tables planar too (openMSX swizzles the
+    # table masks there): every table byte is read at its planar address
+    # (_table_byte, inlined for the per-line reads).
+    planar = is_planar(regs[0])
+    vram = vdp.vram
 
     # TP (R#8 bit 5): colour 0 is not transparent, so a colour-0 sprite can
     # collide (openMSX VDP.hh canSpriteColor0Collide() for a non-MSX1 VDP:
@@ -1543,7 +1705,7 @@ def _render_sprites_mode2(
     # Collision coordinates (S#3-S#6), as in _render_sprites above.
     col_line = _NO_LINE
     col_x = _NO_LINE
-    had_collision = bool(st.status & 0x20)
+    had_collision = bool(st.status & _S0_C)
     # Vertical scroll and SPD (sprite disable) are both per scanline: split the
     # range into runs of constant vscroll AND constant sprite-enable (one run for
     # the usual single R#23/R#8; more only when a split changes either). Runs
@@ -1551,12 +1713,12 @@ def _render_sprites_mode2(
     sprite_runs = _sprite_runs(row_vscroll, regs[23], y_start, scan_hi, row_spd)
 
     for i in range(32):
-        y_byte = vdp.vram[(sat_base + i * 4) & 0x1FFFF]
-        if y_byte == 0xD8:  # sprite mode 2 list terminator is 216 (0xD8), not 208
+        y_byte = _table_byte(vdp, sat_base + i * 4, planar)
+        if y_byte == _SPRITE2_TERMINATOR:
             break
 
-        x_byte = vdp.vram[(sat_base + i * 4 + 1) & 0x1FFFF]
-        pat_idx = vdp.vram[(sat_base + i * 4 + 2) & 0x1FFFF]
+        x_byte = _table_byte(vdp, sat_base + i * 4 + 1, planar)
+        pat_idx = _table_byte(vdp, sat_base + i * 4 + 2, planar)
         # SAT 4th byte is unused in sprite mode 2; colour/EC/CC/IC come from the
         # per-line colour table byte instead.
 
@@ -1573,21 +1735,21 @@ def _render_sprites_mode2(
 
         # Scan only the sprite's visible band, per constant-vscroll run -- see
         # _sprite_scanlines. Per-sprite line order is immaterial to the
-        # accumulated line_count / 9S / cc0 / coincidence state, and the runs
+        # accumulated line_count / cc0 / coincidence state, and the runs
         # partition the scanlines, so this equals a full scan at one vscroll.
         for line, sprite_row in _sprite_scanlines(sprite_runs, y_top, render_size):
-            if line_count[line] >= 8:
-                if st.allow_5s and line < st.overflow_line:  # mode 2: the 9th sprite sets 9S
-                    st.status = (st.status & 0xA0) | 0x40 | (i & 0x1F)
-                    st.overflow_line = line
-                continue
+            if line_count[line] >= _SPRITE2_LIMIT:
+                continue  # over the line limit: not drawn (5S: V9938.check_sprite_lines)
 
             line_count[line] += 1
 
             src_row = sprite_row // 2 if mag else sprite_row
             # Per-line colour byte: EC(7) | CC(6) | IC(5) | 0 | colour(3:0).
             col_addr = col_base_high | ((i * 16 + src_row) & col_offset_mask)
-            col_entry = vdp.vram[col_addr & 0x1FFFF]
+            col_addr &= 0x1FFFF  # _table_byte inlined (per sprite line)
+            if planar:
+                col_addr = (col_addr >> 1) | ((col_addr & 1) << 16)
+            col_entry = vram[col_addr]
             color = col_entry & 0x0F
             or_mode = bool(col_entry & 0x40)  # CC: OR-combine with same-priority sprite
             x_pos = x_byte - 32 if (col_entry & 0x80) else x_byte  # EC: per-line shift
@@ -1612,7 +1774,9 @@ def _render_sprites_mode2(
             if color == 0 and not can0collide:
                 continue  # transparent regardless of OR mode
 
-            pixels = _sprite_row_pixels(vdp, spt_base, pat_idx, si, src_row, mask=0x1FFFF)
+            pixels = _sprite_row_pixels(
+                vdp, spt_base, pat_idx, si, src_row, mask=0x1FFFF, planar=planar
+            )
             hit_x = _plot_mode2_row(
                 sprite_buf, sprite_touched, drawn, pixels, x_pos, 2 if mag else 1,
                 line * width, screen_scale, collides=collides, or_mode=or_mode, color=color,
@@ -1628,11 +1792,20 @@ def _render_sprites_mode2(
     _composite_sprite_buf(buf, sprite_buf, drawn, grb_mode, split_colour)
 
     if coincidence:
-        st.status |= 0x20
+        st.status |= _S0_C
         if not had_collision:  # first collision since C was last cleared wins (openMSX)
             st.collision_x = col_x + _COLLISION_X_OFFSET
             st.collision_y = col_line + _COLLISION_Y_OFFSET
             st.collided = True
+
+
+def _table_byte(vdp: "V9938", addr: int, planar: bool) -> int:
+    """The sprite table byte at linear address `addr` (17-bit), read from
+    its planar position in GRAPHIC 6/7."""
+    addr &= 0x1FFFF
+    if planar:
+        return vdp.vram[planar_addr(addr)]
+    return vdp.vram[addr]
 
 
 def _sprite_row_pixels(
@@ -1642,21 +1815,28 @@ def _sprite_row_pixels(
     si: int,
     src_row: int,
     mask: int = 0x3FFF,
+    planar: bool = False,
 ) -> bytes:
+    # _table_byte inlined (once per sprite line); mask is at most 0x1FFFF.
+    vram = vdp.vram
     if si == 0:
-        b = vdp.vram[(spt_base + pat_idx * 8 + src_row) & mask]
-        return _UNPACK8[b]
+        addr = (spt_base + pat_idx * 8 + src_row) & mask
+        if planar:
+            addr = (addr >> 1) | ((addr & 1) << 16)
+        return _UNPACK8[vram[addr]]
 
     base = pat_idx & 0xFC
     if src_row < 8:
-        left = vdp.vram[(spt_base + base * 8 + src_row) & mask]
-        right = vdp.vram[(spt_base + (base + 2) * 8 + src_row) & mask]
+        left = (spt_base + base * 8 + src_row) & mask
+        right = (spt_base + (base + 2) * 8 + src_row) & mask
     else:
         r = src_row - 8
-        left = vdp.vram[(spt_base + (base + 1) * 8 + r) & mask]
-        right = vdp.vram[(spt_base + (base + 3) * 8 + r) & mask]
-
-    return _UNPACK8[left] + _UNPACK8[right]
+        left = (spt_base + (base + 1) * 8 + r) & mask
+        right = (spt_base + (base + 3) * 8 + r) & mask
+    if planar:
+        left = (left >> 1) | ((left & 1) << 16)
+        right = (right >> 1) | ((right & 1) << 16)
+    return _UNPACK8[vram[left]] + _UNPACK8[vram[right]]
 
 
 def _display_page_bits(vdp: "V9938", regs: list[int], mask: int) -> int:
@@ -1758,6 +1938,24 @@ def _render_g5(
 # ---------------------------------------------------------------------------
 
 
+def _planar_band_rows(
+    y: int, ye: int, line: int, row_base: int, vscroll: int, line_mask: int
+) -> int:
+    """How many screen rows from y show VRAM lines line, line + 1, ... in a
+    GRAPHIC 6/7 page (256 bytes per line) without a wrap. Their even bytes
+    are then one run in the first planar bank and their odd bytes one run
+    in the second, so a band is copied with two slices instead of two per
+    row (hot path)."""
+    n = 1
+    while (
+        y + n < ye
+        and ((y + n + vscroll) & line_mask) == line + n
+        and row_base + (n + 1) * 256 <= 0x20000
+    ):
+        n += 1
+    return n
+
+
 def _render_g6(
     vdp: "V9938",
     regs: list[int],
@@ -1777,12 +1975,23 @@ def _render_g6(
     # Same hi/lo translate approach as G4 but 256 VRAM bytes → 512 output pixels.
     lut_hi, lut_lo = _g46_luts(tp, border)
     ye = y_end if y_end is not None else h
-    for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & line_mask) * 256) & 0x1FFFF  # 256 bytes/line
+    # Planar VRAM (is_planar): the even bytes of a 256-byte row sit at
+    # row_base >> 1 in the first bank, the odd bytes 64 KB above.
+    y = y_start
+    while y < ye:
+        line = (y + vscroll) & line_mask
+        row_base = (base + line * 256) & 0x1FFFF  # 256 bytes/line
+        n = _planar_band_rows(y, ye, line, row_base, vscroll, line_mask)
+        half = row_base >> 1
+        size = 128 * n
+        band = bytearray(256 * n)
+        band[0::2] = vram[half : half + size]
+        band[1::2] = vram[0x10000 + half : 0x10000 + half + size]
         bx = y * w
-        row = bytes(vram[row_base : row_base + 256])
-        buf[bx : bx + w : 2] = row.translate(lut_hi)
-        buf[bx + 1 : bx + w : 2] = row.translate(lut_lo)
+        end = bx + n * w
+        buf[bx:end:2] = band.translate(lut_hi)
+        buf[bx + 1 : end : 2] = band.translate(lut_lo)
+        y += n
 
 
 # ---------------------------------------------------------------------------
@@ -1826,10 +2035,20 @@ def _render_g7(
     line_mask = _bitmap_line_mask(regs)
     vram = vdp.vram
     ye = y_end if y_end is not None else h
-    for y in range(y_start, ye):
-        row_base = (base + ((y + vscroll) & line_mask) * _W) & 0x1FFFF
+    y = y_start
+    while y < ye:
+        line = (y + vscroll) & line_mask
+        row_base = (base + line * _W) & 0x1FFFF
+        n = _planar_band_rows(y, ye, line, row_base, vscroll, line_mask)
+        # Planar VRAM (is_planar): even dots from the first bank at
+        # row_base >> 1, odd dots from the same offset 64 KB above.
+        half = row_base >> 1
+        size = 128 * n
         bx = y * _W
-        buf[bx : bx + _W] = vram[row_base : row_base + _W]  # whole row, one C-level copy
+        end = bx + n * _W
+        buf[bx:end:2] = vram[half : half + size]
+        buf[bx + 1 : end : 2] = vram[0x10000 + half : 0x10000 + half + size]
+        y += n
 
 
 # ---------------------------------------------------------------------------

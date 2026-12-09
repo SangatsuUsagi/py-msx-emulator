@@ -328,7 +328,7 @@ def test_second_ctrl_side_during_active_combo_does_not_reassert_ctrl() -> None:
     assert not _asserted(h.matrix, _CTRL)
 
 
-# --- allium/frontend.allium: PlainKeyPressed (reserved-hotkey precedence) --
+# --- frontend.allium: PlainKeyPressed (reserved-hotkey precedence) --
 # config.reserved_hotkey_keys claims F8/F9/F10 for non-MSX app commands
 # before PlainKeyPressed's matrix routing ever sees them. ESC is not in that
 # set -- it is an ordinary MSX key (row 7, col 2) -- and quit is bound to
@@ -389,7 +389,7 @@ def test_releasing_unrelated_key_during_active_combo_is_plain_release() -> None:
 
 
 def test_ctrl_plus_non_fkey_goes_through_plain_path_not_combo() -> None:
-    # allium/frontend.allium's CtrlComboFKeyPressed only claims F1-F5
+    # frontend.allium's CtrlComboFKeyPressed only claims F1-F5
     # (ctrl_combo_cell returns null for anything else); Ctrl+A must behave
     # as an ordinary Ctrl-held plain keypress, not a swallowed/combo event.
     c_cell = KEY_MATRIX_INT[_FakeSDL.SDLK_c]
@@ -402,7 +402,7 @@ def test_ctrl_plus_non_fkey_goes_through_plain_path_not_combo() -> None:
 
 
 def test_reserved_hotkey_keycodes_match_real_sdl2_constants() -> None:
-    # Pins allium/frontend.allium's config.reserved_hotkey_keys literal
+    # Pins frontend.allium's config.reserved_hotkey_keys literal
     # values against the real pysdl2 library and this file's fake. Also
     # guards against the reserved set drifting out of sync with the real
     # SDL2 F8-F10 keycodes (SDL_SCANCODE_F8..F10 = 65..67, so SDLK =
@@ -419,7 +419,7 @@ def test_reserved_hotkey_keycodes_match_real_sdl2_constants() -> None:
 
 
 def test_ctrl_keycodes_match_real_sdl2_constants() -> None:
-    # Pins allium/frontend.allium's config.lctrl_keycode/rctrl_keycode
+    # Pins frontend.allium's config.lctrl_keycode/rctrl_keycode
     # against both the real pysdl2 library and msx.input's own constants.
     import sdl2
 

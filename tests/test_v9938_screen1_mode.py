@@ -294,23 +294,46 @@ def test_text1_name_index_wraps_at_1k_with_r2_low_bits_clear() -> None:
     assert buf[scan * 256 + 8 + 24 * 6] == 15
 
 
-def test_text1_name_index_does_not_wrap_with_r2_low_bits_set() -> None:
-    """With R#2 bits 1:0 set, name-index bits 11:10 pass through the AND, so
-    index 1024 reads 0x0400 instead of wrapping to the table start."""
+def test_text1_takes_name_bits_11_10_from_r2_below_index_1024() -> None:
+    """R#2 = 0x06 puts the TEXT1 names at 0x1800: below index 1024 the
+    address bits 11:10 are R#2 bits 1:0 (real HB-F1XD MIXED4, 2026-12-07)."""
+    vdp = V9938()
+    vdp.regs[0] = 0x00
+    vdp.regs[1] = 0x50  # BL | M1 -> TEXT1
+    vdp.regs[2] = 0x06  # name table at 0x1800
+    vdp.regs[4] = 0x01  # pattern generator at 0x0800
+    vdp.regs[7] = 0xF0  # fg=15, bg=0
+    vdp.vram[0x0800 + 1 * 8] = 0x80  # tile 1, character row 0: leftmost pixel set
+    vdp.vram[0x1800] = 1  # index 0: row 0, column 0
+    vdp.vram[0x1BBF] = 1  # index 959: row 23, column 39
+    vdp.vram[0x1001] = 1  # index 1 if bits 11:10 were cleared: must not show
+
+    buf = _active(vdp)
+
+    assert buf[0 * 256 + 8] == 15
+    assert buf[23 * 8 * 256 + 8 + 39 * 6] == 15
+    assert buf[0 * 256 + 8 + 1 * 6] == 0
+
+
+def test_text1_index_1024_clears_name_bits_11_10_with_r2_low_bits_set() -> None:
+    """With R#2 bits 1:0 set, index 1023 still uses them but index 1024 reads
+    from the base with bits 11:10 clear (openMSX; not measured)."""
     vdp = V9938()
     vdp.regs[0] = 0x00
     vdp.regs[1] = 0x50  # BL | M1 -> TEXT1
     vdp.regs[9] = 0x80  # LN=1
-    vdp.regs[2] = 0x03  # bits 1:0 set: name address = index & 0xFFF
+    vdp.regs[2] = 0x07  # name table at 0x1C00
     vdp.regs[4] = 0x01  # pattern generator at 0x0800
     vdp.regs[7] = 0xF0  # fg=15, bg=0
     vdp.vram[0x0800 + 1 * 8] = 0x80  # tile 1, character row 0: leftmost pixel set
-    vdp.vram[0x0400] = 1  # index 1024 unwrapped: row 25, column 24
-    vdp.vram[0x0000] = 0  # where a wrapped index 1024 would read
+    vdp.vram[0x1FFF] = 1  # index 1023: row 25, column 23
+    vdp.vram[0x1000] = 1  # index 1024: row 25, column 24
+    vdp.vram[0x1C00] = 0  # index 0 (row 0, column 0) stays blank
 
     buf = _active(vdp)
 
     scan = 25 * 8
+    assert buf[scan * 256 + 8 + 23 * 6] == 15
     assert buf[scan * 256 + 8 + 24 * 6] == 15
 
 

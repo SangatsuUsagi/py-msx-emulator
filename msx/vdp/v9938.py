@@ -19,15 +19,27 @@ from msx.boundary import (
     TRACE_VDP,
 )
 from msx.clock import CoreClock
-from msx.snapshot_schema import check_bool, check_int, check_int_list, check_object
+from msx.snapshot_schema import (
+    SchemaError,
+    check_bool,
+    check_bytes,
+    check_int,
+    check_int_list,
+    check_object,
+)
 from msx.vdp import v9938_renderer
-from msx.vdp._geometry import CYCLES_PER_LINE
+from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
+    _S0_5S,
+    _S0_C,
+    _S0_F,
     _S2_EO,
     _PaletteChange,
     _RegChange,
     display_height_of,
     display_width_of,
+    is_planar,
+    planar_addr,
 )
 from msx.vdp.vdp import FramebufferFormat, Rgb24RowCache
 
@@ -211,11 +223,18 @@ _S2_TR = 0x80  # transfer ready (CPU may send next byte)
 
 # Line-interrupt (horizontal scanline) bits
 _R0_IE1 = 0x10  # R#0 bit4: horizontal (line) interrupt enable
+_R0_IE2 = 0x20  # R#0 bit5: light-pen interrupt enable (a level on its own)
 _S1_FH = 0x01   # S#1 bit0: horizontal-scanline interrupt flag (line match)
 # S#1 bit 6 (LPS, light-pen switch input) reads 1 with no light pen or mouse
 # (real SONY HB-F1XD, STATHI.BAS 2026-11-25; openMSX reads 0). A read constant,
 # not stored in _status1.
 _S1_LPS = 0x40
+# S#1 bit 7 (FL) and the R#8 bits that drive it with nothing connected:
+# FL reads 1 while LP or MS is 1; LP also latches it in _status1 until an
+# S#1 read with LP 0 (real SONY HB-F1XD, S1LPMS.BAS-S1LPMS3.BAS).
+_S1_FL = 0x80
+_R8_LP = 0x40
+_R8_MS = 0x80
 
 # ARG register (R#45) bit assignments
 _ARG_MAJ = 0x01  # LINE: major axis (0=X, 1=Y)
@@ -236,22 +255,73 @@ _TR_REASSERT_CYCLES: int = 8
 _COST_BLANK = 0          # border, vertical blanking, or the display off (R#1 BL = 0)
 _COST_SPRITES_OFF = 1    # active line, R#8 SPD = 1
 _COST_SPRITES_ON = 2     # active line, sprites enabled
-# CE duration per unit (per byte for HMMV/HMMM/YMMM, per dot for LMMV/LMMM),
-# in 1/16 T-state, for each line kind (blank, sprites off, sprites on).
-# Fitted to a real SONY HB-F1XD (CMDTIME2 2026-11-11, CMDTIME3 2026-11-12:
-# 20 full-page SCREEN 5 commands with the display on or off, 192 or 212
-# lines, sprites on or off; every row within 2 jiffies). The sprite count
-# does not change the time, only SPD.
-_HMMV_COST16: tuple[int, int, int] = (130, 170, 177)
-_HMMM_COST16: tuple[int, int, int] = (246, 263, 366)
-_YMMM_COST16: tuple[int, int, int] = (175, 186, 334)
-_LMMV_COST16: tuple[int, int, int] = (261, 331, 368)
-_LMMM_COST16: tuple[int, int, int] = (347, 356, 525)
-_NO_COST16: tuple[int, int, int] = (1, 1, 1)  # untimed commands: a rescale is a no-op
+# CE duration of a timed block command: lines x (units x U + L) // 16
+# T-states, with (U, L) the unit and line costs in 1/16 T-state. A unit is a
+# byte for HMMV/HMMM/YMMM and a dot for LMMV/LMMM in GRAPHIC 4-7, and a dot
+# of NX for every command outside GRAPHIC 4-7. A table holds one (U, L) pair
+# per line kind (blank, sprites off, sprites on).
+_CostTable = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
+# GRAPHIC 4-7, fitted to a real SONY HB-F1XD. L comes from CMDTIME5
+# (2026-12-08: NX 2 and 16 on lines of each kind); U keeps the full-page
+# time of CMDTIME2/CMDTIME3 (2026-11-11/12: 20 full-page SCREEN 5 commands).
+# The sprite count does not change the time, only SPD.
+_HMMV_COST16: _CostTable = ((129, 167), (169, 161), (176, 177))
+_HMMM_COST16: _CostTable = ((245, 172), (262, 162), (364, 192))
+_YMMM_COST16: _CostTable = ((174, 181), (184, 248), (333, 125))
+_LMMV_COST16: _CostTable = ((260, 182), (331, 127), (367, 276))
+_LMMM_COST16: _CostTable = ((346, 151), (355, 166), (524, 264))
+# Outside GRAPHIC 4-7 the line kind does not change the time (real HB-F1XD
+# CMDTIME4-6, 2026-12-08: the same with the display on and off; openMSX
+# also picks its access slots there from the mode alone). Least-squares fit
+# over CMDTIME4-6; a negative L is a fitted constant (units >= 1, so a line
+# total stays positive). Character modes: GRAPHIC 1-3 and MULTICOLOUR.
+_HMMV_CHAR_COST16: _CostTable = ((174, 1), (174, 1), (174, 1))
+_HMMM_CHAR_COST16: _CostTable = ((359, -110), (359, -110), (359, -110))
+_YMMM_CHAR_COST16: _CostTable = ((336, 62), (336, 62), (336, 62))
+_LMMV_CHAR_COST16: _CostTable = ((367, 264), (367, 264), (367, 264))
+_LMMM_CHAR_COST16: _CostTable = ((519, 291), (519, 291), (519, 291))
+# Text modes: TEXT 1 and TEXT 2.
+_HMMV_TEXT_COST16: _CostTable = ((215, -22), (215, -22), (215, -22))
+_HMMM_TEXT_COST16: _CostTable = ((453, -294), (453, -294), (453, -294))
+_YMMM_TEXT_COST16: _CostTable = ((368, 182), (368, 182), (368, 182))
+_LMMV_TEXT_COST16: _CostTable = ((449, 312), (449, 312), (449, 312))
+_LMMM_TEXT_COST16: _CostTable = ((603, 254), (603, 254), (603, 254))
+# Untimed commands: every line total is the units, so a rescale is a no-op.
+_NO_COST16: _CostTable = ((1, 0), (1, 0), (1, 0))
+# Which table set a command was timed with (_cmd_cost_set, saved).
+_COST_SET_BITMAP = 0
+_COST_SET_CHAR = 1
+_COST_SET_TEXT = 2
+_R1_M1: int = 0x10
+_R1_M2: int = 0x08
 
 
-def _cost16_of(cmd: int) -> tuple[int, int, int]:
-    """The cost table of a timed block command (HMMV also outside GRAPHIC 4-7)."""
+def _cost16_of(cmd: int, cost_set: int) -> _CostTable:
+    """The cost table of a timed block command for a table set."""
+    if cost_set == _COST_SET_CHAR:
+        if cmd == _CMD_HMMV:
+            return _HMMV_CHAR_COST16
+        if cmd == _CMD_HMMM:
+            return _HMMM_CHAR_COST16
+        if cmd == _CMD_YMMM:
+            return _YMMM_CHAR_COST16
+        if cmd == _CMD_LMMV:
+            return _LMMV_CHAR_COST16
+        if cmd == _CMD_LMMM:
+            return _LMMM_CHAR_COST16
+        return _NO_COST16
+    if cost_set == _COST_SET_TEXT:
+        if cmd == _CMD_HMMV:
+            return _HMMV_TEXT_COST16
+        if cmd == _CMD_HMMM:
+            return _HMMM_TEXT_COST16
+        if cmd == _CMD_YMMM:
+            return _YMMM_TEXT_COST16
+        if cmd == _CMD_LMMV:
+            return _LMMV_TEXT_COST16
+        if cmd == _CMD_LMMM:
+            return _LMMM_TEXT_COST16
+        return _NO_COST16
     if cmd == _CMD_HMMV:
         return _HMMV_COST16
     if cmd == _CMD_HMMM:
@@ -264,10 +334,28 @@ def _cost16_of(cmd: int) -> tuple[int, int, int]:
         return _LMMM_COST16
     return _NO_COST16
 
+
+def _is_text_speed(r1: int) -> bool:
+    """Outside GRAPHIC 4-7, whether commands run at the text-mode speed: R#1
+    M1 set and M2 clear (TEXT 1, TEXT 2; the hr_start rule). M1 with M2, an
+    undefined mix, takes the character-mode speed (not measured)."""
+    return bool(r1 & _R1_M1) and not (r1 & _R1_M2)
+
+
+def _non_bitmap_cost_set(r1: int) -> int:
+    """The table set outside GRAPHIC 4-7: text at the text-mode speed
+    (_is_text_speed), character otherwise."""
+    if _is_text_speed(r1):
+        return _COST_SET_TEXT
+    return _COST_SET_CHAR
+
 # HMMV outside GRAPHIC 4-7 writes one byte per line, at (Y * 128) | 0xFF
 # (real SONY HB-F1XD, 2026-11-12: Y 0-1023, DX and NX have no effect).
 _NON_BITMAP_LINE_BYTES: int = 128
 _NON_BITMAP_LINE_OFFSET: int = 0xFF
+# Dots per line that a timed block command clips NX to outside GRAPHIC 4-7,
+# as in GRAPHIC 7 (real HB-F1XD CMDTIME4: NX 256 runs 256 units per line).
+_NON_BITMAP_DOTS: int = 256
 
 
 def _non_bitmap_line_addr(y: int) -> int:
@@ -277,6 +365,33 @@ def _non_bitmap_line_addr(y: int) -> int:
     Y + 1 (Y even) share a byte, and Y runs to 1023.
     """
     return ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
+
+# An HMMV dispatched in GRAPHIC 4 or 5 (128-byte lines) follows later mode
+# switches (real SONY HB-F1XD, CMDG1B/CMDG1C/CMDG1D 2026-12-07 and 2026-12-08):
+# outside GRAPHIC 4-7 each byte it reaches goes to ((Y >> 1) << 8) | L, L the
+# low address byte of the last byte written, and takes 41/20 of its time
+# (81/32 at the text-mode speed, _is_text_speed). Back in a bitmap mode it
+# writes bitmap bytes again.
+_FOLLOW_LINE_BYTES: int = 128
+_FOLLOW_SLOW: tuple[int, int] = (41, 20)  # GRAPHIC 1-3, MULTICOLOR: P1 1975 vs 965
+_FOLLOW_SLOW_TEXT: tuple[int, int] = (81, 32)  # TEXT 1, TEXT 2: P1 2437 vs 965
+# Rules of a followed HMMV's segments (V9938._hmmv_seg_rule).
+_SEG_BITMAP: int = 0  # GRAPHIC 4/5 bitmap bytes
+_SEG_LINE_PAIR: int = 1  # ((Y >> 1) << 8) | L
+
+
+@dataclass
+class _HmmvFollow:
+    """The geometry of an HMMV dispatched in GRAPHIC 4 or 5 that follows mode
+    switches, in GRAPHIC 4/5 byte units."""
+
+    col: int = 0  # first byte column, 0-127
+    xs: int = 1  # column step: 1, or -1 with DIX
+    cols: int = 0  # byte columns per line, 1-128
+    dy: int = 0  # first line, 0-1023
+    ys: int = 1  # line step: 1, or -1 with DIY
+    rows: int = 0  # lines, 1-1024
+    clr: int = 0  # fill byte
 
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
@@ -315,12 +430,34 @@ _SCAN_X_BIAS: int = 12
 _SCAN_Y_BIAS: int = 8
 
 
+class V9938HmmvFollowState(TypedDict):
+    """Save-state schema of a followed HMMV (V9938._hmmv_*): `active` False
+    with the other fields at their defaults when no HMMV is followed."""
+
+    active: bool
+    col: int
+    xs: int
+    cols: int
+    dy: int
+    ys: int
+    rows: int
+    clr: int
+    base: int
+    copy: bytearray
+    seg_start: list[int]
+    seg_rule: list[int]
+    seg_low: list[int]
+    slow_num: int
+    slow_den: int
+
+
 class V9938CmdEngineState(TypedDict):
     """The command engine's progress beyond the command registers (R#32-R#46),
     S#2 and the timed-command countdown; part of V9938State."""
 
     active: bool
     transfer: bool
+    non_bitmap: bool
     code: int
     log: int
     sx: int
@@ -337,6 +474,9 @@ class V9938CmdEngineState(TypedDict):
     ppb: int
     bpp: int
     tr_delay: int
+    hmmv: V9938HmmvFollowState
+    line_units: int
+    cost_set: int
 
 
 class V9938State(TypedDict):
@@ -362,7 +502,7 @@ class V9938State(TypedDict):
     palette_pending: bool
     blink_state: bool
     blink_count: int
-    f_before_vblank: bool
+    sprite_check_line: int
     scan_pending: bool
     scan_x: int
     scan_y: int
@@ -380,6 +520,7 @@ _I32_MAX: int = (1 << 31) - 1
 #   ties parse_v9938_state's literals to the same TypedDicts.
 _STATE_KEYS: frozenset[str] = frozenset(V9938State.__annotations__)
 _CMD_ENGINE_KEYS: frozenset[str] = frozenset(V9938CmdEngineState.__annotations__)
+_HMMV_FOLLOW_KEYS: frozenset[str] = frozenset(V9938HmmvFollowState.__annotations__)
 
 
 def _state_int(state: dict[str, object], label: str, key: str, lo: int, hi: int) -> int:
@@ -394,6 +535,108 @@ def _state_int_list(
     state: dict[str, object], label: str, key: str, length: int, lo: int, hi: int
 ) -> list[int]:
     return check_int_list(state[key], f"{label}.{key}", length, lo, hi)
+
+
+def _state_var_int_list(
+    state: dict[str, object], label: str, key: str, lo: int, hi: int
+) -> list[int]:
+    """An int list of any length (0 allowed)."""
+    value = state[key]
+    if not isinstance(value, list):
+        raise SchemaError(f"{label}.{key} must be a list of ints")
+    return check_int_list(value, f"{label}.{key}", len(value), lo, hi)
+
+
+def _parse_hmmv_follow(obj: object, label: str) -> V9938HmmvFollowState:
+    """Validate the followed-HMMV state (`cmd_engine.hmmv`) field by field."""
+    follow = check_object(obj, label, _HMMV_FOLLOW_KEYS)
+    return {
+        "active": _state_bool(follow, label, "active"),
+        "col": _state_int(follow, label, "col", 0, 0x7F),
+        "xs": _state_int(follow, label, "xs", -1, 1),
+        "cols": _state_int(follow, label, "cols", 0, _FOLLOW_LINE_BYTES),
+        "dy": _state_int(follow, label, "dy", 0, 0x3FF),
+        "ys": _state_int(follow, label, "ys", -1, 1),
+        "rows": _state_int(follow, label, "rows", 0, 0x400),
+        "clr": _state_int(follow, label, "clr", 0, 0xFF),
+        "base": _state_int(follow, label, "base", 0, 0x1FFFF),
+        "copy": check_bytes(follow["copy"], f"{label}.copy", max_length=_VRAM_SIZE),
+        "seg_start": _state_var_int_list(follow, label, "seg_start", 0, 0x20000),
+        "seg_rule": _state_var_int_list(follow, label, "seg_rule", 0, 1),
+        "seg_low": _state_var_int_list(follow, label, "seg_low", 0, 0xFF),
+        "slow_num": _state_int(follow, label, "slow_num", 1, _FOLLOW_SLOW_TEXT[0]),
+        "slow_den": _state_int(follow, label, "slow_den", 1, _FOLLOW_SLOW_TEXT[1]),
+    }
+
+
+def _hmmv_copy_span(dy: int, ys: int, rows: int) -> tuple[int, int]:
+    """The VRAM a followed HMMV copies at dispatch: whole line pairs from
+    the first to the last line it fills, as (base, end) byte addresses."""
+    first = dy
+    last = dy + (rows - 1) * ys
+    if last < first:
+        first, last = last, first
+    return (first & ~1) * _FOLLOW_LINE_BYTES, ((last | 1) + 1) * _FOLLOW_LINE_BYTES
+
+
+def _check_hmmv_follow(engine: V9938CmdEngineState, label: str) -> None:
+    """Reject a followed-HMMV state the engine cannot make: one that is off
+    but not at its defaults, or one whose copy, segments or speed factor do
+    not fit its geometry (_start_hmmv_follow, _add_hmmv_seg)."""
+    follow = engine["hmmv"]
+    starts = follow["seg_start"]
+    rules = follow["seg_rule"]
+    lows = follow["seg_low"]
+    if not follow["active"]:
+        defaults: V9938HmmvFollowState = {
+            "active": False, "col": 0, "xs": 1, "cols": 0, "dy": 0, "ys": 1,
+            "rows": 0, "clr": 0, "base": 0, "copy": bytearray(),
+            "seg_start": [], "seg_rule": [], "seg_low": [],
+            "slow_num": 1, "slow_den": 1,
+        }
+        if follow != defaults:
+            raise SchemaError(f"{label}: an inactive follow must hold the defaults")
+        return
+    if not engine["active"] or engine["code"] != _CMD_HMMV:
+        raise SchemaError(f"{label}.active: no HMMV is running")
+    if follow["xs"] not in (-1, 1) or follow["ys"] not in (-1, 1):
+        raise SchemaError(f"{label}.xs/ys must be 1 or -1")
+    cols = follow["cols"]
+    rows = follow["rows"]
+    if cols < 1 or rows < 1:
+        raise SchemaError(f"{label}.cols/rows must be at least 1")
+    last = follow["dy"] + (rows - 1) * follow["ys"]
+    if last < 0 or last > 0x3FF:
+        raise SchemaError(f"{label}.rows: the last line {last} is outside 0-1023")
+    base, end = _hmmv_copy_span(follow["dy"], follow["ys"], rows)
+    if follow["base"] != base or len(follow["copy"]) != end - base:
+        raise SchemaError(f"{label}.copy must cover lines {base >> 7}-{(end >> 7) - 1}")
+    count = len(starts)
+    if count == 0 or len(rules) != count or len(lows) != count:
+        raise SchemaError(f"{label}.seg_*: the three lists need one entry per segment")
+    if starts[0] != 0:
+        raise SchemaError(f"{label}.seg_start must start at byte 0")
+    for k in range(1, count):
+        if starts[k] <= starts[k - 1] or starts[k] > cols * rows:
+            raise SchemaError(f"{label}.seg_start[{k}] must rise and stay within the bytes")
+    for k in range(count):
+        if rules[k] == _SEG_BITMAP and lows[k] != 0:
+            raise SchemaError(f"{label}.seg_low[{k}] must be 0 for a bitmap segment")
+    factor = (follow["slow_num"], follow["slow_den"])
+    if factor not in ((1, 1), _FOLLOW_SLOW, _FOLLOW_SLOW_TEXT):
+        raise SchemaError(f"{label}.slow_num/slow_den: {factor} is not a speed factor")
+
+
+def _check_line_total(engine: V9938CmdEngineState, remaining: int, label: str) -> None:
+    """Reject a timed command with time left whose line total (units x U +
+    L) is not positive on some line kind: begin_scanline divides by it."""
+    if remaining <= 0:
+        return
+    table = _cost16_of(engine["code"], engine["cost_set"])
+    units = engine["line_units"]
+    for kind in range(3):
+        if units * table[kind][0] + table[kind][1] <= 0:
+            raise SchemaError(f"{label}.line_units: {units} gives no positive line total")
 
 
 def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
@@ -412,6 +655,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
     cmd_engine: V9938CmdEngineState = {
         "active": _state_bool(engine, engine_label, "active"),
         "transfer": _state_bool(engine, engine_label, "transfer"),
+        "non_bitmap": _state_bool(engine, engine_label, "non_bitmap"),
         "code": _state_int(engine, engine_label, "code", 0, 0x0F),
         "log": _state_int(engine, engine_label, "log", 0, 0x0F),
         "sx": _state_int(engine, engine_label, "sx", 0, 0x1FF),
@@ -428,7 +672,13 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "ppb": _state_int(engine, engine_label, "ppb", 1, 8),
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
         "tr_delay": _state_int(engine, engine_label, "tr_delay", _I32_MIN, _I32_MAX),
+        "hmmv": _parse_hmmv_follow(engine["hmmv"], f"{engine_label}.hmmv"),
+        "line_units": _state_int(engine, engine_label, "line_units", 0, 512),
+        "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
     }
+    cmd_remaining = _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX)
+    _check_hmmv_follow(cmd_engine, f"{engine_label}.hmmv")
+    _check_line_total(cmd_engine, cmd_remaining, engine_label)
     return {
         "palette": _state_int_list(state, label, "palette", 16, 0, 0x1FF),
         "cmd_regs": _state_int_list(state, label, "cmd_regs", 15, 0, 0xFF),
@@ -436,7 +686,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "status2": _state_int(state, label, "status2", 0, 0xFF),
         "status8": _state_int(state, label, "status8", 0, 0xFF),
         "status9": _state_int(state, label, "status9", 0, 0xFF),
-        "cmd_remaining": _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX),
+        "cmd_remaining": cmd_remaining,
         "cmd_engine": cmd_engine,
         "collision_x": _state_int(state, label, "collision_x", 0, 0x3FF),
         "collision_y": _state_int(state, label, "collision_y", 0, 0x3FF),
@@ -445,7 +695,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "palette_pending": _state_bool(state, label, "palette_pending"),
         "blink_state": _state_bool(state, label, "blink_state"),
         "blink_count": _state_int(state, label, "blink_count", 0, _BLINK_FRAMES_PER_UNIT * 15),
-        "f_before_vblank": _state_bool(state, label, "f_before_vblank"),
+        "sprite_check_line": _state_int(state, label, "sprite_check_line", 0, 255),
         "scan_pending": _state_bool(state, label, "scan_pending"),
         "scan_x": _state_int(state, label, "scan_x", 0, 0x3FF),
         "scan_y": _state_int(state, label, "scan_y", 0, 0x3FF),
@@ -525,6 +775,10 @@ class V9938:
     _cmd_transfer: bool = field(default=False, init=False, repr=False)
     _cmd_remaining: int = field(default=0, init=False, repr=False)
     _cmd_code: int = field(default=0, init=False, repr=False)
+    # Units per line and table set of the timed command, kept from dispatch
+    # for the line-kind rescale (_cmd_cycles).
+    _cmd_line_units: int = field(default=0, init=False, repr=False)
+    _cmd_cost_set: int = field(default=_COST_SET_BITMAP, init=False, repr=False)
     _cmd_dx: int = field(default=0, init=False, repr=False)
     # _cmd_dy and _cmd_sy: the Y origin when the command started. The
     # transfers now take Y from the live DY/SY registers; these stay for the
@@ -541,13 +795,38 @@ class V9938:
     # The POINT result and each LMCM dot land in the colour register R#44
     # (cmd_regs[12]) as on hardware, where S#7 simply reads that register back;
     # there is no separate S#7 latch.
-    _status8: int = field(default=0, init=False, repr=False)  # SRCH result X low
-    _status9: int = field(default=0, init=False, repr=False)  # SRCH result X high
+    _status8: int = field(default=0, init=False, repr=False)  # S#8: X bits 7-0, last SX / SRCH
+    _status9: int = field(default=0, init=False, repr=False)  # S#9: X bit 8, last SX / SRCH
     _cmd_xstep: int = field(default=1, init=False, repr=False)  # DIX direction
     _cmd_ystep: int = field(default=1, init=False, repr=False)  # DIY direction
     _cmd_bpl: int = field(default=128, init=False, repr=False)  # bytes per line
     _cmd_ppb: int = field(default=2, init=False, repr=False)  # pixels per byte
     _cmd_bpp: int = field(default=4, init=False, repr=False)  # bits per pixel
+    # True when the command was dispatched outside GRAPHIC 4-7: it then works
+    # on line bytes (_non_bitmap_line_addr) until it ends, whatever R#0 does.
+    _cmd_non_bitmap: bool = field(default=False, init=False, repr=False)
+    # An HMMV dispatched in GRAPHIC 4 or 5 that follows mode switches
+    # (_hmmv_follow_mode), when _hmmv_active: its geometry, the VRAM it can
+    # touch as it was at dispatch (the first _hmmv_copy_len bytes of
+    # _hmmv_copy, whole line pairs from _hmmv_base; one buffer for the
+    # machine's life), and its segments in three parallel lists: first
+    # byte, rule (_SEG_*) and low byte L. Starts rise strictly from 0, so
+    # there are at most cols x rows + 1 segments.
+    # PORT-NOTE: the segment lists grow on R#0/R#1 writes; a native core
+    # needs a growable array (or that bound).
+    _hmmv_active: bool = field(default=False, init=False, repr=False)
+    _hmmv: _HmmvFollow = field(default_factory=_HmmvFollow, init=False, repr=False)
+    _hmmv_copy: bytearray = field(
+        default_factory=lambda: bytearray(_VRAM_SIZE), init=False, repr=False
+    )
+    _hmmv_copy_len: int = field(default=0, init=False, repr=False)
+    _hmmv_base: int = field(default=0, init=False, repr=False)
+    _hmmv_seg_start: list[int] = field(default_factory=list, init=False, repr=False)
+    _hmmv_seg_rule: list[int] = field(default_factory=list, init=False, repr=False)
+    _hmmv_seg_low: list[int] = field(default_factory=list, init=False, repr=False)
+    # The followed HMMV's time per byte, as a multiple of the normal cost.
+    _cmd_slow_num: int = field(default=1, init=False, repr=False)
+    _cmd_slow_den: int = field(default=1, init=False, repr=False)
     # Standard internals
     _addr: int = field(default=0, init=False, repr=False)
     # Ports 0x99 and 0x9A share one first-byte latch: a single stored byte
@@ -578,11 +857,15 @@ class V9938:
     _scan_pending: bool = field(default=False, init=False, repr=False)
     _scan_x: int = field(default=0, init=False, repr=False)
     _scan_y: int = field(default=0, init=False, repr=False)
-    # S#0 F as it was just before this frame's vblank set it. The frame is
-    # rendered after begin_scanline(vblank_start_line), so the sprite pass
-    # reads F from here: 5S is written only while F and 5S are clear.
-    _f_before_vblank: bool = field(default=False, init=False, repr=False)
+    # The first display line of this frame whose sprites are not yet checked
+    # for 5S (check_sprite_lines): an S#0 read during the display checks up
+    # to its line, the vblank start checks the rest and resets it to 0.
+    _sprite_check_line: int = field(default=0, init=False, repr=False)
     display_line: int = field(default=0, init=False, repr=False)
+    # Scanlines per frame of the machine's video standard (262 NTSC, 313
+    # PAL), for the S#2 VR timing and the S#0 read's line wrap. Machine
+    # configuration, not saved state.
+    lines_per_frame: int = field(default=NTSC_LINES_PER_FRAME, repr=False)
     _line_cycle: int = field(default=0, init=False, repr=False)  # T-states into current scanline
     # True once hscan() ran for the current line; cleared by begin_scanline.
     _hscan_done: bool = field(default=False, init=False, repr=False)
@@ -725,10 +1008,15 @@ class V9938:
 
     def irq_pending(self) -> bool:
         ie0 = bool(self.regs[1] & 0x20)
-        f = bool(self.status & 0x80)
+        f = bool(self.status & _S0_F)
         ie1 = bool(self.regs[0] & _R0_IE1)
         fh = bool(self._status1 & _S1_FH)
-        return (ie0 and f) or (ie1 and fh)
+        # IE2 alone holds the interrupt with nothing connected: a real SONY
+        # HB-F1XD takes it again right after each handler while R#0 bit 5 is
+        # 1, whatever FL, LP or MS are, and S#0/S#1 reads do not clear it
+        # (S1LPIE.BAS, S1LPIE2.BAS, 2026-12-07). openMSX has no IE2 interrupt.
+        ie2 = bool(self.regs[0] & _R0_IE2)
+        return (ie0 and f) or (ie1 and fh) or ie2
 
     def update_irq(self) -> None:
         self.irq = self.irq_pending()
@@ -755,6 +1043,7 @@ class V9938:
         """Capture every V9938-only field for a save state (see V9938State)."""
         engine: V9938CmdEngineState = {
             "active": self._cmd_active, "transfer": self._cmd_transfer,
+            "non_bitmap": self._cmd_non_bitmap,
             "code": self._cmd_code, "log": self._cmd_log,
             "sx": self._cmd_sx, "sy": self._cmd_sy,
             "dx": self._cmd_dx, "dy": self._cmd_dy,
@@ -763,6 +1052,8 @@ class V9938:
             "xstep": self._cmd_xstep, "ystep": self._cmd_ystep,
             "bpl": self._cmd_bpl, "ppb": self._cmd_ppb, "bpp": self._cmd_bpp,
             "tr_delay": self._tr_delay,
+            "hmmv": self._snapshot_hmmv_follow(),
+            "line_units": self._cmd_line_units, "cost_set": self._cmd_cost_set,
         }
         return {
             "palette": list(self.palette),
@@ -780,7 +1071,7 @@ class V9938:
             "palette_pending": self._pal_pending,
             "blink_state": self.blink_state,
             "blink_count": self.blink_count,
-            "f_before_vblank": self._f_before_vblank,
+            "sprite_check_line": self._sprite_check_line,
             "scan_pending": self._scan_pending,
             "scan_x": self._scan_x,
             "scan_y": self._scan_y,
@@ -805,12 +1096,13 @@ class V9938:
         self._pal_pending = state["palette_pending"]
         self.blink_state = state["blink_state"]
         self.blink_count = state["blink_count"]
-        self._f_before_vblank = state["f_before_vblank"]
+        self._sprite_check_line = state["sprite_check_line"]
         self._scan_pending = state["scan_pending"]
         self._scan_x = state["scan_x"]
         self._scan_y = state["scan_y"]
         self._cmd_active = engine["active"]
         self._cmd_transfer = engine["transfer"]
+        self._cmd_non_bitmap = engine["non_bitmap"]
         self._cmd_code = engine["code"]
         self._cmd_log = engine["log"]
         self._cmd_sx = engine["sx"]
@@ -827,6 +1119,9 @@ class V9938:
         self._cmd_ppb = engine["ppb"]
         self._cmd_bpp = engine["bpp"]
         self._tr_delay = engine["tr_delay"]
+        self._restore_hmmv_follow(engine["hmmv"])
+        self._cmd_line_units = engine["line_units"]
+        self._cmd_cost_set = engine["cost_set"]
         self._line_kind = self._kind_of_line(self.display_line)
 
     @property
@@ -851,7 +1146,7 @@ class V9938:
         effects (FH, collision and BD clearing, LMCM handshake)."""
         return bytes((
             self.status & 0xFF,
-            (self._status1 | _S1_LPS) & 0xFF,
+            self._s1_value(),
             self._status2 & 0xFF,
             self.collision_x & 0xFF,
             ((self.collision_x >> 8) & 0x01) | 0xFE,
@@ -861,6 +1156,14 @@ class V9938:
             self._status8 & 0xFF,
             (self._status9 | 0xFE) & 0xFF,
         ))
+
+    def _s1_value(self) -> int:
+        """S#1 as a port read returns it: FH and the latched FL from
+        _status1, LPS always 1, and FL while R#8 LP or MS is 1."""
+        result = self._status1 | _S1_LPS
+        if self.regs[8] & (_R8_LP | _R8_MS):
+            result |= _S1_FL
+        return result & 0xFF
 
     def command_progress(self) -> tuple[int, int, int, int, int]:
         """The running command's (x, y, nx, ny, remaining T-states), for
@@ -910,10 +1213,13 @@ class V9938:
         self._scan_pending = False
         self._scan_x = 0
         self._scan_y = 0
-        self._f_before_vblank = False
+        self._sprite_check_line = 0
         self._cmd_remaining = 0
         self._cmd_active = False
         self._cmd_code = 0
+        self._drop_hmmv_follow()
+        self._cmd_line_units = 0
+        self._cmd_cost_set = _COST_SET_BITMAP
         self._cmd_transfer = False
         self._tr_delay = 0
         self._cmd_x = 0
@@ -978,22 +1284,42 @@ class V9938:
                 # Rescale the remaining T-states to the new line kind's cost,
                 # rounded up: a truncated 1 would become 0, and tick() then
                 # never clears CE (the command never ends).
+                # The ratio is that of the two line totals (units x U + L).
                 # PORT-NOTE: the product needs 64 bits (_cmd_remaining up to
-                #   about 34 M times a cost up to 525); the quotient fits the
-                #   32-bit field. _cmd_remaining > 0, so truncating and floor
-                #   division agree.
-                cost16 = _cost16_of(self._cmd_code)
-                old_cost = cost16[self._line_kind]
-                new_cost = cost16[kind]
+                #   about 34 M times a line total up to about 154 K); the
+                #   quotient fits the 32-bit field. _cmd_remaining > 0, so
+                #   truncating and floor division agree.
+                cost16 = _cost16_of(self._cmd_code, self._cmd_cost_set)
+                units = self._cmd_line_units
+                old_cost = units * cost16[self._line_kind][0] + cost16[self._line_kind][1]
+                new_cost = units * cost16[kind][0] + cost16[kind][1]
                 self._cmd_remaining = (
                     self._cmd_remaining * new_cost + old_cost - 1
                 ) // old_cost
             self._line_kind = kind
         dh = self.vblank_start_line
         if line == dh:
-            self._f_before_vblank = bool(self.status & 0x80)
-            self.status |= 0x80  # VBlank F
+            # The lines no S#0 read reached are checked before F is set.
+            self.check_sprite_lines(dh)
+            self._sprite_check_line = 0
+            self.status |= _S0_F  # VBlank F
             self.update_irq()
+
+    def check_sprite_lines(self, end: int) -> None:
+        """Check the display lines from _sprite_check_line up to `end` for a
+        sprite overflow, and move the marker to `end`. The topmost overflow
+        sets 5S and the number only while F and 5S are both 0 (real SONY
+        HB-F1XD SPR5S4.BAS and SPR5S5.BAS; openMSX SpriteChecker, which
+        checks up to the current line on an S#0 read)."""
+        start = self._sprite_check_line
+        if end <= start:
+            return
+        self._sprite_check_line = end
+        if self.status & (_S0_F | _S0_5S):
+            return  # F or 5S already set: nothing below could latch
+        sprite = v9938_renderer.first_sprite_overflow(self, start, end)
+        if sprite >= 0:
+            self.status = (self.status & (_S0_F | _S0_C)) | _S0_5S | sprite
 
     def hr_start(self) -> int:
         """Line cycle at which HR rises and the line match happens: T 160 in
@@ -1107,7 +1433,10 @@ class V9938:
         value &= 0xFF
         port &= 0x03
         if port == 0:
-            self.vram[self._addr] = value
+            addr = self._addr
+            if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+                addr = (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+            self.vram[addr] = value
             # A data-port write also refills the read-ahead buffer: confirmed
             # on a real SONY HB-F1XD (2026-10-07: IN after OUT returns the
             # written byte); openMSX agrees.
@@ -1166,14 +1495,14 @@ class V9938:
                 # else: second byte 0xC0-0xFF -- unlike an MSX1 VDP, the
                 # V9938 does not perform a register write for this pattern
                 # (openMSX VDP.cc; confirmed on real hardware, both MSX1
-                # and V99x8 -- see allium/v9938.allium's WriteControlPort).
+                # and V99x8).
                 # The latch is already cleared above; the address pointer
                 # is left untouched.
             else:
                 # Combine 14-bit address from this write with R#14 high bits.
                 self._addr = (self.regs[14] & 0x07) << 14 | (value & 0x3F) << 8 | low
                 if not (value & 0x40):  # bit6=0 → read mode: preload buffer
-                    self._read_buf = self.vram[self._addr]
+                    self._read_buf = self._cpu_vram_read()
                     self._advance_addr()
 
     def _write_register(self, reg: int, value: int) -> None:
@@ -1193,8 +1522,12 @@ class V9938:
                 trace.record(TRACE_EVENT_VDP_MODE_REG, reg, value)
             if reg in _DISPLAY_REGS:
                 self._reg_write_log.append(_RegChange(self._log_line(), reg, value))
-            if reg <= 1:  # R#0 (IE1) / R#1 (IE0) affect the IRQ line
+            if reg <= 1:  # R#0 (IE1, IE2) / R#1 (IE0) affect the IRQ line
                 self.update_irq()
+                if self._hmmv_active:  # R#0 M3-M5 / R#1 M1-M2 select the mode
+                    self._hmmv_follow_mode()
+            elif reg == 8 and value & _R8_LP:
+                self._status1 |= _S1_FL  # held until an S#1 read with LP 0
             elif reg == 13:
                 self._restart_blink(value)
             elif reg == 14:
@@ -1232,7 +1565,10 @@ class V9938:
         port &= 0x03
         if port == 0:
             result = self._read_buf
-            self._read_buf = self.vram[self._addr]
+            addr = self._addr
+            if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+                addr = (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+            self._read_buf = self.vram[addr]
             addr = self._addr + 1
             if addr & 0x3FFF:  # no A13-A0 wrap: the common case, kept inline
                 self._addr = addr
@@ -1256,14 +1592,26 @@ class V9938:
         if sel == 0:
             # S#0: bit7=F (frame flag), bit6=5S, bit5=C, bits4-0 = the 5th/9th
             # sprite number of the last 5S latch, kept while 5S is clear
-            # (v9938_renderer). Returned as stored.
+            # (check_sprite_lines). A read during the display first checks
+            # the lines up to the one the CPU runs in: begin_scanline(L)
+            # runs at the end of line L, so that is display_line + 1, or 0
+            # after the frame's last line. A vblank read checks nothing.
+            line = self.display_line + 1
+            if line == self.lines_per_frame:
+                line = 0
+            # The cheap marker test first: a poll on a line already checked
+            # skips the display height (hot path for S#0 polling loops).
+            if line >= self._sprite_check_line and line < self.display_height:
+                self.check_sprite_lines(line + 1)
             result = self.status & 0xFF
-            self.status &= ~0xE0  # clear F, 5S and C flags together
+            self.status &= ~(_S0_F | _S0_5S | _S0_C)  # clear F, 5S and C together
             self.update_irq()
             return result & 0xFF
         if sel == 1:
-            result = self._status1 | _S1_LPS
+            result = self._s1_value()
             self._status1 &= ~_S1_FH  # reading S#1 clears FH
+            if not self.regs[8] & _R8_LP:
+                self._status1 &= ~_S1_FL  # and a latched FL once LP is 0
             self.update_irq()
             return result & 0xFF
         if sel == 2:
@@ -1273,7 +1621,14 @@ class V9938:
             s2 = self._status2 | _S2_RESERVED
             if self._line_cycle >= self.hr_start():
                 s2 |= _S2_HR
-            if not (0 <= self.display_line < self.display_height):
+            # VR: 1 from the end of the last display line until the end of
+            # the second-last line of the frame, so 0 for the display lines
+            # and the line before them (real HB-F1XD VREDGE.BAS and
+            # HRSYNC3.BAS; matches openMSX's VR window). display_line is the
+            # line whose begin_scanline() ran last, so it lags the running
+            # line by one.
+            line = self.display_line
+            if self.display_height - 1 <= line < self.lines_per_frame - 2:
                 s2 |= _S2_VR
             return s2
         # S#3-S#6: sprite collision X/Y, as reported by the sprite renderer
@@ -1334,8 +1689,9 @@ class V9938:
 
     def _cmd_geometry(self) -> tuple[int, int, int]:
         """Return (bytes_per_line, pixels_per_byte, bits_per_pixel) for the
-        current screen mode. The command engine addresses raw VRAM linearly,
-        independent of the display base register R#2.
+        current screen mode, in CPU-linear byte units, independent of the
+        display base register R#2; _vram_byte_addr maps the result to
+        planar VRAM in GRAPHIC 6 and GRAPHIC 7.
         """
         r0 = self.regs[0]
         m3 = (r0 >> 1) & 1
@@ -1349,18 +1705,32 @@ class V9938:
             return 128, 4, 2
         return 128, 2, 4   # GRAPHIC 4 (SCREEN 5): 256 wide, 4 bpp (default)
 
+    def _cpu_vram_read(self) -> int:
+        """The VRAM byte at the CPU address pointer (planar in GRAPHIC 6/7)."""
+        if is_planar(self.regs[0]):
+            return self.vram[planar_addr(self._addr)]
+        return self.vram[self._addr]
+
     def _vram_byte_addr(self, x: int, y: int) -> int:
-        """Linear VRAM byte address for command-engine pixel (x, y).
+        """Physical VRAM byte address for command-engine pixel (x, y).
 
         The X byte offset wraps within its own row so a blit that runs past the
         right edge stays on its row instead of spilling into the next row.
-        In-bounds pixels (x < screen width) are unaffected.
+        In-bounds pixels (x < screen width) are unaffected. GRAPHIC 6 and
+        GRAPHIC 7 map the linear address to the planar one (is_planar).
         """
-        return (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
+        addr = (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
+        if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+            return (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+        return addr
 
     def _vram_byte_addr_col(self, col: int, y: int) -> int:
-        """Linear VRAM address of byte column `col` on row y (byte-unit commands)."""
-        return (y * self._cmd_bpl + col % self._cmd_bpl) & 0x1FFFF
+        """Physical VRAM address of byte column `col` on row y (byte-unit
+        commands), planar in GRAPHIC 6 and GRAPHIC 7."""
+        addr = (y * self._cmd_bpl + col % self._cmd_bpl) & 0x1FFFF
+        if (self.regs[0] & 0x0A) == 0x0A:  # is_planar, inline on the hot path
+            return (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+        return addr
 
     def _vram_pixel_read(self, x: int, y: int) -> int:
         """Return the pixel value at (x, y) for the current screen mode."""
@@ -1383,15 +1753,26 @@ class V9938:
         result = _apply_log(src, dst, log & 0x7, mask) & mask
         self.vram[addr] = (existing & ~(mask << shift) & 0xFF) | (result << shift)
 
-    def _cmd_cycles(self, units: int, ny: int, cost16: tuple[int, int, int]) -> int:
-        """CE duration of a block command, in T-states: units × ny elements at
-        the current line kind's cost (cost16 is in 1/16 T-state).
+    def _cmd_cycles(self, units: int, ny: int, cost_set: int) -> int:
+        """CE duration of a timed block command (_cmd_code), in T-states:
+        ny lines × (units × U + L) // 16 at the current line kind, (U, L)
+        from the cost table of cost_set (in 1/16 T-state).
 
-        units is bytes per line for HMMV/HMMM/YMMM and dots per line for
-        LMMV/LMMM. begin_scanline rescales the result when the line kind
-        changes.
+        units is per line: bytes for HMMV/HMMM/YMMM and dots for LMMV/LMMM
+        in GRAPHIC 4-7, NX dots outside them. Both are kept for the
+        rescale in begin_scanline, so a mode change does not change them.
         """
-        return units * ny * cost16[self._line_kind] // 16
+        self._cmd_line_units = units
+        self._cmd_cost_set = cost_set
+        unit16, line16 = _cost16_of(self._cmd_code, cost_set)[self._line_kind]
+        return ny * (units * unit16 + line16) // 16
+
+    def _non_bitmap_cycles(self, units: int, lines: int) -> int:
+        """CE duration of a timed block command outside GRAPHIC 4-7: units
+        NX dots per line (clipped as in GRAPHIC 7), with the character or
+        text costs of the mode at dispatch (real HB-F1XD CMDTIME4-6)."""
+        return self._cmd_cycles(
+            units, lines, _non_bitmap_cost_set(self.regs[1]))
 
     def _cmd_reg10(self, lo: int) -> int:
         """A coordinate register pair (R#32-R#43) as a 10-bit value."""
@@ -1453,8 +1834,10 @@ class V9938:
         # any stale HMMC/LMMC code, otherwise a later R#44 write is misrouted
         # into the transfer path and corrupts the just-drawn region.
         self._cmd_code = cmd
+        self._drop_hmmv_follow()
 
         self._cmd_bpl, self._cmd_ppb, self._cmd_bpp = self._cmd_geometry()
+        self._cmd_non_bitmap = not _is_command_mode(self.regs[0])
         regs = self.cmd_regs
         arg = regs[13]
         dix = bool(arg & _ARG_DIX)
@@ -1487,14 +1870,20 @@ class V9938:
         self._status2 &= ~_S2_CE  # completion leaves TR alone (openMSX commandDone)
 
         # Commands are only defined in the bitmap modes (Handbook Sec. 6.2).
-        # Anywhere else a real HB-F1XD still writes one byte or dot per line
-        # for some commands (_dispatch_non_bitmap). Codes 1-3 are reserved
+        # Anywhere else every command still acts on a real HB-F1XD, one byte
+        # or dot per line (_dispatch_non_bitmap). Codes 1-3 are reserved
         # and behave as STOP, as does STOP itself.
         if cmd == _CMD_ABRT or cmd < _CMD_POINT:
             self._cmd_code = _CMD_ABRT
             self._cmd_remaining = 0
             return
-        if not _is_command_mode(self.regs[0]):
+        # Every other command loads SX into what S#8/S#9 read, in every mode
+        # and with bit 0 kept for the byte commands; SRCH then overwrites it
+        # with its result. STOP, the reserved codes and an R#32/R#33 write
+        # alone leave it (real SONY HB-F1XD, CMDSCAN8/CMDSCAN9 2026-12-07).
+        self._status8 = ops.sx & 0xFF
+        self._status9 = 0xFE | ((ops.sx >> 8) & 0x01)
+        if self._cmd_non_bitmap:
             self._dispatch_non_bitmap(cmd, ops)
             return
 
@@ -1529,10 +1918,22 @@ class V9938:
 
         A real SONY HB-F1XD (CMDSCAN2-5) writes VRAM for HMMV, PSET, LMMV,
         LMMM, LINE, HMMM and YMMM there, one byte or dot per line at
-        _non_bitmap_line_addr(Y); DX, SX and NX have no effect. POINT, SRCH,
-        LMCM, LMMC and HMMC were not measured and end at once, as in openMSX.
+        _non_bitmap_line_addr(Y); DX, SX and NX do not change which byte is
+        written, but NX (clipped as in GRAPHIC 7) sets the time. POINT, SRCH,
+        LMCM, LMMC and HMMC (CMDSCAN6) run their GRAPHIC 4 paths, which read
+        and write the line byte while _cmd_non_bitmap is set (_cmd_dot_read,
+        _cmd_data_write); HMMC writes one byte per line. openMSX ends every
+        command there at once.
         """
-        if cmd == _CMD_HMMV:
+        if cmd == _CMD_POINT:
+            self._cmd_point(ops)
+        elif cmd == _CMD_SRCH:
+            self._cmd_srch(ops)
+        elif cmd == _CMD_LMCM:
+            self._cmd_lmcm(ops)
+        elif cmd in (_CMD_LMMC, _CMD_HMMC):
+            self._cmd_cpu_feed(cmd, ops)
+        elif cmd == _CMD_HMMV:
             self._cmd_hmmv_non_bitmap(ops)
         elif cmd == _CMD_PSET:
             if not ops.dst_ext:
@@ -1544,12 +1945,19 @@ class V9938:
         elif cmd == _CMD_LINE:
             self._set_cmd_reg10(_REG_DY, self._draw_line(ops, non_bitmap=True))
         elif cmd == _CMD_HMMM:
-            self._cmd_byte_copy_non_bitmap(ops, _HMMM_COST16)
+            self._cmd_byte_copy_non_bitmap(
+                ops, _clip_nx_dot_pair(ops.sx, ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS))
         elif cmd == _CMD_YMMM:
-            self._cmd_byte_copy_non_bitmap(ops, _YMMM_COST16)
-        else:
-            self._cmd_code = _CMD_ABRT
-            self._cmd_remaining = 0
+            self._cmd_byte_copy_non_bitmap(
+                ops, _clip_nx_dot(ops.dx, 0, ops.dix, _NON_BITMAP_DOTS))
+
+    def _cmd_dot_read(self, x: int, y: int) -> int:
+        """The source dot of POINT, SRCH and LMCM at (x, y). Outside GRAPHIC
+        4-7 it is bits 7-6 of line y's byte for every x (real HB-F1XD
+        CMDSCAN6: 0xA5 reads 2, 0x5A reads 1)."""
+        if self._cmd_non_bitmap:
+            return (self.vram[_non_bitmap_line_addr(y)] >> 6) & 0x03
+        return self._vram_pixel_read(x, y)
 
     def _non_bitmap_dot_write(self, y: int, colour: int, log: int) -> None:
         """Write one dot of line y outside GRAPHIC 4-7.
@@ -1579,7 +1987,8 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMV_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
         """LMMM outside GRAPHIC 4-7: the SY line's dot to the DY line's dot,
@@ -1595,12 +2004,13 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _LMMM_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot_pair(ops.sx, ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_byte_copy_non_bitmap(self, ops: _CmdOperands,
-                                  cost16: tuple[int, int, int]) -> None:
+                                  units: int) -> None:
         """HMMM and YMMM outside GRAPHIC 4-7: the SY line's byte to the DY
-        line's byte, one per line."""
+        line's byte, one per line, timed for `units` dots per line."""
         sy = ops.sy
         dy = ops.dy
         ys = ops.ys
@@ -1612,7 +2022,7 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, cost16)
+        self._cmd_remaining = self._non_bitmap_cycles(units, lines)
 
     def _cmd_point(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1625,7 +2035,7 @@ class V9938:
         # low bits are not stable (SCREEN 5, 2026-10-07: 0x00, 0x0F, 0x0D),
         # so this fixed value matches one of the POINT results.
         # openMSX gives an unmasked 0xFF.
-        self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(sx, sy)) & px_mask
+        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(sx, sy)) & px_mask
 
     def _cmd_pset(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1648,15 +2058,20 @@ class V9938:
         px_mask = ops.px_mask
         stop_on_ne = bool(arg & _ARG_EQ)
         clr_px = clr & px_mask
+        # The dot at X is tested before the edge, so an SX of 256-511 in a
+        # 256-dot mode tests the origin dot once (the dot read wraps X to
+        # the line), then steps out: real HB-F1XD SRCHX, as openMSX.
         x = sx
         found = False
-        while 0 <= x < sw:
-            pix = 0xFF if src_ext else self._vram_pixel_read(x, sy)
+        while True:
+            pix = 0xFF if src_ext else self._cmd_dot_read(x, sy)
             hit = (pix != clr_px) if stop_on_ne else (pix == clr_px)
             if hit:
                 found = True
                 break
             x += xs
+            if x < 0 or x >= sw:
+                break
         # Result X coordinate goes to S#8/S#9; S#9 upper bits read as 1.
         # Hardware exposes the scan counter whether or not the colour was
         # found. BD is only ever SET here: a search that runs into the
@@ -1718,7 +2133,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMV_COST16)
+        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_lmmm(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1749,7 +2164,7 @@ class V9938:
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _LMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(actual_nx, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_hmmv(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1768,15 +2183,213 @@ class V9938:
         byte_cols = _clip_nx_byte(dx, nx, dix, self._cmd_ppb, self._cmd_bpl)
         actual_ny = _clip_ny(dy, ny, diy)
         start_col = dx // self._cmd_ppb
+        if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and byte_cols and actual_ny:
+            self._start_hmmv_follow(start_col, xs, byte_cols, dy, ys, actual_ny, clr)
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                yy = dy + row * ys
+                row_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    self.vram[self._vram_byte_addr_col(start_col + c * xs, yy)] = clr
+                    addr = (row_base + (start_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        addr = (addr >> 1) | ((addr & 1) << 16)
+                    vram[addr] = clr
         self._write_back_lines(actual_ny, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMV_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
+
+    # ------------------------------------------------------------------
+    # HMMV across a mode switch
+    # ------------------------------------------------------------------
+
+    def _start_hmmv_follow(
+        self, col: int, xs: int, cols: int, dy: int, ys: int, rows: int, clr: int
+    ) -> None:
+        """Copy the VRAM an HMMV dispatched in GRAPHIC 4 or 5 can touch, as
+        whole line pairs (the pair rule reaches the partner line), before it
+        is filled; the HMMV then follows R#0 and R#1 (_hmmv_follow_mode)."""
+        follow = self._hmmv
+        follow.col = col
+        follow.xs = xs
+        follow.cols = cols
+        follow.dy = dy
+        follow.ys = ys
+        follow.rows = rows
+        follow.clr = clr
+        base, end = _hmmv_copy_span(dy, ys, rows)  # at most 1024 lines: 128 KB
+        size = end - base
+        self._hmmv_copy[0:size] = memoryview(self.vram)[base:end]
+        self._hmmv_copy_len = size
+        self._hmmv_base = base
+        self._hmmv_seg_start = [0]  # bitmap from the first byte
+        self._hmmv_seg_rule = [_SEG_BITMAP]
+        self._hmmv_seg_low = [0]
+        self._hmmv_active = True
+
+    def _drop_hmmv_follow(self) -> None:
+        if not self._hmmv_active:
+            return
+        self._hmmv_active = False
+        self._hmmv = _HmmvFollow()
+        self._hmmv_copy_len = 0
+        self._hmmv_base = 0
+        self._hmmv_seg_start = []
+        self._hmmv_seg_rule = []
+        self._hmmv_seg_low = []
+        self._cmd_slow_num = 1
+        self._cmd_slow_den = 1
+
+    def _snapshot_hmmv_follow(self) -> V9938HmmvFollowState:
+        follow = self._hmmv
+        return {
+            "active": self._hmmv_active,
+            "col": follow.col, "xs": follow.xs, "cols": follow.cols,
+            "dy": follow.dy, "ys": follow.ys, "rows": follow.rows, "clr": follow.clr,
+            "base": self._hmmv_base,
+            "copy": self._hmmv_copy[0:self._hmmv_copy_len],  # a slice is a copy
+            "seg_start": list(self._hmmv_seg_start),
+            "seg_rule": list(self._hmmv_seg_rule),
+            "seg_low": list(self._hmmv_seg_low),
+            "slow_num": self._cmd_slow_num,
+            "slow_den": self._cmd_slow_den,
+        }
+
+    def _restore_hmmv_follow(self, saved: V9938HmmvFollowState) -> None:
+        self._hmmv_active = saved["active"]
+        self._hmmv = _HmmvFollow(
+            saved["col"], saved["xs"], saved["cols"], saved["dy"], saved["ys"],
+            saved["rows"], saved["clr"],
+        )
+        copy = saved["copy"]
+        self._hmmv_copy[0:len(copy)] = copy
+        self._hmmv_copy_len = len(copy)
+        self._hmmv_base = saved["base"]
+        self._hmmv_seg_start = list(saved["seg_start"])
+        self._hmmv_seg_rule = list(saved["seg_rule"])
+        self._hmmv_seg_low = list(saved["seg_low"])
+        self._cmd_slow_num = saved["slow_num"]
+        self._cmd_slow_den = saved["slow_den"]
+
+    def _hmmv_follow_mode(self) -> None:
+        """Apply an R#0 or R#1 write to the followed HMMV: a move between the
+        bitmap and the other modes starts a new segment at the byte reached,
+        and a new speed rescales the time left."""
+        bitmap = _is_command_mode(self.regs[0])
+        if bitmap:
+            num, den = 1, 1
+        elif _is_text_speed(self.regs[1]):
+            num, den = _FOLLOW_SLOW_TEXT
+        else:
+            num, den = _FOLLOW_SLOW
+        last = len(self._hmmv_seg_rule) - 1
+        if bitmap != (self._hmmv_seg_rule[last] == _SEG_BITMAP):
+            done = self._hmmv_bytes_done()
+            if bitmap:
+                self._add_hmmv_seg(done, _SEG_BITMAP, 0)
+            else:
+                self._add_hmmv_seg(done, _SEG_LINE_PAIR, self._hmmv_last_low_byte(done))
+            self._rebuild_hmmv()
+        old_num = self._cmd_slow_num
+        old_den = self._cmd_slow_den
+        if num * old_den != old_num * den:
+            if self._cmd_remaining > 0:
+                # Rounded up, as the line-kind rescale (CE must still clear).
+                # PORT-NOTE: the product needs 64 bits.
+                self._cmd_remaining = (
+                    self._cmd_remaining * num * old_den + den * old_num - 1
+                ) // (den * old_num)
+            self._cmd_slow_num = num
+            self._cmd_slow_den = den
+
+    def _add_hmmv_seg(self, done: int, rule: int, low: int) -> None:
+        """Start a segment at byte `done`, keeping the starts strictly rising:
+        segments from `done` on are dropped (the rounded-up rescales can move
+        `done` back by a byte), and the new one merges into the one before
+        when it has the same rule and L."""
+        starts = self._hmmv_seg_start
+        rules = self._hmmv_seg_rule
+        lows = self._hmmv_seg_low
+        last = len(starts) - 1
+        while last >= 0 and starts[last] >= done:
+            starts.pop()
+            rules.pop()
+            lows.pop()
+            last -= 1
+        if last >= 0 and rules[last] == rule and lows[last] == low:
+            return
+        starts.append(done)
+        rules.append(rule)
+        lows.append(low)
+
+    def _hmmv_bytes_done(self) -> int:
+        """The bytes the followed HMMV has reached, from its time left."""
+        cols = self._hmmv.cols
+        total = cols * self._hmmv.rows
+        if self._cmd_remaining <= 0:
+            return total
+        # A line of `cols` bytes costs (cols x U + L) x num / (16 x den);
+        # its line cost L is spread evenly over the line's bytes.
+        # PORT-NOTE: the products need 64 bits.
+        unit16, line16 = _HMMV_COST16[self._line_kind]
+        line_cost = (cols * unit16 + line16) * self._cmd_slow_num
+        left = (
+            self._cmd_remaining * 16 * self._cmd_slow_den * cols + line_cost - 1
+        ) // line_cost
+        if left >= total:
+            return 0
+        return total - left
+
+    def _hmmv_bitmap_addr(self, index: int) -> int:
+        """The GRAPHIC 4/5 address of the followed HMMV's byte `index`."""
+        follow = self._hmmv
+        row = index // follow.cols
+        col = follow.col + (index % follow.cols) * follow.xs
+        y = follow.dy + row * follow.ys
+        return (y * _FOLLOW_LINE_BYTES + col % _FOLLOW_LINE_BYTES) & 0x1FFFF
+
+    def _hmmv_last_low_byte(self, done: int) -> int:
+        """L for a line-pair segment starting at byte `done`: the low address
+        byte of the last byte written, or 0xFF when none was (not measured)."""
+        if done == 0:
+            return 0xFF
+        starts = self._hmmv_seg_start
+        i = len(starts) - 1
+        while i > 0 and starts[i] >= done:  # the segment holding byte done - 1
+            i -= 1
+        if self._hmmv_seg_rule[i] == _SEG_BITMAP:
+            return self._hmmv_bitmap_addr(done - 1) & 0xFF
+        return self._hmmv_seg_low[i]
+
+    def _rebuild_hmmv(self) -> None:
+        """Restore the followed HMMV's VRAM from the dispatch copy, then write
+        each segment's bytes by its rule."""
+        follow = self._hmmv
+        cols = follow.cols
+        total = cols * follow.rows
+        clr = follow.clr
+        base = self._hmmv_base
+        size = self._hmmv_copy_len
+        self.vram[base:base + size] = memoryview(self._hmmv_copy)[0:size]
+        starts = self._hmmv_seg_start
+        count = len(starts)
+        for k in range(count):
+            start = starts[k]
+            end = starts[k + 1] if k + 1 < count else total
+            if start >= end:
+                continue
+            if self._hmmv_seg_rule[k] == _SEG_BITMAP:
+                for index in range(start, end):
+                    self.vram[self._hmmv_bitmap_addr(index)] = clr
+            else:
+                low = self._hmmv_seg_low[k]
+                for row in range(start // cols, (end - 1) // cols + 1):
+                    y = follow.dy + row * follow.ys
+                    self.vram[(((y >> 1) << 8) | low) & 0x1FFFF] = clr
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
         """HMMV outside GRAPHIC 4-7: one CLR byte per line at
@@ -1791,7 +2404,8 @@ class V9938:
         self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(1, lines, _HMMV_COST16)
+        self._cmd_remaining = self._non_bitmap_cycles(
+            _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
 
     def _cmd_hmmm(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -1811,17 +2425,29 @@ class V9938:
         src_col = sx // self._cmd_ppb
         dst_col = dx // self._cmd_ppb
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                syy = sy + row * ys
-                dyy = dy + row * ys
+                src_base = (sy + row * ys) * bpl
+                dst_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    src = self._vram_byte_addr_col(src_col + c * xs, syy)
-                    dst = self._vram_byte_addr_col(dst_col + c * xs, dyy)
-                    self.vram[dst] = 0xFF if src_ext else self.vram[src]
+                    dst = (dst_base + (dst_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        dst = (dst >> 1) | ((dst & 1) << 16)
+                    if src_ext:
+                        vram[dst] = 0xFF
+                        continue
+                    src = (src_base + (src_col + c * xs) % bpl) & 0x1FFFF
+                    if planar:
+                        src = (src >> 1) | ((src & 1) << 16)
+                    vram[dst] = vram[src]
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _HMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_ymmm(self, ops: _CmdOperands) -> None:
         sy = ops.sy
@@ -1840,17 +2466,26 @@ class V9938:
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
         start_col = dx // self._cmd_ppb
         if not dst_ext:
+            # _vram_byte_addr_col inlined (hot path): R#0 cannot change
+            # while this loop runs, so the planar test is made once.
+            vram = self.vram
+            bpl = self._cmd_bpl
+            planar = is_planar(self.regs[0])
             for row in range(actual_ny):
-                syy = sy + row * ys
-                dyy = dy + row * ys
+                src_base = (sy + row * ys) * bpl
+                dst_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
-                    col = start_col + c * xs
-                    self.vram[self._vram_byte_addr_col(col, dyy)] = \
-                        self.vram[self._vram_byte_addr_col(col, syy)]
+                    col = (start_col + c * xs) % bpl
+                    src = (src_base + col) & 0x1FFFF
+                    dst = (dst_base + col) & 0x1FFFF
+                    if planar:
+                        src = (src >> 1) | ((src & 1) << 16)
+                        dst = (dst >> 1) | ((dst & 1) << 16)
+                    vram[dst] = vram[src]
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _YMMM_COST16)
+        self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     def _cmd_cpu_feed(self, cmd: int, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -1869,7 +2504,9 @@ class V9938:
         self._cmd_active = True
         self._cmd_dx = dx
         self._cmd_dy = dy
-        if cmd == _CMD_HMMC:
+        if cmd == _CMD_HMMC and self._cmd_non_bitmap:
+            self._cmd_nx = self._cmd_ppb  # one byte per line, NX has no effect
+        elif cmd == _CMD_HMMC:
             self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                          self._cmd_bpl) * self._cmd_ppb
         else:
@@ -1972,12 +2609,20 @@ class V9938:
         if self._cmd_code == _CMD_LMMC:
             # LMMC: CPU sends one byte per pixel; color in lower bpp bits.
             mask = (1 << self._cmd_bpp) - 1
-            if not dst_ext:
+            if dst_ext:
+                pass
+            elif self._cmd_non_bitmap:
+                self._non_bitmap_dot_write(py, value, self._cmd_log)
+            else:
                 self._vram_pixel_write(px, py, value & mask, self._cmd_log)
             self._cmd_x += 1
         else:
             # HMMC: high-speed byte copy, no logical operation; one byte = ppb pixels.
-            if not dst_ext:
+            if dst_ext:
+                pass
+            elif self._cmd_non_bitmap:
+                self.vram[_non_bitmap_line_addr(py)] = value
+            else:
                 self.vram[self._vram_byte_addr(px, py)] = value
             self._cmd_x += self._cmd_ppb
         if self._cmd_x >= self._cmd_nx:
@@ -1995,7 +2640,9 @@ class V9938:
             nx = self._cmd_reg10(_REG_NX)
             dix = self._cmd_xstep < 0
             self._cmd_dx = dx
-            if self._cmd_code == _CMD_HMMC:
+            if self._cmd_code == _CMD_HMMC and self._cmd_non_bitmap:
+                self._cmd_nx = self._cmd_ppb
+            elif self._cmd_code == _CMD_HMMC:
                 self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                              self._cmd_bpl) * self._cmd_ppb
             else:
@@ -2029,7 +2676,7 @@ class V9938:
         y = self._cmd_reg10(_REG_SY)
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
-        self.cmd_regs[12] = (0xFF if src_ext else self._vram_pixel_read(x, y)) & dot_mask
+        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(x, y)) & dot_mask
         self._cmd_x += 1
         if self._cmd_x < self._cmd_nx:
             return
@@ -2052,3 +2699,4 @@ class V9938:
         self._cmd_active = False
         self._cmd_code = _CMD_ABRT
         self._status2 &= ~_S2_CE
+        self._drop_hmmv_follow()

@@ -32,6 +32,7 @@ from msx.machine_spec import (
     MapperPortForm,
     PpiControlRead,
     PrinterPortForm,
+    PsgKeyboardLayout,
     PsgPin67Read,
     PsgReadBack,
     RomEntry,
@@ -60,7 +61,9 @@ _T = TypeVar("_T")
 # Version 6: machine.psg_read_back added.
 # Version 7: machine.rtc_read_back added.
 # Version 8: machine.psg_pin67_read added.
-MACHINE_CONFIG_FORMAT_VERSION: int = 8
+# Version 9: machine.psg_keyboard_layout and machine.s1985_switched_io added
+#   (one version per release: both go out together).
+MACHINE_CONFIG_FORMAT_VERSION: int = 9
 # The oldest version the parser accepts (machine-loader "build_machine checks
 # the document and its ROM images"). A key that a later version adds has a
 # default for an older document: version 1 has no printer_port, so its form
@@ -69,8 +72,10 @@ MACHINE_CONFIG_FORMAT_VERSION: int = 8
 # sub-slot (Memory's legacy slot-3 dispatch), versions 1 to 4 have no
 # mapper_io, so its form is plain, versions 1 to 5 have no
 # psg_read_back, so its form is ym2149, versions 1 to 6 have no
-# rtc_read_back, so its form is plain, and versions 1 to 7 have no
-# psg_pin67_read, so its form is plain.
+# rtc_read_back, so its form is plain, versions 1 to 7 have no
+# psg_pin67_read, so its form is plain, and versions 1 to 8 have no
+# psg_keyboard_layout, so the layout is jis, and no s1985_switched_io, so
+# the machine has none.
 MACHINE_CONFIG_MIN_FORMAT_VERSION: int = 1
 
 _SHA1_HEX_LEN = 40
@@ -256,9 +261,11 @@ def _machine_object(
         "mapper_io": spec.mapper_io.value,
         "psg_read_back": spec.psg_read_back.value,
         "psg_pin67_read": spec.psg_pin67_read.value,
+        "psg_keyboard_layout": spec.psg_keyboard_layout.value,
         "rtc_read_back": spec.rtc_read_back.value,
         "has_v9938": spec.has_v9938,
         "has_rtc": spec.has_rtc,
+        "s1985_switched_io": spec.has_s1985_switched_io,
         "main_rom": main_ref,
         "logo_rom": logo,
         "slot0_ram": slot0_ram,
@@ -326,7 +333,7 @@ _TOP_KEYS = frozenset({"format_version", "machine", "cartridges", "extensions"})
 _MACHINE_KEYS = frozenset({
     "id", "name", "generation", "video_standard", "m1_wait_states", "keyboard_layout",
     "ppi_control_read", "printer_port", "cassette_port", "mapper_io", "psg_read_back",
-    "rtc_read_back", "psg_pin67_read",
+    "rtc_read_back", "psg_pin67_read", "psg_keyboard_layout", "s1985_switched_io",
     "has_v9938", "has_rtc", "main_rom",
     "logo_rom",
     "slot0_ram", "ram_size_kb", "sub_rom", "sub_rom_subslot", "has_ram_mapper",
@@ -343,6 +350,8 @@ _KEY_SINCE_VERSION: tuple[tuple[str, int], ...] = (
     ("psg_read_back", 6),
     ("rtc_read_back", 7),
     ("psg_pin67_read", 8),
+    ("psg_keyboard_layout", 9),
+    ("s1985_switched_io", 9),
 )
 _ROM_KEYS = frozenset({"name", "size", "sha1", "pages"})
 _SLOT0_RAM_KEYS = frozenset({"size_kb", "page"})
@@ -493,6 +502,21 @@ def _psg_pin67_read(obj: dict[str, object], label: str) -> PsgPin67Read:
     )
 
 
+def _s1985_switched_io(obj: dict[str, object], label: str) -> bool:
+    if "s1985_switched_io" not in obj:  # format version 1 to 8
+        return False
+    return check_bool(obj["s1985_switched_io"], f"{label}.s1985_switched_io")
+
+
+def _psg_keyboard_layout(obj: dict[str, object], label: str) -> PsgKeyboardLayout:
+    if "psg_keyboard_layout" not in obj:  # format version 1 to 8
+        return PsgKeyboardLayout.JIS
+    return _enum(
+        obj["psg_keyboard_layout"], f"{label}.psg_keyboard_layout", PsgKeyboardLayout,
+        [layout.value for layout in PsgKeyboardLayout],
+    )
+
+
 def _ram_mapper_subslot(obj: dict[str, object], label: str) -> int | None:
     if "ram_mapper_subslot" not in obj:  # format version 1 to 3
         return None
@@ -581,7 +605,9 @@ def _parse_machine(value: object, roms: dict[str, RomRef], version: int) -> Mach
         mapper_io=_mapper_io(obj, label),
         psg_read_back=_psg_read_back(obj, label),
         psg_pin67_read=_psg_pin67_read(obj, label),
+        psg_keyboard_layout=_psg_keyboard_layout(obj, label),
         rtc_read_back=_rtc_read_back(obj, label),
+        has_s1985_switched_io=_s1985_switched_io(obj, label),
         ram_mapper_size_kb=mapper_kb,
         machine_id=check_str(obj["id"], f"{label}.id"),
         device_io_ports=io_ports,

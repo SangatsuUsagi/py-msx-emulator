@@ -1,6 +1,6 @@
 """Tests for the SDL2 frontend's real-time frame-pacing target selection.
 
-Covers openspec/specs/app-sdl2-video/spec.md's "Frame pacing follows the
+Covers the app-sdl2-video spec's "Frame pacing follows the
 machine's video standard" requirement.
 """
 from pathlib import Path

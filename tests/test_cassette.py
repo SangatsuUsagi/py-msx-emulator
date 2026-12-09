@@ -243,7 +243,7 @@ def test_a_mode_set_word_clears_bit_4_and_starts_the_motor() -> None:
 
 
 def test_a_mode_set_word_with_the_upper_half_as_input_keeps_the_motor() -> None:
-    # Real HB-10, extras/HB-10/PPIMODE.BAS part B steps 2 and 3: no relay click.
+    # Real HB-10, PPIMODE.BAS part B steps 2 and 3: no relay click.
     machine = _machine()
     ppi, deck = machine.ppi, machine.cassette
     assert ppi is not None and deck is not None
@@ -352,6 +352,23 @@ def test_the_position_survives_a_reset() -> None:
     deck.seek(1_000_000)
     assert machine.reset() == STATUS_OK
     assert deck.mounted and deck.position() == 1_000_000
+
+
+def test_a_reset_stops_the_motor() -> None:
+    # io-cassette "A reset stops the motor" (real HB-F1XD, 2026-12-06).
+    machine = _machine()
+    ppi, deck = machine.ppi, machine.cassette
+    assert ppi is not None and deck is not None
+    deck.mount(_edges([3_000_000]))
+    ppi.write_port(0xAB, 0x82)
+    ppi.write_port(0xAA, 0x40)
+    assert deck.motor
+    deck.clock.cycle += 50_000
+    assert machine.reset() == STATUS_OK
+    at_reset = deck.position()
+    assert not deck.motor and deck.mounted and at_reset > 0
+    deck.clock.cycle += 100_000
+    assert deck.position() == at_reset
 
 
 # --- The tape state is saved / A load checks the tape identity ---

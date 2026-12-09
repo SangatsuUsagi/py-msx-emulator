@@ -4,7 +4,7 @@ shared first-byte latch.
 Covers openspec machine-state "MSX2 snapshot carries V9938 state as one
 validated object" at the VDP level (parse_v9938_state validates the whole
 object; load_state rejects a bad one before restoring anything), and
-allium/v9938.allium's first_byte / control_byte_pending /
+v9938.allium's first_byte / control_byte_pending /
 palette_byte_pending model behind the read-only `latch` accessor.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import pytest
 
 from host.state_files import save_state
 from msx.boundary import RgbFrame
+from msx.canonical_json import to_jsonable
 from msx.snapshot_schema import SchemaError
 from msx.state import StateLoadError
 from msx.vdp.v9938 import V9938, parse_v9938_state
@@ -58,9 +59,11 @@ def _busy_vdp() -> V9938:
     vdp._cmd_ppb = 2
     vdp._cmd_bpp = 4
     vdp._tr_delay = 7
+    vdp._cmd_line_units = 16
+    vdp._cmd_cost_set = 2
     vdp.blink_state = True
     vdp.blink_count = 17
-    vdp._f_before_vblank = True
+    vdp._sprite_check_line = 57
     vdp._scan_pending = True
     vdp._scan_x = 118
     vdp._scan_y = 29
@@ -75,7 +78,8 @@ def test_snapshot_restore_round_trips_every_field_into_a_fresh_vdp() -> None:
     state = _busy_vdp().snapshot_state()
     fresh = V9938()
 
-    fresh.restore_state(parse_v9938_state(json.loads(json.dumps(state))))  # as on disk
+    on_disk = json.loads(json.dumps(to_jsonable(state)))
+    fresh.restore_state(parse_v9938_state(on_disk))
 
     assert fresh.snapshot_state() == state
 
@@ -104,7 +108,9 @@ def _corrupt(state: dict, path: tuple[str, ...], value: object) -> dict:
 @pytest.mark.parametrize(
     ("path", "value"),
     [
-        (("cmd_engine", "tr_delay"), "x"),       # last engine field, wrong type
+        (("cmd_engine", "cost_set"), "x"),       # last engine field, wrong type
+        (("cmd_engine", "cost_set"), 3),         # bitmap, character or text
+        (("cmd_engine", "line_units"), 513),     # units per line <= 512
         (("cmd_engine", "bpp"), 0),              # below range
         (("cmd_engine", "ystep"), 2),            # above range
         (("cmd_engine", "active"), 1),           # int where a bool is expected
@@ -149,7 +155,7 @@ def test_parse_rejects_a_non_object(value) -> None:
 
 def test_parse_accepts_the_snapshot_of_a_busy_vdp() -> None:
     state = _busy_vdp().snapshot_state()
-    assert parse_v9938_state(json.loads(json.dumps(state))) == state
+    assert parse_v9938_state(json.loads(json.dumps(to_jsonable(state)))) == state
 
 
 def test_restore_state_leaves_the_irq_level_to_the_caller() -> None:

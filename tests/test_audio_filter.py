@@ -18,7 +18,7 @@ def _peak(buf: bytes) -> int:
     return max(abs(v) for v in struct.unpack("<%dh" % (len(buf) // 2), buf))
 
 
-# --- allium/frontend.allium: config.mixer_filter_cutoff_hz -----------------
+# --- frontend.allium: config.mixer_filter_cutoff_hz -----------------
 
 def test_default_cutoff_and_q_match_declared_config() -> None:
     assert _DEFAULT_CUTOFF_HZ == 8000.0

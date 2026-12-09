@@ -1,6 +1,6 @@
 """Tests for the TC8566AF FDC connection-style interface (Panasonic FS-A1F).
 
-Tests for the Scenarios of openspec/specs/fdc-interface/spec.md's "TC8566AF
+Tests for the Scenarios of the fdc-interface spec's "TC8566AF
 connection style register decode" Requirement.
 """
 from __future__ import annotations

@@ -700,8 +700,7 @@ class Ascii16Mapper(_WindowedRomMapperMixin, BankTracingMapper):
         # it, so neither routes those pages through a bank register).
         # Real-hardware verification is
         # limited to this openMSX-source agreement -- no ASCII16-specific
-        # cartridge dump or real-machine trace has confirmed it directly;
-        # see allium/ascii_mappers.allium's Open Questions.
+        # cartridge dump or real-machine trace has confirmed it directly.
         return 0xFF
 
     def write(self, addr: int, value: int) -> None:

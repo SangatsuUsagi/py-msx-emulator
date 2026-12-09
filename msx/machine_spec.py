@@ -47,6 +47,13 @@ class PsgPin67Read(str, Enum):
     GATED = "gated"  # each input ANDed with its own R15 output bit
 
 
+class PsgKeyboardLayout(str, Enum):
+    """What a PSG register 14 read gives on bit 6, the keyboard layout line."""
+
+    JIS = "jis"  # bit 6 = 1
+    FIFTY_ON = "50on"  # bit 6 = 0
+
+
 class RtcReadBack(str, Enum):
     """What the RTC ports read (msx/rtc.py read values)."""
 
@@ -156,9 +163,18 @@ class MachineSpec:
     # the psg_ay8910 device's pin67_read option.
     psg_pin67_read: PsgPin67Read = PsgPin67Read.PLAIN
 
+    # What a PSG register 14 read gives on bit 6, resolved from the
+    # psg_ay8910 device's keyboard_layout option.
+    psg_keyboard_layout: PsgKeyboardLayout = PsgKeyboardLayout.JIS
+
     # What the RTC ports read, resolved from the rtc_rp5c01 device's
     # read_back option.
     rtc_read_back: RtcReadBack = RtcReadBack.PLAIN
+
+    # Whether the machine has the S1985 switched I/O device (ID 0xFE) on
+    # ports 0x40-0x4F (msx/s1985.py), resolved from the s1985_switched_io
+    # device.
+    has_s1985_switched_io: bool = False
 
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves

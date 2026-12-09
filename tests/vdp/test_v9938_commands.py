@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from msx.vdp.v9938 import _HMMV_COST16, _LMMV_COST16, V9938
+from tests.planar_vram import phys
 
 
 def _make_vdp() -> V9938:
@@ -45,7 +46,7 @@ def _dispatch_cmd(vdp: V9938, cmd_code: int, log: int = 0,
                   sx: int = 0, sy: int = 0, clr: int = 0, arg: int = 0) -> None:
     """Set up and dispatch a V9938 command."""
     _write_reg(vdp, 17, 32)  # AII=0 (auto-increment), ptr=R32 (SX low)
-    for val in [sx & 0xFF, 0, sy & 0xFF, (sy >> 8) & 0x03,
+    for val in [sx & 0xFF, (sx >> 8) & 0x01, sy & 0xFF, (sy >> 8) & 0x03,
                 dx & 0xFF, 0, dy & 0xFF, (dy >> 8) & 0x03,
                 nx & 0xFF, 0, ny & 0xFF, 0, clr, arg & 0xFF]:
         vdp.write_port(0x9B, val)
@@ -635,6 +636,52 @@ def test_srch_stop_on_not_equal() -> None:
     assert vdp.read_port(0x99) == 2  # first pixel ≠ 0xA is at x=2
 
 
+# SRCH tests its origin dot before the edge (real HB-F1XD SRCHX.BAS)
+_SRCHX_MODES = ((0x06, 128, 2), (0x0E, 256, 1))  # (R#0, bytes per line, dots per byte)
+
+
+def _srchx_vdp(r0: int, bpl: int, ppb: int) -> V9938:
+    """Line 50 holds colour 7 at X 44 and X 252, every other dot 0."""
+    vdp = _make_vdp()
+    vdp.regs[0] = r0
+    for x in (44, 252):
+        addr = 50 * bpl + x // ppb
+        vdp.vram[phys(r0, addr)] = 0x70 if ppb == 2 else 0x07
+    return vdp
+
+
+def _srch_result(vdp: V9938) -> tuple[int, int, int]:
+    """(BD, S#8, S#9); BD is taken before the S#9 read clears it."""
+    bd = (vdp._status2 >> 4) & 1
+    vdp.regs[15] = 8
+    s8 = vdp.read_port(0x99)
+    vdp.regs[15] = 9
+    return bd, s8, vdp.read_port(0x99)
+
+
+def test_srch_from_sx_300_finds_the_wrapped_origin_dot() -> None:
+    for r0, bpl, ppb in _SRCHX_MODES:
+        for arg in (0x00, 0x04):
+            vdp = _srchx_vdp(r0, bpl, ppb)
+            _dispatch_cmd(vdp, cmd_code=0x6, sx=300, sy=50, clr=7, arg=arg)
+            assert _srch_result(vdp) == (1, 0x2C, 0xFF), (r0, arg)
+
+
+def test_srch_from_sx_300_that_misses_steps_once() -> None:
+    for r0, bpl, ppb in _SRCHX_MODES:
+        for arg, s8 in ((0x00, 0x2D), (0x04, 0x2B)):
+            vdp = _srchx_vdp(r0, bpl, ppb)
+            _dispatch_cmd(vdp, cmd_code=0x6, sx=300, sy=50, clr=9, arg=arg)
+            assert _srch_result(vdp) == (0, s8, 0xFF), (r0, arg)
+
+
+def test_srch_from_inside_the_line_is_unchanged() -> None:
+    for r0, bpl, ppb in _SRCHX_MODES:
+        vdp = _srchx_vdp(r0, bpl, ppb)
+        _dispatch_cmd(vdp, cmd_code=0x6, sx=250, sy=50, clr=7, arg=0)
+        assert _srch_result(vdp) == (1, 0xFC, 0xFE), r0
+
+
 def test_new_command_clears_a_pending_transfer_delay() -> None:
     vdp = _make_vdp()
     _dispatch_cmd(vdp, cmd_code=0xF, dx=0, dy=0, nx=4, ny=4)  # HMMC
@@ -757,8 +804,10 @@ def test_lmmv_ce_duration_is_pixel_unit() -> None:
     hmmv = _make_vdp()
     _dispatch_cmd(hmmv, cmd_code=0xC, dx=0, dy=0, nx=8, ny=2, clr=0x01)
     kind = lmmv._line_kind
-    assert lmmv._cmd_remaining == 8 * 2 * _LMMV_COST16[kind] // 16         # nx*ny dots
-    assert hmmv._cmd_remaining == (8 // 2) * 2 * _HMMV_COST16[kind] // 16  # (nx/ppb)*ny bytes
+    unit16, line16 = _LMMV_COST16[kind]
+    assert lmmv._cmd_remaining == 2 * (8 * unit16 + line16) // 16         # nx dots per line
+    unit16, line16 = _HMMV_COST16[kind]
+    assert hmmv._cmd_remaining == 2 * ((8 // 2) * unit16 + line16) // 16  # nx/ppb bytes per line
 
 
 def test_lmmm_ce_clears_after_full_tick() -> None:
