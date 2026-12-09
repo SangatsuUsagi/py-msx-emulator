@@ -2,7 +2,7 @@
 
 純粋な Python 3.10+ で書いた、機能面で実機に忠実な MSX1/MSX2 エミュレータです。機械可読なコンポーネント仕様に基づいて実装しています。MSX は 1983 年に定められた 8 ビットパソコンの規格で、MSX2（1985 年）はその後継です。
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5377%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5587%20passing-brightgreen)
 
 [English README is here](README.md)
 
@@ -288,7 +288,14 @@ Disk BASIC（ディスク操作の命令を加えた MSX BASIC。本体の DISK 
 
 USB フロッピードライブではこのセクタのバイトを読めないので、イメージのそのセクタには 0 が入っています。そのため、並べたセクタは 512 バイトの 0xE5 として読めます。0xE5 はフォーマット時の埋め値で、エラーだけを確かめるディスクでは、実機のドライブもこの値を返します。
 
-セクタの中身まで確かめるプログラムもあります。その場合は、セクタのバイトをファイルに入れ、1 行に 1 つのセクタ番号とそのファイル名を書きます（例：`14 SECTOR14.bin`）。ファイル名は `.dsk` のあるディレクトリからの相対パスで、空白、`,`、`#` は使えず、数字だけの名前も使えません。セクタのファイルは 512 バイトのものか、`tools/SECDUMP.BAS` が実機の MSX で書く `SECDMP.BIN` です（[tools/README_tools_ja.md](tools/README_tools_ja.md) を参照）。セクタごとに 1 行が必要で、複数のイメージから同じファイルを指せます。`dskdd.py read` は `.bad` ファイルを置き換えるので、これらの行は最後の `read` のあとに書き足してください。うる星やつら 恋のサバイバル・バースディ、やじうまペナントレースで、それぞれの `.bad` ファイルに `SECDUMP.BAS` で読み出したファイルを指定することで、プロテクトのチェックを通ることを確認しています。
+セクタの中身まで確かめるプログラムもあります。その場合は、セクタのバイトをファイルに入れ、1 行に 1 つのセクタ番号とそのファイル名を書きます（例：`14 SECTOR14.bin`）。ファイル名は `.dsk` のあるディレクトリからの相対パスで、空白、`,`、`#` は使えず、数字だけの名前も使えません。セクタのファイルは 512 バイトのものか、`tools/SECDUMP.BAS` が実機の MSX で書く `SECDMP.BIN` です（[tools/README_tools_ja.md](tools/README_tools_ja.md) を参照）。セクタごとに 1 行が必要で、複数のイメージから同じファイルを指せます。`dskdd.py read` は `.bad` ファイルを置き換えるので、これらの行は最後の `read` のあとに書き足してください。例：
+
+```
+# dskdd.py read of /dev/sdb at 2026-12-02 16:05:49: unreadable sectors
+14 SECTOR14.bin
+```
+
+うる星やつら 恋のサバイバル・バースディ、やじうまペナントレースで、それぞれの `.bad` ファイルに `SECDUMP.BAS` で読み出したファイルを指定することで、プロテクトのチェックを通ることを確認しています。
 
 エミュレータが変えるのはマウントしたコピーだけです。イメージを書き戻すとき、`.bad` に並べたセクタのうちプログラムが書き込まなかったものは、`.dsk` ファイルのバイトのまま残ります。
 
@@ -895,7 +902,7 @@ builtin_devices:
 
 ## テストの実行
 
-テストスイートは 5377 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
+テストスイートは 5587 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
 
 テストには `roms/cbios/` の C-BIOS ROM が必要です（[BIOS のセットアップ](QUICK_START_ja.md#bios-のセットアップ)を参照）。ないと一部のテストが失敗します。実機の ROM や `tests/media/` のファイルを使うテストは、ファイルがなければスキップされます。`tests/media/` の各ファイルの入手先は [`tools/README_tools_ja.md`](tools/README_tools_ja.md#golden_statepy) にあります。
 
@@ -1009,7 +1016,7 @@ py-msx-emulator/
 ├── allium/                # Allium の振る舞い仕様。仕様と実装のずれを確かめる（未公開）
 ├── openspec/
 │   └── specs/             # コンポーネントの仕様（未公開）
-├── tests/                 # テストスイート（5377 テスト）
+├── tests/                 # テストスイート（5587 テスト）
 ├── py_emulator.example.yaml # 設定ファイルの記述例（注釈付き）
 ├── QUICK_START_ja.md      # 必要なもの、インストール、BIOS の準備
 ├── CHANGELOG_ja.md        # 更新履歴

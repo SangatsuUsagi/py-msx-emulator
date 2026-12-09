@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications. MSX is an 8-bit home computer standard from 1983, and MSX2 (1985) is its successor.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5377%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5587%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -286,7 +286,14 @@ A read of a listed sector returns its bytes and then ends with a CRC error, on t
 
 A USB floppy drive cannot read the bytes of such a sector, so the image holds zeros there. A listed sector therefore reads as 512 bytes of 0xE5. This is the format filler that a real drive returns on a disk that checks only the error.
 
-Some programs also check the content of the sector. For them, put the sector's bytes in a file and name it after one sector number on its own line, for example `14 SECTOR14.bin`. The name is relative to the directory of the `.dsk`, has no spaces, `,` or `#`, and is not a number. The file holds 512 bytes, or it is the `SECDMP.BIN` that `tools/SECDUMP.BAS` writes on a real MSX (see [tools/README_tools.md](tools/README_tools.md)). Each sector needs its own line, and several images can name the same file. Add these lines after the last `dskdd.py read`, which replaces the file. Urusei Yatsura: Koi no Survival Birthday and Yajiuma Pennant Race are confirmed to get past their protection check when their `.bad` files name the files that `SECDUMP.BAS` read.
+Some programs also check the content of the sector. For them, put the sector's bytes in a file and name it after one sector number on its own line, for example `14 SECTOR14.bin`. The name is relative to the directory of the `.dsk`, has no spaces, `,` or `#`, and is not a number. The file holds 512 bytes, or it is the `SECDMP.BIN` that `tools/SECDUMP.BAS` writes on a real MSX (see [tools/README_tools.md](tools/README_tools.md)). Each sector needs its own line, and several images can name the same file. Add these lines after the last `dskdd.py read`, which replaces the file. For example:
+
+```
+# dskdd.py read of /dev/sdb at 2026-12-02 16:05:49: unreadable sectors
+14 SECTOR14.bin
+```
+
+Urusei Yatsura: Koi no Survival Birthday and Yajiuma Pennant Race are confirmed to get past their protection check when their `.bad` files name the files that `SECDUMP.BAS` read.
 
 The emulator changes only the mounted copy. When it writes the image back, a listed sector that the program did not write keeps the bytes of the `.dsk` file.
 
@@ -890,7 +897,7 @@ You edit the YAML files. They keep the comments that record why each machine has
 
 ## Running tests
 
-The test suite has 5377 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 5587 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -1004,7 +1011,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (5377 tests)
+├── tests/                 # Test suite (5587 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history

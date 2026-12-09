@@ -2,6 +2,33 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.13.0** (2026-12-09): V9938, TMS9918A, PSG, YM2413 and PPI fixes from runs on a real HB-10 and HB-F1XD, the S1985 switched I/O device, and save-state format 28.
+  - V9938 commands, from runs on a real HB-F1XD:
+    - A block command (HMMV, HMMM, YMMM, LMMV, LMMM) keeps CE set for a time made of a cost per byte or dot and a cost per line. Every measured run is now within 5.7% (before: up to about 50%).
+    - Outside GRAPHIC 4-7, POINT, SRCH and LMCM read bits 7-6 of the line byte, LMMC writes each dot as PSET does, and HMMC writes one byte per line. Before, these commands ended at once.
+    - An HMMV started in GRAPHIC 4 or 5 follows a later change of the screen mode.
+    - S#8/S#9 read the SX of the last command.
+    - SRCH tests the dot at SX before the line edge, so a start at X 256-511 works.
+  - V9938 display and status, from runs on a real HB-F1XD:
+    - GRAPHIC 6 and GRAPHIC 7 store VRAM planar: even addresses in the first 64 KB, odd addresses in the second. The debugger, the socket RPC and save states show this physical layout.
+    - The undefined mixes of M1, M2 and M3 show palette colour 15 inside the border, with no sprites.
+    - TEXT 1 takes name address bits 11:10 from R#2 below name index 1024.
+    - 5S is checked line by line, so an S#0 read during the display sees an overflow in the same frame.
+    - S#2 VR sets one line earlier and ends one line before the display.
+    - S#1 FL reads 1 while R#8 LP or MS is set, and LP latches it.
+    - The interrupt request stays active while R#0 IE2 is set.
+  - TMS9918A, from runs on a real HB-10: M2+M3 is multicolour with a pattern set for each third of the screen, M1+M3 is Text 40-col with a pattern set for each third, and M1+M2 draws fixed stripes.
+  - S1985 (`hb_f1xd`, `hb_f1xd_256k`, `fs_a1f`): the switched I/O device at ports 0x40-0x4F, with its 16-byte battery-backed RAM in `saves/sram/s1985_<machine_id>.sram`. The values come from a real HB-F1XD. The FS-A1F is not verified on real hardware.
+  - PSG: register 14 bit 6, the keyboard layout line, reads 0 (50-on layout) on `hb_10` and `hb_10_64k`, and 1 (JIS layout) on the other machines.
+  - YM2413: a rhythm sustain bit written before the rhythm mode is turned on applies to the Hi-Hat and the Tom-tom.
+  - PPI: a reset turns the tape motor off.
+  - Performance: faster VDP command, GRAPHIC 6/7 and S#0 paths offset the planar VRAM cost. Against v2.11.6, the Raspberry Pi 5 nightly benchmark is -2% to -4% with CPython and +1% to +2% with PyPy. The Apple MacBook Pro (M5 Pro) is -1% to -3% with CPython and -3% to -5% with PyPy.
+  - Golden: `msx2-homebrew-card-game` audio and video changed (block command timing). `msx2-disk-breakout` audio changed at frames 800, 1100 and 1400 (S#2 VR timing).
+  - C ABI 1.10: adds `MSX_MEDIA_S1985_RAM` and `MSX_S1985_RAM_SIZE`, and `MSX_MEDIA_COUNT` is 17. ABI 1.9 (the keyboard layout option) changes no declaration.
+  - MachineConfig format 9: adds `machine.psg_keyboard_layout` and `machine.s1985_switched_io`. Formats 1 to 8 still load.
+  - **Breaking:** the save-state format version is 28. It adds the S1985 state, the line-byte rule and the per-line cost of the command engine, the HMMV mode-switch state, and the 5S check line. Save states from v2.12.0 and earlier cannot be loaded.
+  - CI: the nightly benchmark mail compares each result with the previous run.
+  - Docs: the README, the technical implementation guide, the debugger reference, the tools README and the quick start are reviewed. The README benchmark results are for v2.13.0.
 - **v2.12.0** (2026-12-05): Copy-protected disks with data-field CRC errors, and PPI, Sony FDC and V9938 fixes.
   - FDC: an optional `<image>.bad` file beside a `.dsk` lists sectors whose data field fails its CRC. A read of such a sector returns its bytes and then ends with a CRC error, on the WD2793 (status bit 3) and on the TC8566AF (ST1 DE, ST2 DD). A write of the sector clears the error until the next mount. ID-field CRC errors and other protection methods are not emulated.
   - A `.bad` line `N FILE` gives sector N the bytes of a 512-byte file, or of the `SECDMP.BIN` that the new `tools/SECDUMP.BAS` reads on a real HB-F1XD. A listed sector without a file reads as 0xE5, the format filler. When the image is written back, an unchanged listed sector keeps the bytes of the `.dsk` file.
