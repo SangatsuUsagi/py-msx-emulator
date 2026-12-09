@@ -23,7 +23,7 @@ All scripts are plain Python 3.10+. They need no dependencies other than the dep
 
 ## `dskftp.py`
 
-An interactive, ftp-style shell for MSX-DOS (FAT12) `.dsk` disk images. You can browse directories and upload, download, or delete files without a boot of the emulator. The shell supports the standard MSX floppy formats (1DD 360KB/320KB, 2DD 720KB/640KB). This includes images that MSX BASIC `CALL FORMAT` or the `format` command of this tool formatted. The shell supports subdirectories (MSX-DOS2). An MSX-DOS1 image acts as an image that has only a root directory.
+An interactive, ftp-style shell for MSX-DOS (FAT12) `.dsk` disk images. You can browse directories and upload, download, or delete files without starting the emulator. The shell supports the standard MSX floppy formats (1DD 360KB/320KB, 2DD 720KB/640KB) and subdirectories (MSX-DOS2). This includes images that MSX BASIC `CALL FORMAT` or the `format` command of this tool formatted. An MSX-DOS1 image has only the root directory.
 
 The shell writes all changes directly to the image file. There is no separate save step. Transfers are always binary, with no CR/LF conversion.
 
@@ -131,7 +131,7 @@ To load the program:
 2. On the MSX, type `LOAD"CAS:"` (or `RUN"CAS:"` to start the program after it loads).
 3. Play the WAV. The MSX shows `Found:` and the file name when it finds the file.
 
-If the MSX does not find the file or shows an error, try a higher volume, then `--invert`.
+If the MSX does not find the file or shows an error, try a higher volume, then a longer `--gap`, then `--invert`.
 
 | Option        | Meaning                                                                                              |
 | ------------- | ---------------------------------------------------------------------------------------------------- |
@@ -140,7 +140,7 @@ If the MSX does not find the file or shows an error, try a higher volume, then `
 | `--volume V`  | Peak level, more than 0 and at most 1 (default: 0.8)                                                 |
 | `--gap S`     | Seconds of silence before each 256-byte block, so BASIC has time to process the block (default: 1.0) |
 
-The script changes the line ends to CRLF. The output is 48 kHz, 16-bit mono. A WAV from this script, converted with [`wav2cas.py`](#wav2caspy), loads in the emulator. Loading on real hardware has not been tested yet.
+The script changes the line ends to CRLF. The output is 48 kHz, 16-bit mono. A WAV from this script, converted with [`wav2cas.py`](#wav2caspy), loads in the emulator. On a real SONY HB-F1XD, a program loaded with `--gap 2.0`. With the default gap, the same program gave a Device I/O error.
 
 ## `wav2cas.py`
 
@@ -206,7 +206,7 @@ The ROMs and media are not in this repository. Put the media in `tests/media/`, 
 | Path                           | Source                                                                                                                                        | SHA-256                                                            |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `roms/cbios/`                  | [C-BIOS](https://cbios.sourceforge.net/), as for any C-BIOS machine                                                                           | (not checked)                                                      |
-| `roms/hb_10/`, `roms/hb_f1xd/` | Your own Sony HB-10 and HB-F1XD (file names in `config/machines/hb_10.yaml` and `hb_f1xd.yaml`)                                               | (not checked)                                                      |
+| `roms/hb_10/`, `roms/hb_f1xd/` | Your own SONY HB-10 and HB-F1XD (file names in `config/machines/hb_10.yaml` and `hb_f1xd.yaml`)                                               | (not checked)                                                      |
 | `tests/media/noborunoca.rom`   | `noborunoca.rom` of [NOBORUNOCA v1.0.2](https://github.com/h1romas4/noborunoca/releases/tag/v1.0.2) (MIT)                                     | `57a3be2fe5c3190daa3e69cf23cd262cdc8af98c60993ea941d43c815cbb25f6` |
 | `tests/media/uno-msx2.rom`     | `uno-msx2.rom` of [commodore-uno v1.0.5](https://github.com/jhonnaker1/commodore-uno/releases/tag/v1.0.5) (MIT), or a build of v1.0.5 (below) | `74d74d8720e623a7b8aadce8e0b0c9094f8a2162339a8e7c677c7732f673ddb8` |
 | `tests/media/FREEBALL.DSK`     | `05_FREEBALL/FREEBALL.DSK` of [MSX-10Liners](https://github.com/martin-rizzo/MSX-10Liners) at commit `0d7d72c` (CC0)                          | `359115f0bf475a172d7815d53a23ee447bd2f4c38e0ebc0b93116566642bdbcf` |
@@ -260,7 +260,7 @@ venvs/py-msx-emulator/bin/python tools/golden_state.py --vectors /tmp/golden_sta
 
 After an intended change of behavior, run `--write` and commit the new file.
 
-`tests/test_golden_state.py` runs the same check in the test suite. With the `hb_10` and `hb_f1xd` ROMs present, it takes about 25 seconds, because the tape case loads at normal speed (about 12 seconds of the total).
+`tests/test_golden_state.py` runs the same check in the test suite. With the `hb_10` and `hb_f1xd` ROMs present, it takes about 30 seconds, because the tape case loads at normal speed (about 12 seconds of the total).
 
 The hashes record what this core does, not what a real MSX does. They catch a change in behavior, and a port of the core can compare itself with the Python core by running the same cases.
 

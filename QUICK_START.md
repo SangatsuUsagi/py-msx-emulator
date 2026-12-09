@@ -33,7 +33,7 @@ brew install sdl2
 # Ubuntu / Debian:
 sudo apt install libsdl2-2.0-0 python3-venv
 
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
@@ -53,7 +53,7 @@ This emulator does not include a BIOS ROM. You must supply one.
 
 1. Download the latest release from [https://cbios.sourceforge.net/](https://cbios.sourceforge.net/).
 2. Extract the archive.
-3. Copy the related files into `roms/cbios/` in this repository.
+3. Copy the files below into `roms/cbios/` in this repository.
 
 For MSX1 (`cbios_msx1_jp`, the default for a cartridge that the ROM database lists as MSX1):
 
