@@ -1,6 +1,6 @@
-"""A followed HMMV's save state is checked as a whole (openspec
-vdp-command-engine, "HMMV follows a mode switch": "An inconsistent follow
-state is not loaded")."""
+"""A followed command's save state is checked as a whole (openspec
+vdp-command-engine, "Block fills and copies follow a mode switch": "An
+inconsistent follow state is not loaded")."""
 from __future__ import annotations
 
 import copy
@@ -24,7 +24,7 @@ def _write_reg(vdp: V9938, reg: int, value: int) -> None:
 
 def _followed_state() -> dict[str, Any]:
     """The state of an HMMV (DY 300, NX 256, NY 40) switched to GRAPHIC 1
-    after some bytes: active follow, two segments, factor 41/20."""
+    after some bytes: active follow, two segments, character costs."""
     vdp = V9938()
     _write_reg(vdp, 0, _G4)
     _write_reg(vdp, 1, _R1_BASE)
@@ -34,7 +34,7 @@ def _followed_state() -> dict[str, Any]:
     vdp.tick(5000)
     _write_reg(vdp, 0, _G1)
     state = copy.deepcopy(dict(vdp.snapshot_state()))
-    follow = state["cmd_engine"]["hmmv"]
+    follow = state["cmd_engine"]["follow"]
     assert follow["active"] and len(follow["seg_start"]) == 2
     return state
 
@@ -45,7 +45,7 @@ def test_a_state_the_engine_wrote_loads() -> None:
 
 def _set(path: str, value: object) -> Callable[[dict[str, Any]], None]:
     def change(state: dict[str, Any]) -> None:
-        target = state["cmd_engine"]["hmmv"]
+        target = state["cmd_engine"]["follow"]
         target[path] = value
     return change
 
@@ -58,29 +58,29 @@ def _engine(path: str, value: object) -> Callable[[dict[str, Any]], None]:
 
 def _copy_past_128_kb(state: dict[str, Any]) -> None:
     # Without the check, the next mode switch grows VRAM past 128 KB.
-    follow = state["cmd_engine"]["hmmv"]
+    follow = state["cmd_engine"]["follow"]
     follow["base"] = 0x1FF00
     follow["copy"] = bytearray(0x20000)
 
 
 def _short_copy(state: dict[str, Any]) -> None:
-    follow = state["cmd_engine"]["hmmv"]
+    follow = state["cmd_engine"]["follow"]
     follow["copy"] = follow["copy"][:-1]
 
 
 def _uneven_segment_lists(state: dict[str, Any]) -> None:
-    state["cmd_engine"]["hmmv"]["seg_low"].append(0)
+    state["cmd_engine"]["follow"]["seg_low"].append(0)
 
 
 def _falling_starts(state: dict[str, Any]) -> None:
-    follow = state["cmd_engine"]["hmmv"]
+    follow = state["cmd_engine"]["follow"]
     follow["seg_start"] = [0, 40, 20]
     follow["seg_rule"] = [0, 1, 0]
     follow["seg_low"] = [0, 0x1E, 0]
 
 
 def _inactive_with_values(state: dict[str, Any]) -> None:
-    follow = state["cmd_engine"]["hmmv"]
+    follow = state["cmd_engine"]["follow"]
     follow["active"] = False
 
 
@@ -94,7 +94,10 @@ def _inactive_with_values(state: dict[str, Any]) -> None:
     _set("seg_start", [5, 40]),
     _set("seg_start", [0, 99999]),
     _set("seg_low", [7, 0x1E]),
-    _set("slow_num", 2),
+    _set("cmd", 0x8),
+    _set("ppb", 3),
+    _engine("cost_set", 0),
+    _engine("line_units", 128),
     _set("xs", 0),
     _set("cols", 0),
     _set("dy", 1000),

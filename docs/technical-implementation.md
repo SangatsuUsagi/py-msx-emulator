@@ -394,9 +394,9 @@ Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, 
 
 These costs fit every time measured on the HB-F1XD in SCREEN 0 (WIDTH 40 and 80), 1, 2, 3 and 4, with NX 2, 16 and 256, within 2.6%. POINT, SRCH, LMCM, LMMC and HMMC run their GRAPHIC 4 paths on the same line byte: a dot read gives bits 7-6 of the byte, and HMMC writes one byte per line. Their real behavior in these modes is not measured (openMSX ends them at once). The engine records the rule at dispatch, so an LMCM, LMMC or HMMC keeps it when R#0 changes the mode during the transfer.
 
-An HMMV started in GRAPHIC 4 or 5 is the exception: it follows a change of R#0 or R#1, as on a real HB-F1XD. At each change, the engine finds the byte that the command has reached from the time left, with the line cost spread evenly over the bytes of a line. It then rebuilds the area of the command from a copy of VRAM taken at dispatch: the bytes already written keep their rule, and the rest use the rule of the new mode.
+An HMMV, LMMV or HMMM started in GRAPHIC 4 or 5 is the exception: it follows a change of R#0 or R#1, as on a real HB-F1XD. Its unit is a byte (HMMV, HMMM) or a dot (LMMV). At each change, the engine finds the unit that the command has reached from the time left, with the line cost spread evenly over the units of a line. It then rebuilds the area of the command from a copy of VRAM taken at dispatch: the units already written keep their rule, and the rest use the rule of the new mode.
 
-Outside GRAPHIC 4-7, a byte goes to `((Y >> 1) << 8) | L`, where L is the low address byte of the last byte written. The time left is scaled by 41/20, or by 81/32 in TEXT 1 and TEXT 2 (R#1 M1 set and M2 clear), and goes back to 1 in GRAPHIC 4-7. The save state holds the copy and the list of changes. An HMMV started in another mode keeps the rule of that mode.
+Outside GRAPHIC 4-7, each line writes one byte at `((Y >> 1) << 8) | L`, where L is the low address byte of the last write. HMMV writes CLR, HMMM the source byte that the command has reached, and LMMV the dot of its last X through the logical operation. The time is that of the same command started outside GRAPHIC 4-7: the character or text costs above, for NX dots per line. At each change, the engine scales the time left by the ratio of the two line totals, rounded up. The save state holds the copy and the list of changes. A command started in another mode keeps the rule of that mode.
 
 #### Register write-back, transfers and logical operations
 
@@ -409,7 +409,7 @@ A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The f
 ### Known limitations
 
 - Command timing is approximate. The engine uses measured costs per unit and per line, and LINE, PSET, POINT and SRCH take no time (see above). It does not model the VRAM access slots inside a line.
-- The engine writes the VRAM results when the command starts, not incrementally. Only the HMMV that follows a mode change (see above) writes its area again. Software that reads VRAM while a command is nominally in progress can see the completed result before CE clears.
+- The engine writes the VRAM results when the command starts, not incrementally. Only an HMMV, LMMV or HMMM that follows a mode change (see above) writes its area again. Software that reads VRAM while a command is nominally in progress can see the completed result before CE clears.
 - The emulator renders each frame (V9938 and TMS9918A) in one pass at the start of vertical blanking, after the CPU has run the active lines. It does not reproduce VRAM updates that follow the raster within a frame (beam-raced blits, double-buffered title screens). The banded renderer above recovers mid-frame _register_ changes, but not mid-frame VRAM content.
 
 ---

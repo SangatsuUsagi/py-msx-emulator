@@ -452,18 +452,19 @@ def test_rescale_when_the_line_kind_changes() -> None:
 
 
 def test_a_mode_change_keeps_the_dispatch_timing() -> None:
-    """Scenario: A mode change keeps the dispatch timing -- an LMMV started in
+    """Scenario: A mode change keeps the dispatch timing -- an LMMM started in
     GRAPHIC 4 rescales with the GRAPHIC 4 costs after R#0 selects GRAPHIC 1
-    (an HMMV changes speed instead: test_v9938_hmmv_mode_switch.py)."""
+    (HMMV, LMMV and HMMM change their time instead:
+    test_v9938_hmmv_mode_switch.py, test_v9938_block_follow.py)."""
     vdp = _make_vdp()
     _on_line(vdp, 211, lines_212=True)
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=256, ny=212, clr=0x00)
+    _dispatch(vdp, cmd_code=0x9, sx=0, sy=512, dx=0, dy=0, nx=256, ny=212)
     vdp._cmd_remaining = 100000
     _write_reg(vdp, 0, 0x00)  # GRAPHIC 1
     vdp.begin_scanline(212)
     assert vdp._line_kind == _COST_BLANK
-    # LMMV, 256 dots: (256 x 260 + 182) / (256 x 367 + 276), rounded up
-    assert vdp._cmd_remaining == (100000 * 66742 + 94227) // 94228 == 70831
+    # LMMM, 256 dots: (256 x 346 + 151) / (256 x 524 + 264), rounded up
+    assert vdp._cmd_remaining == (100000 * 88727 + 134407) // 134408 == 66014
 
 
 def test_a_rescale_never_ends_a_command_at_0() -> None:
@@ -1072,10 +1073,11 @@ def test_the_line_kind_does_not_change_the_time_outside() -> None:
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
     # Real HB-F1XD (2026-10-07): CE still 1 right after R#0 selects GRAPHIC 1.
-    # An HMMV started in GRAPHIC 4 or 5 changes speed instead
-    # (test_v9938_hmmv_mode_switch.py), so this uses LMMV.
+    # HMMV, LMMV and HMMM started in GRAPHIC 4 or 5 change their time instead
+    # (test_v9938_hmmv_mode_switch.py, test_v9938_block_follow.py), so this
+    # uses LMMM.
     vdp = _make_vdp()
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=128, ny=200, clr=0x00)
+    _dispatch(vdp, cmd_code=0x9, sx=0, sy=512, dx=0, dy=0, nx=128, ny=200)
     assert vdp._status2 & _CE
     left = vdp._cmd_remaining
     _write_reg(vdp, 0, 0x00)  # leave GRAPHIC 4 for GRAPHIC 1
