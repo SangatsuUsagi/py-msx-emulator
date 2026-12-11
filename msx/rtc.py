@@ -205,7 +205,7 @@ class RTC:
         self._fraction = 0
         self._seconds = st.second
         self._minutes = st.minute
-        self._hours = st.hour
+        self._hours = _hour_digits(st.hour, self._is_24h())
         # 1970-01-01 was a Thursday; Sunday = 0.
         self._day_week = (_days_from_civil(st.year, st.month, st.day) + 4) % 7
         self._days = st.day - 1
@@ -382,11 +382,11 @@ class RTC:
             self._minutes += ticks
         else:
             self._minutes += self._seconds // 60
-        self._hours += self._minutes // 60
+        hour_days = self._add_hours(self._minutes // 60)
         if self._test & TEST_DAYS:
             carry_days = ticks
         else:
-            carry_days = self._hours // 24
+            carry_days = hour_days
         if carry_days > 0:
             self._days += carry_days
             self._day_week += carry_days
@@ -404,12 +404,30 @@ class RTC:
         self._years += carry_years
         self._leap_year += carry_years
 
+    def _add_hours(self, count: int) -> int:
+        """Add `count` hours to the hour digits under the current mode and
+        return the days that carry. The hour counter is the digit value, so
+        a 12/24-hour switch keeps it (real SONY HB-F1XD RTCTEST.BAS,
+        2026-12-11). A value outside the mode's range counts up by one per
+        hour (12-hour 13 to 14 measured, the rest not) until it is valid."""
+        is_24h = self._is_24h()
+        value = self._hours
+        while count > 0 and not _hour_is_valid(value, is_24h):
+            value = (value + 1) % 40  # two tens bits
+            count -= 1
+        days = 0
+        if count > 0:
+            hour = _hour_of_digits(value, is_24h) + count
+            days = hour // 24
+            value = _hour_digits(hour % 24, is_24h)
+        self._hours = value
+        return days
+
     def _wrap_counters(self) -> None:
         """Bring each counter back into its range after a carry."""
         self._fraction %= TICK_HZ
         self._seconds %= 60
         self._minutes %= 60
-        self._hours %= 24
         self._day_week %= 7
         if self._months > 0:
             self._months %= 12  # a -1 month (register 0) stays -1
@@ -418,11 +436,8 @@ class RTC:
 
     def _write_time_regs(self) -> None:
         """Write the counters to block 0's digits and block 1's leap-year
-        register. In 12-hour mode (block 1 register 10 bit 0 clear) a PM
-        hour 12-23 is written as 20-31."""
+        register. The hour counter already holds the digit value."""
         hours = self._hours
-        if not self._is_24h() and hours >= 12:
-            hours = hours - 12 + 20
         day = self._days + 1
         month = self._months + 1
         digits = (
@@ -440,8 +455,8 @@ class RTC:
 
     def _read_time_regs(self) -> None:
         """Set the counters from block 0's digits and block 1's leap-year
-        register (a write to block 0 or 1 sets the clock). In 12-hour mode
-        an hour of 20 or more is a PM hour."""
+        register (a write to block 0 or 1 sets the clock). The hour digits
+        are taken as they are, so a 12/24-hour switch keeps them."""
         self._seconds = self._digit_pair(SECONDS_REG)
         self._minutes = self._digit_pair(MINUTES_REG)
         self._hours = self._digit_pair(HOURS_REG)
@@ -450,8 +465,6 @@ class RTC:
         self._months = self._digit_pair(MONTH_REG) - 1
         self._years = self._digit_pair(YEAR_REG)
         self._leap_year = self._read_masked(1, LEAP_YEAR_REG)
-        if not self._is_24h() and self._hours >= 20:
-            self._hours = self._hours - 20 + 12
 
     def _digit_pair(self, reg: int) -> int:
         """The block 0 value with its ones digit in `reg` and its tens digit
@@ -464,6 +477,28 @@ class RTC:
 
     def _read_masked(self, block: int, reg: int) -> int:
         return self.cmos.read(block * REGS_PER_BLOCK + reg) & _MASK[block][reg]
+
+
+def _hour_is_valid(value: int, is_24h: bool) -> bool:
+    """Whether hour digits `value` are an hour of the mode: 00-23 in 24-hour
+    mode; 00-11 (AM) and 20-31 (PM) in 12-hour mode."""
+    if is_24h:
+        return value < 24
+    return value < 12 or 20 <= value < 32
+
+
+def _hour_of_digits(value: int, is_24h: bool) -> int:
+    """The 0-23 hour of valid hour digits."""
+    if not is_24h and value >= 20:
+        return value - 20 + 12
+    return value
+
+
+def _hour_digits(hour: int, is_24h: bool) -> int:
+    """The hour digits of a 0-23 hour: a 12-hour PM hour is hour - 12 + 20."""
+    if not is_24h and hour >= 12:
+        return hour - 12 + 20
+    return hour
 
 
 def _is_clock_block(block: int) -> bool:
