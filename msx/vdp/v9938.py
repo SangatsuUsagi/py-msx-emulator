@@ -1540,6 +1540,10 @@ class V9938:
                 self.update_irq()
                 if self._hmmv_active:  # R#0 M3-M5 / R#1 M1-M2 select the mode
                     self._hmmv_follow_mode()
+            elif reg == 16:
+                # Drops a half-written palette pair (real SONY HB-F1XD
+                # PALLAT.BAS 2026-12-11; openMSX changeRegister case 16).
+                self._pal_pending = False
             elif reg == 8 and value & _R8_LP:
                 self._status1 |= _S1_FL  # held until an S#1 read with LP 0
             elif reg == 13:
@@ -1555,6 +1559,10 @@ class V9938:
         AII set, so there is no separate data port."""
         ptr = self.regs[17] & 0x3F
         r17_before = self.regs[17]
+        # The byte also lands in the first-byte latch ports 0x99 and 0x9A
+        # share; a pending pair then takes it as its first byte (real SONY
+        # HB-F1XD PALLAT.BAS 2026-12-11; openMSX writeIO case 3).
+        self._first_byte = value
         self._write_register(ptr, value)
         trace = self._trace
         if trace is not None and trace.kinds & TRACE_VDP:

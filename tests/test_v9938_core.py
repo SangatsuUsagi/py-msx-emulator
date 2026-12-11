@@ -435,7 +435,9 @@ def test_palette_first_byte_inside_control_pair_replaces_low_byte() -> None:
     assert _pending_palette_byte(vdp) is not None  # palette pair still pending
 
 
-def test_port_9b_write_does_not_touch_shared_latch() -> None:
+def test_port_9b_write_replaces_the_shared_latch() -> None:
+    # vdp-v9938 "Port 0x9B and R#16 act on the write latches" (real HB-F1XD
+    # PALLAT.BAS 2026-12-11): the pending pair takes the port 0x9B value.
     vdp = V9938()
     vdp.regs[17] = 0x80 | 7          # R#7, no auto-increment
     vdp.write_port(0x99, 0x34)
@@ -443,22 +445,22 @@ def test_port_9b_write_does_not_touch_shared_latch() -> None:
     vdp.write_port(0x99, 0x40 | 0x12)
     vdp.write_port(0x98, 0xAB)
     assert vdp.regs[7] == 0x0F
-    assert vdp.vram[0x1234] == 0xAB
+    assert vdp.vram[0x120F] == 0xAB
 
 
-def test_port_9b_write_does_not_touch_pending_palette_pair() -> None:
+def test_port_9b_write_becomes_the_first_byte_of_a_pending_palette_pair() -> None:
     vdp = V9938()
     vdp.regs[16] = 0
     vdp.regs[17] = 0x80 | 7          # R#7, no auto-increment
     vdp.write_port(0x9A, 0x75)       # palette first byte
-    vdp.write_port(0x9B, 0x0F)
+    vdp.write_port(0x9B, 0x0F)       # replaces it in the shared latch
     vdp.write_port(0x9A, 0x03)       # palette second byte
     assert vdp.regs[7] == 0x0F
     assert vdp.latch is None
     entry = vdp.palette[0]
-    assert (entry >> 6) & 7 == 7  # R from 0x75
+    assert (entry >> 6) & 7 == 0  # R from 0x0F
     assert (entry >> 3) & 7 == 3  # G
-    assert entry & 7 == 5          # B from 0x75
+    assert entry & 7 == 7          # B from 0x0F
 
 
 def test_palette_first_byte_without_control_pair_leaves_control_latch_empty() -> None:
