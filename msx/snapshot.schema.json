@@ -2288,16 +2288,6 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
-        "xstep": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "ystep": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
         "bpl": {
           "type": "integer",
           "minimum": -9007199254740991,
@@ -2370,9 +2360,7 @@
         "tr_delay",
         "transfer",
         "x",
-        "xstep",
-        "y",
-        "ystep"
+        "y"
       ],
       "additionalProperties": false
     },
