@@ -101,6 +101,7 @@ from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.interface import SonyPhilipsInterface
 from msx.fdc.wd2793 import WD2793
 from tests.disk_factories import dsk_image
+from tests.wd2793_helpers import finish_type1
 
 _2DD = 737280
 
@@ -260,6 +261,34 @@ def test_drive_register_drive_b_on_single_drive_machine_disconnects() -> None:
     iface = SonyPhilipsInterface(controller, [DiskDrive()], disk_rom=bytes(16384))
     iface.write_mem(_DRIVE, 0x01)
     assert controller.drive is None
+
+
+# ---------------------------------------------------------------------------
+# openspec fdc-wd2793 "STATUS read composition": a missing drive reports
+# WPRT clear (real SONY HB-F1XD, FDCDRVB.BAS 2026-12-11)
+# ---------------------------------------------------------------------------
+
+_STATUS = 0x7FF8
+
+
+@pytest.mark.parametrize(("command", "status"), [(0x00, 0x80), (0x08, 0xA0)])
+def test_restore_with_drive_b_on_a_one_drive_machine(command: int, status: int) -> None:
+    controller = WD2793()
+    iface = SonyPhilipsInterface(controller, [DiskDrive()], disk_rom=bytes(16384))
+    iface.write_mem(_DRIVE, 0x81)  # motor on, drive B
+    iface.write_mem(_STATUS, command)
+    finish_type1(controller)
+    assert iface.read_mem(_STATUS) == status
+
+
+def test_restore_with_no_drive_selected_reports_wprt_clear() -> None:
+    # Not measured: bits 1-0 = 11 attach no drive, as drive B does above.
+    controller = WD2793()
+    iface = SonyPhilipsInterface(controller, [DiskDrive()], disk_rom=bytes(16384))
+    iface.write_mem(_DRIVE, 0x83)
+    iface.write_mem(_STATUS, 0x00)
+    finish_type1(controller)
+    assert iface.read_mem(_STATUS) == 0x80
 
 
 # ---------------------------------------------------------------------------

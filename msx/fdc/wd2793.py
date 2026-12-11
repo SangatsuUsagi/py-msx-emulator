@@ -347,9 +347,13 @@ class WD2793:
         return self.drive is not None and self.drive.track == 0
 
     def _write_protect_signal(self) -> bool:
-        # openMSX reports write-protected for a missing drive and for an
-        # empty one (DummyDrive / DummyDisk), not only for a protected disk.
-        return self.drive is None or not self.drive.has_disk or self.drive.write_protected
+        # An empty drive reports write-protected (real SONY HB-F1XD,
+        # FDCNODSK.BAS 2026-11-11: RESTORE ends at 0xC4), but a missing one
+        # does not (FDCDRVB.BAS 2026-12-11: drive B on the one-drive HB-F1XD
+        # ends at 0x80). openMSX's DummyDrive reports it for both.
+        if self.drive is None:
+            return False
+        return not self.drive.has_disk or self.drive.write_protected
 
     def _sector_found(self, sector: int) -> bool:
         """The head's track has an ID field for `sector`, and TRACK matches
