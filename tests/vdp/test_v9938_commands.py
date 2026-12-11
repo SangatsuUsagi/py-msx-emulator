@@ -705,6 +705,8 @@ def test_line_horizontal_draws_nx_plus_1_pixels() -> None:
     # pixels (0..3, 0) = 0xF → bytes 0 and 1 = 0xFF
     assert vdp.vram[0] == 0xFF
     assert vdp.vram[1] & 0xF0 == 0xF0  # pixel (2,0) = 0xF
+    assert vdp._status2 & 0x01 == 1  # CE held for the dots (CMDTIME8)
+    vdp.tick(1000)
     assert vdp._status2 & 0x01 == 0  # CE cleared
 
 

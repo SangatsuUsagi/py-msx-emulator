@@ -291,6 +291,14 @@ _LMMV_TEXT_COST16: _CostTable = ((449, 312), (449, 312), (449, 312))
 _LMMM_TEXT_COST16: _CostTable = ((603, 254), (603, 254), (603, 254))
 # Untimed commands: every line total is the units, so a rescale is a no-op.
 _NO_COST16: _CostTable = ((1, 0), (1, 0), (1, 0))
+# LINE and SRCH in GRAPHIC 4-7: CE time = (dots x U + minor steps x M + L)
+# // 16 T-states, (U, M, L) in 1/16 T-state per line kind (blank, sprites
+# off, sprites on). Least-squares fit to a real SONY HB-F1XD (CMDTIME8,
+# 2026-12-11: SCREEN 5 and 8 give the same counts). Sprites-off lines are
+# not measured and take the sprites-on costs. SRCH has no minor steps.
+_DotCostTable = tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]
+_LINE_COST16: _DotCostTable = ((305, 85, 278), (365, 178, 308), (365, 178, 308))
+_SRCH_COST16: _DotCostTable = ((237, 0, 103), (332, 0, 321), (332, 0, 321))
 # Which table set a command was timed with (_cmd_cost_set, saved).
 _COST_SET_BITMAP = 0
 _COST_SET_CHAR = 1
@@ -480,6 +488,7 @@ class V9938CmdEngineState(TypedDict):
     hmmv: V9938HmmvFollowState
     line_units: int
     cost_set: int
+    minor_steps: int
     prev_dx: int
     prev_dy: int
 
@@ -678,8 +687,10 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
         "tr_delay": _state_int(engine, engine_label, "tr_delay", _I32_MIN, _I32_MAX),
         "hmmv": _parse_hmmv_follow(engine["hmmv"], f"{engine_label}.hmmv"),
-        "line_units": _state_int(engine, engine_label, "line_units", 0, 512),
+        # A LINE draws up to NX + 1 = 1024 dots along Y.
+        "line_units": _state_int(engine, engine_label, "line_units", 0, 1024),
         "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
+        "minor_steps": _state_int(engine, engine_label, "minor_steps", 0, 1024),
         "prev_dx": _state_int(engine, engine_label, "prev_dx", 0, 0x1FF),
         "prev_dy": _state_int(engine, engine_label, "prev_dy", 0, 0x3FF),
     }
@@ -786,6 +797,9 @@ class V9938:
     # for the line-kind rescale (_cmd_cycles).
     _cmd_line_units: int = field(default=0, init=False, repr=False)
     _cmd_cost_set: int = field(default=_COST_SET_BITMAP, init=False, repr=False)
+    # Minor-axis steps of the timed LINE (0 for every other command), kept
+    # with _cmd_line_units (its dots) for the line-kind rescale.
+    _cmd_minor_steps: int = field(default=0, init=False, repr=False)
     _cmd_dx: int = field(default=0, init=False, repr=False)
     # _cmd_dy and _cmd_sy: the Y origin when the command started. The
     # transfers now take Y from the live DY/SY registers; these stay for the
@@ -1066,6 +1080,7 @@ class V9938:
             "tr_delay": self._tr_delay,
             "hmmv": self._snapshot_hmmv_follow(),
             "line_units": self._cmd_line_units, "cost_set": self._cmd_cost_set,
+            "minor_steps": self._cmd_minor_steps,
             "prev_dx": self._prev_dx, "prev_dy": self._prev_dy,
         }
         return {
@@ -1135,6 +1150,7 @@ class V9938:
         self._restore_hmmv_follow(engine["hmmv"])
         self._cmd_line_units = engine["line_units"]
         self._cmd_cost_set = engine["cost_set"]
+        self._cmd_minor_steps = engine["minor_steps"]
         self._prev_dx = engine["prev_dx"]
         self._prev_dy = engine["prev_dy"]
         self._line_kind = self._kind_of_line(self.display_line)
@@ -1236,6 +1252,7 @@ class V9938:
         self._drop_hmmv_follow()
         self._cmd_line_units = 0
         self._cmd_cost_set = _COST_SET_BITMAP
+        self._cmd_minor_steps = 0
         self._prev_dx = 0
         self._prev_dy = 0
         self._cmd_transfer = False
@@ -1307,10 +1324,14 @@ class V9938:
                 #   about 34 M times a line total up to about 154 K); the
                 #   quotient fits the 32-bit field. _cmd_remaining > 0, so
                 #   truncating and floor division agree.
-                cost16 = _cost16_of(self._cmd_code, self._cmd_cost_set)
-                units = self._cmd_line_units
-                old_cost = units * cost16[self._line_kind][0] + cost16[self._line_kind][1]
-                new_cost = units * cost16[kind][0] + cost16[kind][1]
+                if self._cmd_code == _CMD_LINE or self._cmd_code == _CMD_SRCH:
+                    old_cost = self._dot_cmd_total(self._line_kind)
+                    new_cost = self._dot_cmd_total(kind)
+                else:
+                    cost16 = _cost16_of(self._cmd_code, self._cmd_cost_set)
+                    units = self._cmd_line_units
+                    old_cost = units * cost16[self._line_kind][0] + cost16[self._line_kind][1]
+                    new_cost = units * cost16[kind][0] + cost16[kind][1]
                 self._cmd_remaining = (
                     self._cmd_remaining * new_cost + old_cost - 1
                 ) // old_cost
@@ -1793,6 +1814,25 @@ class V9938:
         unit16, line16 = _cost16_of(self._cmd_code, cost_set)[self._line_kind]
         return ny * (units * unit16 + line16) // 16
 
+    def _dot_cmd_total(self, kind: int) -> int:
+        """Time of the timed LINE or SRCH on a line of `kind`, in 1/16
+        T-state: dots x U + minor steps x M + L (_LINE_COST16 and
+        _SRCH_COST16)."""
+        if self._cmd_code == _CMD_LINE:
+            unit16, minor16, base16 = _LINE_COST16[kind]
+        else:
+            unit16, minor16, base16 = _SRCH_COST16[kind]
+        return self._cmd_line_units * unit16 + self._cmd_minor_steps * minor16 + base16
+
+    def _start_dot_cmd_time(self) -> None:
+        """Hold CE for a LINE or SRCH in GRAPHIC 4-7 (real HB-F1XD
+        CMDTIME8). _cmd_line_units and _cmd_minor_steps hold its dots and
+        minor steps. VRAM, BD and S#8/S#9 are already final."""
+        self._cmd_cost_set = _COST_SET_BITMAP
+        self._cmd_active = True
+        self._status2 |= _S2_CE
+        self._cmd_remaining = self._dot_cmd_total(self._line_kind) // 16
+
     def _non_bitmap_cycles(self, units: int, lines: int) -> int:
         """CE duration of a timed block command outside GRAPHIC 4-7: units
         NX dots per line (clipped as in GRAPHIC 7), with the character or
@@ -1936,10 +1976,12 @@ class V9938:
             self._cmd_pset(ops)
         elif cmd == _CMD_SRCH:
             self._cmd_srch(ops)
+            self._start_dot_cmd_time()
         elif cmd == _CMD_LINE:
             # LINE leaves DY at the Y of its last step (openMSX executeLine
             # moves DY as it draws); NY keeps its value.
             self._set_cmd_reg10(_REG_DY, self._draw_line(ops, non_bitmap=False))
+            self._start_dot_cmd_time()
         elif cmd == _CMD_LMCM:
             self._cmd_lmcm(ops)
         elif cmd == _CMD_LMMV:
@@ -2158,7 +2200,9 @@ class V9938:
         # the line), then steps out: real HB-F1XD SRCHX, as openMSX.
         x = sx
         found = False
+        tested = 0
         while True:
+            tested += 1
             pix = 0xFF if src_ext else self._cmd_dot_read(x, sy)
             hit = (pix != clr_px) if stop_on_ne else (pix == clr_px)
             if hit:
@@ -2175,6 +2219,8 @@ class V9938:
         self._status9 = 0xFE | ((x >> 8) & 0x01)
         if found:
             self._status2 |= _S2_BD
+        self._cmd_line_units = tested
+        self._cmd_minor_steps = 0
 
     def _cmd_lmcm(self, ops: _CmdOperands) -> None:
         sx = ops.sx
@@ -2636,6 +2682,8 @@ class V9938:
         or an upward DIY walks Y above the top border. Returns the Y of the
         last step, which the caller writes back to DY. With non_bitmap
         (outside GRAPHIC 4-7) each step writes _non_bitmap_dot_write at its Y.
+        The dots drawn and the minor-axis steps go to _cmd_line_units and
+        _cmd_minor_steps (the CE time in GRAPHIC 4-7).
         """
         dx = ops.dx
         dy = ops.dy
@@ -2653,7 +2701,10 @@ class V9938:
         x = dx
         y = dy
         steps = 0  # openMSX ANX
+        dots = 0
+        minor = 0
         while True:
+            dots += 1
             if not dst_ext:
                 if non_bitmap:
                     self._non_bitmap_dot_write(y, colour, log)
@@ -2666,26 +2717,31 @@ class V9938:
                 done = steps == nx or bool(x & sw)
                 steps += 1
                 if done:
-                    return y
+                    break
                 if err < ny:
                     err += nx
                     y += ys
+                    minor += 1
                     if ys < 0 and y < 0:  # above the top border: stop
-                        return y
+                        break
                 err = (err - ny) & 0x3FF
             else:
                 # Y is the major axis: Y advances before the end test.
                 y += ys
                 if ys < 0 and y < 0:
-                    return y
+                    break
                 if err < ny:
                     err += nx
                     x += xs
+                    minor += 1
                 err = (err - ny) & 0x3FF
                 done = steps == nx or bool(x & sw)
                 steps += 1
                 if done:
-                    return y
+                    break
+        self._cmd_line_units = dots
+        self._cmd_minor_steps = minor
+        return y
 
     def _cmd_data_write(self, value: int) -> None:
         """Consume one CPU transfer byte (an R#44 write) for an active HMMC/LMMC."""
