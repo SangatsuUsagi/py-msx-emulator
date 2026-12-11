@@ -110,7 +110,8 @@ def _corrupt(state: dict, path: tuple[str, ...], value: object) -> dict:
     [
         (("cmd_engine", "cost_set"), "x"),       # last engine field, wrong type
         (("cmd_engine", "cost_set"), 3),         # bitmap, character or text
-        (("cmd_engine", "line_units"), 513),     # units per line <= 512
+        (("cmd_engine", "line_units"), 1025),    # units <= 1024 (LINE dots)
+        (("cmd_engine", "minor_steps"), 1025),   # LINE minor steps <= 1024
         (("cmd_engine", "bpp"), 0),              # below range
         (("cmd_engine", "ystep"), 2),            # above range
         (("cmd_engine", "active"), 1),           # int where a bool is expected
