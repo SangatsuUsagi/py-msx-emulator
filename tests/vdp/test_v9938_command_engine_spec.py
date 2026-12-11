@@ -1399,6 +1399,64 @@ def test_sy_written_during_lmcm_moves_the_next_dot_read() -> None:
     assert _read_status(vdp, 7) == 9
 
 
+# The current DIX and DIY (real SONY HB-F1XD CMDREG2.BAS 2026-12-11 for the
+# LMMC DIX case; the others follow openMSX and are not measured).
+_DIX_ON = 0x04
+_DIY_ON = 0x08
+
+
+def test_dix_written_during_lmmc_turns_the_dot_after_next() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=16, dy=205, nx=4, ny=1, clr=1)  # CLR 1 is dot 1
+    _write_data(vdp, 2)
+    _write_reg(vdp, 45, _DIX_ON)
+    _write_data(vdp, 3)
+    _write_data(vdp, 4)
+    assert _g4_row(vdp, 13, 205, 8) == [0, 0, 0, 1, 4, 3, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dix_written_during_hmmc_turns_the_byte_after_next() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xF, dx=16, dy=10, nx=8, ny=1, clr=0x11)  # CLR is byte 1
+    _write_data(vdp, 0x22)
+    _write_reg(vdp, 45, _DIX_ON)
+    _write_data(vdp, 0x33)
+    _write_data(vdp, 0x44)
+    assert vdp.vram[10 * 128 + 7:10 * 128 + 12] == bytes([0, 0x11, 0x44, 0x33, 0])
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dix_written_during_lmcm_turns_the_read_after_next() -> None:
+    vdp = _make_vdp()
+    vdp.vram[20 * 128 + 8:20 * 128 + 10] = bytes([0x12, 0x34])  # x 16-19: 1 2 3 4
+    _dispatch(vdp, 0xA, sx=16, sy=20, nx=4, ny=1)
+    reads = [_read_status(vdp, 7)]
+    _write_reg(vdp, 45, _DIX_ON)
+    for _ in range(3):
+        reads.append(_read_status(vdp, 7))
+    assert reads == [1, 2, 3, 2]
+
+
+def test_diy_written_during_lmmc_moves_the_next_line() -> None:
+    vdp = _lmmc_with_write(50, 45, _DIY_ON)
+    assert _g4_row(vdp, 16, 50, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 49, 4) == [5, 6, 7, 8]
+    assert _g4_row(vdp, 16, 51, 4) == [0, 0, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_a_turned_x_ends_the_line_at_the_edge() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=1, dy=30, nx=6, ny=2, clr=1)  # CLR 1 is dot 1
+    _write_reg(vdp, 45, _DIX_ON)
+    for dot in range(2, 7):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 0, 30, 4) == [4, 3, 2, 0]
+    assert _g4_row(vdp, 0, 31, 4) == [6, 5, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
 # ---------------------------------------------------------------------------
 # The transfer latch (openspec vdp-command-engine "S#7 reads and R#44 writes
 # set the transfer latch"; real SONY HB-F1XD, CMDLATCH.BAS 2026-11-25)

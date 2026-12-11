@@ -488,8 +488,6 @@ class V9938CmdEngineState(TypedDict):
     ny: int
     x: int
     y: int
-    xstep: int
-    ystep: int
     bpl: int
     ppb: int
     bpp: int
@@ -705,8 +703,6 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "ny": _state_int(engine, engine_label, "ny", 0, 0x400),
         "x": _state_int(engine, engine_label, "x", 0, 0x200),
         "y": _state_int(engine, engine_label, "y", 0, 0x400),
-        "xstep": _state_int(engine, engine_label, "xstep", -1, 1),
-        "ystep": _state_int(engine, engine_label, "ystep", -1, 1),
         "bpl": _state_int(engine, engine_label, "bpl", 1, 256),
         "ppb": _state_int(engine, engine_label, "ppb", 1, 8),
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
@@ -848,8 +844,6 @@ class V9938:
     # there is no separate S#7 latch.
     _status8: int = field(default=0, init=False, repr=False)  # S#8: X bits 7-0, last SX / SRCH
     _status9: int = field(default=0, init=False, repr=False)  # S#9: X bit 8, last SX / SRCH
-    _cmd_xstep: int = field(default=1, init=False, repr=False)  # DIX direction
-    _cmd_ystep: int = field(default=1, init=False, repr=False)  # DIY direction
     _cmd_bpl: int = field(default=128, init=False, repr=False)  # bytes per line
     _cmd_ppb: int = field(default=2, init=False, repr=False)  # pixels per byte
     _cmd_bpp: int = field(default=4, init=False, repr=False)  # bits per pixel
@@ -1098,7 +1092,6 @@ class V9938:
             "dx": self._cmd_dx, "dy": self._cmd_dy,
             "nx": self._cmd_nx, "ny": self._cmd_ny,
             "x": self._cmd_x, "y": self._cmd_y,
-            "xstep": self._cmd_xstep, "ystep": self._cmd_ystep,
             "bpl": self._cmd_bpl, "ppb": self._cmd_ppb, "bpp": self._cmd_bpp,
             "tr_delay": self._tr_delay,
             "follow": self._snapshot_follow(),
@@ -1164,8 +1157,6 @@ class V9938:
         self._cmd_ny = engine["ny"]
         self._cmd_x = engine["x"]
         self._cmd_y = engine["y"]
-        self._cmd_xstep = engine["xstep"]
-        self._cmd_ystep = engine["ystep"]
         self._cmd_bpl = engine["bpl"]
         self._cmd_ppb = engine["ppb"]
         self._cmd_bpp = engine["bpp"]
@@ -1891,16 +1882,39 @@ class V9938:
             self._set_cmd_reg10(_REG_DY, self._cmd_reg10(_REG_DY) + lines * ys)
         self._set_cmd_reg10(_REG_NY, self._cmd_reg10(_REG_NY) - lines)
 
+    def _transfer_x_step(self, step: int, x_reg: int) -> bool:
+        """Move a CPU transfer's X to its next dot; False at the line end.
+
+        X moves by `step` dots in the current DIX direction (R#45 bit 2), so
+        a DIX write turns the dot after the next one (real SONY HB-F1XD,
+        CMDREG2.BAS 2026-12-11, for LMMC; openMSX executeLmmc / executeHmmc /
+        executeLmcm for HMMC and LMCM). The line ends when its dot count is
+        done or the next X leaves the line; X then stays where it is.
+        """
+        if self._cmd_x >= self._cmd_nx:
+            return False
+        if self.cmd_regs[13] & _ARG_DIX:
+            step = -step
+        x = (self._cmd_sx if x_reg == _REG_SX else self._cmd_dx) + step
+        if x < 0 or x >= self._cmd_bpl * self._cmd_ppb:
+            return False
+        if x_reg == _REG_SX:
+            self._cmd_sx = x
+        else:
+            self._cmd_dx = x
+        return True
+
     def _end_transfer_line(self, y_reg: int) -> bool:
         """Finish one line of a CPU transfer (LMMC/HMMC: DY, LMCM: SY).
 
-        The lines left come from the current Y register and NY, so a write
-        made during the transfer counts. Moves Y and NY on, and returns True
+        The lines left come from the current Y register, NY and DIY, so a
+        write made during the transfer counts. Moves Y by the current DIY and
+        NY on, and returns True
         when this was the last line.
         """
-        lines_left = _clip_ny(self._cmd_reg10(y_reg), self._cmd_reg10(_REG_NY),
-                              self._cmd_ystep < 0)
-        self._write_back_lines(1, self._cmd_ystep,
+        diy = bool(self.cmd_regs[13] & _ARG_DIY)
+        lines_left = _clip_ny(self._cmd_reg10(y_reg), self._cmd_reg10(_REG_NY), diy)
+        self._write_back_lines(1, -1 if diy else 1,
                                move_sy=y_reg == _REG_SY, move_dy=y_reg == _REG_DY)
         self._cmd_x = 0
         self._cmd_y += 1
@@ -2252,8 +2266,6 @@ class V9938:
         ny = ops.ny
         dix = ops.dix
         diy = ops.diy
-        xs = ops.xs
-        ys = ops.ys
         sw = ops.sw
         self._cmd_sx = sx
         self._cmd_sy = sy
@@ -2261,8 +2273,6 @@ class V9938:
         self._cmd_ny = _clip_ny(sy, ny, diy)
         self._cmd_x = 0
         self._cmd_y = 0
-        self._cmd_xstep = xs
-        self._cmd_ystep = ys
         self._cmd_active = True
         self._cmd_remaining = 0
         self._status2 |= _S2_CE | _S2_TR
@@ -2725,8 +2735,6 @@ class V9938:
         ny = ops.ny
         dix = ops.dix
         diy = ops.diy
-        xs = ops.xs
-        ys = ops.ys
         sw = ops.sw
         log = ops.log
         clr = ops.clr
@@ -2746,8 +2754,6 @@ class V9938:
         self._cmd_x = 0
         self._cmd_y = 0
         self._cmd_log = log
-        self._cmd_xstep = xs
-        self._cmd_ystep = ys
         self._status2 |= _S2_CE
         # V9938 does NOT auto-load the first dot from R#44 at command start
         # (OpenMSX startLmmc/startHmmc set TR only; the V9938 data book's HMMC
@@ -2844,7 +2850,7 @@ class V9938:
         self._tr_delay = _TR_REASSERT_CYCLES
         # Y is the current DY, so a DY write during the transfer moves the
         # next dot at once (real SONY HB-F1XD, CMDREG.BAS 2026-11-25).
-        px = self._cmd_dx + self._cmd_x * self._cmd_xstep
+        px = self._cmd_dx
         py = self._cmd_reg10(_REG_DY)
         dst_ext = bool(self.cmd_regs[13] & _ARG_MXD)
         if self._cmd_code == _CMD_LMMC:
@@ -2856,7 +2862,7 @@ class V9938:
                 self._non_bitmap_dot_write(py, value, self._cmd_log)
             else:
                 self._vram_pixel_write(px, py, value & mask, self._cmd_log)
-            self._cmd_x += 1
+            step = 1
         else:
             # HMMC: high-speed byte copy, no logical operation; one byte = ppb pixels.
             if dst_ext:
@@ -2865,8 +2871,9 @@ class V9938:
                 self.vram[_non_bitmap_line_addr(py)] = value
             else:
                 self.vram[self._vram_byte_addr(px, py)] = value
-            self._cmd_x += self._cmd_ppb
-        if self._cmd_x >= self._cmd_nx:
+            step = self._cmd_ppb
+        self._cmd_x += step
+        if not self._transfer_x_step(step, _REG_DX):
             if self._end_transfer_line(_REG_DY):
                 self._tr_delay = 0
                 self._complete_command()
@@ -2879,7 +2886,7 @@ class V9938:
             # (real SONY HB-F1XD, CMDREG.BAS 2026-11-25).
             dx = self._cmd_reg10(_REG_DX) & 0x1FF
             nx = self._cmd_reg10(_REG_NX)
-            dix = self._cmd_xstep < 0
+            dix = bool(self.cmd_regs[13] & _ARG_DIX)
             self._cmd_dx = dx
             if self._cmd_code == _CMD_HMMC and self._cmd_non_bitmap:
                 self._cmd_nx = self._cmd_ppb
@@ -2913,20 +2920,21 @@ class V9938:
         after the start, then 81 81 80 00 over the four reads of a four-dot
         LMCM); openMSX executeLmcm agrees.
         """
-        x = self._cmd_sx + self._cmd_x * self._cmd_xstep
+        x = self._cmd_sx
         y = self._cmd_reg10(_REG_SY)
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
         self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(x, y)) & dot_mask
         self._cmd_x += 1
-        if self._cmd_x < self._cmd_nx:
+        if self._transfer_x_step(1, _REG_SX):
             return
         if self._end_transfer_line(_REG_SY):
             self._complete_command()
             return
         sx = self._cmd_reg10(_REG_SX) & 0x1FF
         self._cmd_sx = sx
-        self._cmd_nx = _clip_nx_dot(sx, self._cmd_reg10(_REG_NX), self._cmd_xstep < 0,
+        self._cmd_nx = _clip_nx_dot(sx, self._cmd_reg10(_REG_NX),
+                                    bool(self.cmd_regs[13] & _ARG_DIX),
                                     self._cmd_bpl * self._cmd_ppb)
 
     def _complete_command(self) -> None:

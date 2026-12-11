@@ -53,8 +53,6 @@ def _busy_vdp() -> V9938:
     vdp._cmd_ny = 60
     vdp._cmd_x = 11
     vdp._cmd_y = 21
-    vdp._cmd_xstep = -1
-    vdp._cmd_ystep = 1
     vdp._cmd_bpl = 128
     vdp._cmd_ppb = 2
     vdp._cmd_bpp = 4
@@ -113,7 +111,7 @@ def _corrupt(state: dict, path: tuple[str, ...], value: object) -> dict:
         (("cmd_engine", "line_units"), 1025),    # units <= 1024 (LINE dots)
         (("cmd_engine", "minor_steps"), 1025),   # LINE minor steps <= 1024
         (("cmd_engine", "bpp"), 0),              # below range
-        (("cmd_engine", "ystep"), 2),            # above range
+        (("cmd_engine", "ppb"), 9),              # above range
         (("cmd_engine", "active"), 1),           # int where a bool is expected
         (("cmd_engine", "ny"), KeyError),        # missing engine key
         (("cmd_engine", "sx"), 0x200),           # SX is 9 bits
