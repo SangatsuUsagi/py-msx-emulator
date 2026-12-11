@@ -1040,6 +1040,7 @@ class Machine:
         if not self._frame_rendered:
             if vdp9938 is not None:
                 self._frame_result = render_frame_v9938(vdp9938, skip_render=skip_render)
+                vdp9938.advance_blink()
             else:
                 assert isinstance(self.vdp, VDP)
                 self._frame_result = render_frame(self.vdp, skip_render=skip_render)

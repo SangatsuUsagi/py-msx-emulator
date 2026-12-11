@@ -1017,9 +1017,15 @@ class V9938:
         return display_width_of(self.regs)
 
     def increment_frame(self) -> None:
-        """Advance the completed-frame counter and the R#13 blink timer.
-        Called once per frame."""
+        """Advance the completed-frame counter. Called once per frame."""
         self._clock.frame += 1
+
+    def advance_blink(self) -> None:
+        """Step the R#13 blink timer once per frame, where vertical blanking
+        starts: after the frame's display is rendered, before the CPU sees
+        F. An R#13 write in the VBlank interrupt then starts a full ON
+        period (real SONY HB-F1XD, R13RST.BAS 2026-12-11: 10 frames ON and
+        5 OFF with a write every 15 frames)."""
         if self.blink_count != 0:
             self.blink_count -= 1
             if self.blink_count == 0:
