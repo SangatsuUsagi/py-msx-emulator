@@ -23,20 +23,20 @@ def _samples(buf: bytearray | None) -> list[int]:
 
 
 def test_key_click_level_value() -> None:
-    assert KEY_CLICK_LEVEL == 9288
+    assert KEY_CLICK_LEVEL == 4645
 
 
 def test_port_aa_write_setting_bit7_is_recorded() -> None:
     ppi = make_ppi(cycle=120)
     ppi.write_port(0xAA, 0x80)
-    assert ppi.click._events == [(120, 9288)]
+    assert ppi.click._events == [(120, 4645)]
 
 
 def test_port_ab_bit_set_reset_on_bit7_is_recorded() -> None:
     ppi = make_ppi()
     ppi.write_port(0xAB, 0x0F)  # bit 7 set
     ppi.write_port(0xAB, 0x0E)  # bit 7 reset
-    assert [level for _, level in ppi.click._events] == [9288, 0]
+    assert [level for _, level in ppi.click._events] == [4645, 0]
 
 
 def test_write_leaving_bit7_unchanged_records_nothing() -> None:
@@ -66,7 +66,7 @@ def test_mode_set_word_with_bit7_clear_records_nothing() -> None:
 def test_bit7_set_gives_click_level() -> None:
     ppi = make_ppi()
     ppi.write_port(0xAA, 0x80)
-    assert _samples(ppi.click.generate_samples(2, 0, 100)) == [9288, 9288]
+    assert _samples(ppi.click.generate_samples(2, 0, 100)) == [4645, 4645]
 
 
 def test_fresh_ppi_click_is_silent() -> None:

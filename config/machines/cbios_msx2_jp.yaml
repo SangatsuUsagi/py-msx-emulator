@@ -53,3 +53,8 @@ builtin_devices:
   - ref: memory_mapper_standard
 
 default_extensions: []
+
+# Output levels of a generic MSX2: the values measured on a real SONY HB-F1XD.
+audio:
+  cartridge_gain_db: 0
+  lowpass_hz: 19300

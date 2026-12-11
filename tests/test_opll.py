@@ -821,3 +821,23 @@ def test_a_counter_past_32_bits_is_rejected() -> None:
     state["eg_counter"] = 0x100000000
     with pytest.raises(SchemaError, match="eg_counter"):
         Opll().parse_state(state, "opll")
+
+
+# ---------------------------------------------------------------------------
+# Output gain (audio-ym2413 "OPLL output gain")
+# ---------------------------------------------------------------------------
+
+def _output_for_raw(raw: int) -> int:
+    """The first output sample when every native tick gives `raw`."""
+    from msx.opll import Opll
+
+    opll = Opll()
+    opll._update_output = lambda: raw  # type: ignore[method-assign]
+    return int.from_bytes(bytes(opll.generate_samples(1)), "little", signed=True)
+
+
+@pytest.mark.parametrize(("raw", "out"), [(1000, 2875), (-1, -3), (12000, 32767)])
+def test_output_gain_is_23_8(raw: int, out: int) -> None:
+    # audio-ym2413 "Gain is 23/8", "Negative samples floor", "Output clamps
+    # to signed 16-bit".
+    assert _output_for_raw(raw) == out

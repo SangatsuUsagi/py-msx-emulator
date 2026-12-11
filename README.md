@@ -14,7 +14,7 @@ This README is for users who run the emulator and for contributors. It assumes b
 
 Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. The specs are not published yet, but a later section describes their layout. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
-The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.10, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
+The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.11, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
 ### Verified hardware and software
 
@@ -166,7 +166,7 @@ An optional overlay cartridge for MSX-MUSIC, the MSX standard for FM sound. Enab
 | OPLL synthesis   | Python port of emu2413 v1.5.9: log-domain synthesis (log-sin + exp tables), hardware envelope-rate tables with key-scaling, AM/PM LFO, the YM2413 instrument ROM, and rhythm mode (register `0x0E`: bass drum, snare, tom, top cymbal, hi-hat) with the real short-noise / LFSR taps |
 
 - Known limitations:
-  - Output rate conversion uses an accumulate-and-average decimator (chip clk/72 → 44100 Hz), not the windowed-sinc resampler of emu2413. The analog-style low-pass removes the residual imaging.
+  - Output rate conversion uses an accumulate-and-average decimator (chip clk/72 → 44100 Hz), not the windowed-sinc resampler of emu2413. The averaging itself reduces the imaging; the output low-pass filter (above 19 kHz) removes only a small part of what remains.
   - The emulator includes only the YM2413 instrument set (no VRC7 or YMF281 banks).
   - No channel masking or stereo pan.
 
@@ -192,9 +192,11 @@ The author physically owns this cartridge and dumped its ROMs. Their SHA1 values
 
 ### Audio output filter
 
-An analog-style output low-pass filter (2-pole Butterworth) models the RC filter on the real MSX audio output. It removes residual imaging and aliasing from the mixed PSG/SCC/DAC/OPLL/key-click signal.
+A first-order low-pass filter models the RC filter on the real MSX audio output. Each machine YAML sets its cutoff (`audio.lowpass_hz`): 19300 Hz on the HB-F1XD and the C-BIOS MSX2 machines, 20000 Hz on the HB-10 and the C-BIOS MSX1 machines. These values make a PSG square wave fall at high frequencies about as it does on a real SONY HB-F1XD and HB-10 (2026-12-11 measurement: -2.47 dB and -0.65 dB at 16 kHz against 1 kHz). On the HB-10 the emulator falls 1.6 dB more at 16 kHz, because the PSG synthesis itself already falls there.
 
-- Implementation: `frontend/audio_filter.py`. The frontend applies it. The core's audio output is the unfiltered mix
+The machine YAML also sets the level of the cartridge sound (SCC, Majutsushi DAC, FM-PAC) against the PSG (`audio.cartridge_gain_db`). On the measured machines, FM at volume 0 is +3.49 dB (HB-F1XD) and +2.73 dB (HB-10) against PSG channel A at volume 15, and the emulator gives the same values within 0.1 dB. The FS-A1F value comes from public documentation (the mixing resistors) and is not verified on real hardware. The SCC level against the PSG is not measured.
+
+- Implementation: `frontend/audio_filter.py` (filter) and `msx/audio_mixer.py` (mix). The frontend applies the filter. The core's audio output is the unfiltered mix
 
 ### PPI (Programmable Peripheral Interface): Intel i8255
 
@@ -938,7 +940,7 @@ py-msx-emulator/
 ├── .github/workflows/     # GitHub CI (see Continuous integration)
 ├── __main__.py            # CLI entry point (python .)
 ├── frontend/
-│   ├── audio_filter.py    # Analog-style output low-pass (BiquadLowPass)
+│   ├── audio_filter.py    # Analog-style output low-pass (OnePoleLowPass)
 │   ├── frame_timer.py     # Frame pacing (60 fps NTSC / 50 fps PAL) + FPS measurement
 │   ├── sdl2_frontend.py   # SDL2 window, audio queueing, event loop
 │   ├── sdl2_joystick.py   # Physical joystick manager (SDL2)

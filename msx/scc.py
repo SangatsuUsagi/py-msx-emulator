@@ -7,9 +7,11 @@ from msx.boundary import AUDIO_SAMPLE_RATE
 from msx.clock import CPU_CLOCK_HZ
 from msx.snapshot_schema import check_int, check_int_list, check_list, check_object
 
-SCC_SCALE: int = 96         # per-channel amplitude scale, applied after the >> 4
-# A channel's level is ((wave * volume) >> 4) * SCC_SCALE (openMSX SCC.cc
-# `adjust`), so the peak stays (128 * 15) >> 4 = 120, and 120 * 96 = 11520.
+SCC_SCALE: int = 48         # per-channel amplitude scale, applied after the >> 4
+# A channel's level is ((wave * volume) >> 4) * SCC_SCALE, so the peak stays
+# (128 * 15) >> 4 = 120, and 120 * 48 = 5760. The scale is half openMSX SCC.cc's
+# `adjust` 96: every source is 6 dB below full scale, to leave the mix
+# headroom (audio-mixer).
 # PORT-NOTE: `>> 4` of a negative product must be an arithmetic (flooring)
 #   shift, as Python's is: -1920 >> 4 == -120 and -15 >> 4 == -1. Rust `>>` on
 #   i32, Zig `>>` on i32 (arithmetic for signed integers) and C/C++ `>>` on

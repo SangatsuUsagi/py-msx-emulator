@@ -591,14 +591,14 @@ def test_majutsushi_dac_write_stored() -> None:
     m = _maj()
     m.write(0x5000, 0xFF)
     assert m._last_dac == 0xFF
-    assert m.pcm._events[-1][1] == 32512
+    assert m.pcm._events[-1][1] == 16256
 
 
 def test_majutsushi_dac_write_masked_to_byte() -> None:
     m = _maj()
     m.write(0x5000, 0x1FF)
     assert m._last_dac == 0xFF
-    assert m.pcm._events[-1][1] == 32512
+    assert m.pcm._events[-1][1] == 16256
 
 
 def test_majutsushi_dac_write_does_not_affect_bank() -> None:
@@ -633,7 +633,7 @@ def test_majutsushi_generate_samples_max() -> None:
     m.write(0x5000, 0xFF)  # cycle=0, maps to sample 0 in frame [0,100)
     buf = m.generate_samples(2, 0, 100)
     s = struct.unpack_from("<h", buf, 0)[0]
-    assert s == (0xFF - 0x80) * 256  # 127 * 256 = 32512
+    assert s == (0xFF - 0x80) * 128  # 127 * 128 = 16256
 
 
 def test_majutsushi_generate_samples_min() -> None:
@@ -641,7 +641,7 @@ def test_majutsushi_generate_samples_min() -> None:
     m.write(0x5000, 0x00)
     buf = m.generate_samples(2, 0, 100)
     s = struct.unpack_from("<h", buf, 0)[0]
-    assert s == (0x00 - 0x80) * 256  # -128 * 256 = -32768
+    assert s == (0x00 - 0x80) * 128  # -128 * 128 = -16384
 
 
 def test_majutsushi_generate_samples_length() -> None:
@@ -666,7 +666,7 @@ def test_majutsushi_generate_samples_last_dac_persists() -> None:
     # next frame: no new events → uses _last_dac from previous frame
     buf = m.generate_samples(2, 100, 200)
     s = struct.unpack_from("<h", buf, 0)[0]
-    assert s == (0xC0 - 0x80) * 256
+    assert s == (0xC0 - 0x80) * 128
 
 
 def test_majutsushi_generate_samples_mid_frame_write() -> None:
@@ -680,7 +680,7 @@ def test_majutsushi_generate_samples_mid_frame_write() -> None:
     # sample 0: threshold = 0*100//4 = 0 < 50 → silence
     assert struct.unpack_from("<h", buf, 0)[0] == 0
     # sample 2: threshold = 2*100//4 = 50 → value applies
-    assert struct.unpack_from("<h", buf, 4)[0] == (0xFF - 0x80) * 256
+    assert struct.unpack_from("<h", buf, 4)[0] == (0xFF - 0x80) * 128
 
 
 def test_majutsushi_snapshot_restore_roundtrips_banks_and_last_dac() -> None:
@@ -706,7 +706,7 @@ def test_majutsushi_restored_level_holds_after_load() -> None:
     buf = m2.generate_samples(2, 0, 100)
     assert buf is not None
     for i in range(2):
-        assert struct.unpack_from("<h", buf, i * 2)[0] == (0xC0 - 0x80) * 256
+        assert struct.unpack_from("<h", buf, i * 2)[0] == (0xC0 - 0x80) * 128
 
 
 def test_majutsushi_snapshot_holds_write_not_yet_rendered() -> None:

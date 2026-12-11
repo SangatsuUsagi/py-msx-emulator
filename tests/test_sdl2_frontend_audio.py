@@ -90,3 +90,15 @@ def test_audio_device_opens_at_the_core_mix_rate() -> None:
     _init_sdl(sdl, "title", 768, 636, 256, 212)
     assert sdl.audio_spec_args is not None
     assert sdl.audio_spec_args[0] == AUDIO_SAMPLE_RATE
+
+
+def test_the_filter_uses_the_machines_cutoff() -> None:
+    # app-sdl2-audio "The filter uses the machine's cutoff".
+    from frontend.sdl2_frontend import _audio_filter_for
+    from host.machine_config import load_machine_config
+    from msx.machine_loader import build_machine
+    from tests.test_machine_config import _overrides, _spec
+
+    spec = _spec("hb_f1xd")
+    machine = build_machine(load_machine_config(spec, **_overrides(spec)).config)
+    assert _audio_filter_for(machine).cutoff == 19300

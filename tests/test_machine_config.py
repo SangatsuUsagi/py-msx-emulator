@@ -102,9 +102,9 @@ def test_machine_properties_are_integers() -> None:
 # The canonical documents' SHA-256, recorded at format version 2. The video
 # standard and the keyboard layout stay text in the document.
 _DOCUMENT_SHA256 = {
-    "cbios_msx1_eu": "9a4c005cb37a2dc7eeab8061cd57a323e69500503cdd79bc5ca242e9d5e252bc",
-    "cbios_msx1_jp": "87d3a596a2a90423ded0a841c4b9aabd2646db40e2079673db0c1e9eba7f43bb",
-    "hb_f1xd": "290b6e6b57e1325929cf59ca46b7bb1264887faef7f77752d7ca029ebd565a22",
+    "cbios_msx1_eu": "f888e2f3316b8b0f5a648647d850c8ebd06b884b57a8cb4d4bcfe81daf1d8d11",
+    "cbios_msx1_jp": "87fbfeabb75fdeee94dd807a5a4f193b1f37fdf38adee51947eaa0f8fe7de43c",
+    "hb_f1xd": "cb66a985d011c9701481c60e45069a0453b5cc3a3701be6ec7a7678bd0340210",
 }
 
 
@@ -194,7 +194,7 @@ def test_the_same_inputs_give_the_same_document_bytes(
     first = _document(cartridge1=_CART, mapper1="ASCII8")
     second = _document(cartridge1=_CART, mapper1="ASCII8")
     assert first == second
-    assert json.loads(first)["format_version"] == 9
+    assert json.loads(first)["format_version"] == 10
 
 
 def test_run_inputs_do_not_change_the_document(
@@ -302,6 +302,8 @@ def format_1_config(machine_id: str = "hb_10", keep_printer_port: bool = False):
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["cassette_port"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_printer_port:
@@ -322,6 +324,8 @@ def format_2_config(machine_id: str = "hb_10", keep_cassette_port: bool = False)
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_cassette_port:
         del document["machine"]["cassette_port"]
@@ -341,6 +345,8 @@ def format_3_config(machine_id: str = "cbios_msx2", keep_subslot: bool = False):
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     if not keep_subslot:
         del document["machine"]["ram_mapper_subslot"]
     config.document = json.dumps(document).encode("utf-8")
@@ -371,6 +377,8 @@ def format_4_config(machine_id: str = "hb_f1xd", keep_mapper_io: bool = False):
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     if not keep_mapper_io:
         del document["machine"]["mapper_io"]
     config.document = json.dumps(document).encode("utf-8")
@@ -409,6 +417,8 @@ def format_5_config(machine_id: str = "hb_f1xd", keep_psg_read_back: bool = Fals
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     if not keep_psg_read_back:
         del document["machine"]["psg_read_back"]
     config.document = json.dumps(document).encode("utf-8")
@@ -449,6 +459,8 @@ def format_6_config(machine_id: str = "hb_f1xd", keep_rtc_read_back: bool = Fals
     del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -486,6 +498,8 @@ def format_7_config(machine_id: str = "hb_f1xd", keep_psg_pin67_read: bool = Fal
         del document["machine"]["psg_pin67_read"]
     del document["machine"]["psg_keyboard_layout"]
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -520,6 +534,8 @@ def format_8_config(machine_id: str = "hb_10", keep_psg_keyboard_layout: bool = 
     document = json.loads(config.document)
     document["format_version"] = 8
     del document["machine"]["s1985_switched_io"]
+    del document["machine"]["cartridge_sound_gain"]
+    del document["machine"]["audio_lowpass_hz"]
     if not keep_psg_keyboard_layout:
         del document["machine"]["psg_keyboard_layout"]
     config.document = json.dumps(document).encode("utf-8")
@@ -586,7 +602,7 @@ def test_a_format_1_document_with_printer_port_is_rejected() -> None:
         build_machine(format_1_config(keep_printer_port=True))
 
 
-@pytest.mark.parametrize("version", [0, 10])
+@pytest.mark.parametrize("version", [0, 11])
 def test_an_unsupported_format_version_is_rejected(version: int) -> None:
     # machine-loader "An unsupported format version is rejected".
     config = format_1_config()
@@ -597,7 +613,7 @@ def test_an_unsupported_format_version_is_rejected(version: int) -> None:
         build_machine(config)
 
 
-@pytest.mark.parametrize(("version", "message"), [(10, "version 10, expected 1 to 9"),
+@pytest.mark.parametrize(("version", "message"), [(11, "version 11, expected 1 to 10"),
                                                   (1, "not valid JSON")])
 def test_a_document_that_is_not_strict_json_names_an_unsupported_version(
     version: int, message: str
@@ -1114,3 +1130,47 @@ def test_the_cassette_port_round_trips_through_the_document() -> None:
     document = _document("hb_10")
     assert json.loads(document)["machine"]["cassette_port"] is True
     assert parse_machine_config(document).spec.cassette_port is True
+
+
+def format_9_config(machine_id: str = "hb_10", keep_cartridge_sound_gain: bool = False):
+    """A machine's config with its document written as format version 9."""
+    spec = _spec(machine_id)
+    config = load_machine_config(spec, **_overrides(spec)).config
+    document = json.loads(config.document)
+    document["format_version"] = 9
+    del document["machine"]["audio_lowpass_hz"]
+    if not keep_cartridge_sound_gain:
+        del document["machine"]["cartridge_sound_gain"]
+    config.document = json.dumps(document).encode("utf-8")
+    return config
+
+
+def test_a_format_9_document_has_unity_cartridge_gain_and_a_20_khz_low_pass() -> None:
+    # machine-loader "A format 9 document has unity cartridge gain and a 20 kHz
+    # low-pass".
+    spec = parse_machine_config(format_9_config().document).spec
+    assert spec.cartridge_sound_gain == 256
+    assert spec.audio_lowpass_hz == 20000
+
+
+def test_a_format_9_document_with_cartridge_sound_gain_is_rejected() -> None:
+    # machine-loader "A format 9 document with cartridge_sound_gain is rejected".
+    with pytest.raises(MachineLoadError, match="cartridge_sound_gain"):
+        build_machine(format_9_config(keep_cartridge_sound_gain=True))
+
+
+def test_the_audio_levels_round_trip_through_the_document() -> None:
+    # machine-loader "The audio levels round-trip through the document".
+    parsed = parse_machine_config(_document("hb_10"))
+    assert parsed.spec.cartridge_sound_gain == 235
+    assert parsed.spec.audio_lowpass_hz == 20000
+
+
+@pytest.mark.parametrize(("machine_id", "cutoff"), [("hb_10", 20000), ("hb_f1xd", 19300)])
+def test_the_core_reports_the_machines_low_pass_cutoff(machine_id: str, cutoff: int) -> None:
+    # machine-core "The cutoff comes from the machine".
+    spec = _spec(machine_id)
+    machine = build_machine(load_machine_config(spec, **_overrides(spec)).config)
+    value = machine.audio_lowpass_hz()
+    assert type(value) is int
+    assert value == cutoff

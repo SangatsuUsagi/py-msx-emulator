@@ -11,10 +11,11 @@ from msx.machine_spec import PpiControlRead
 from msx.memory import Memory
 
 # Key-click output while Port C bit 7 is 1: the PSG single-channel maximum
-# (12287) scaled by openMSX's click-to-PSG ratio -- KeyClick writes 0xFF/0x80
+# (6144) scaled by openMSX's click-to-PSG ratio -- KeyClick writes 0xFF/0x80
 # to a DACSound8U (127/128 of full scale), and its machine configs give the PPI
-# sound volume 16000 against the PSG's 21000. 12287 * 127/128 * 16000/21000.
-KEY_CLICK_LEVEL: int = 9288
+# sound volume 16000 against the PSG's 21000. 6144 * 127/128 * 16000/21000,
+# rounded.
+KEY_CLICK_LEVEL: int = 4645
 # Control word bit 3: 1 sets the Port C upper half (bits 7-4) to input.
 _CTRL_PORT_C_UPPER_INPUT = 0x08
 # Port C bit 4: the tape motor, 0 = on.

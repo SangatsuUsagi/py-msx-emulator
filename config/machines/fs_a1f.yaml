@@ -98,3 +98,11 @@ builtin_devices:
   - ref: memory_mapper_standard
 
 default_extensions: []
+
+# Output levels: not verified on real hardware. The EMC-NX0039 audio hybrid
+# takes the cartridge sound through 150k on Panasonic units and 220k on Sony
+# units (PSG 100k on both), so the cartridge sound is 20*log10(220/150) =
+# 3.33 dB above the HB-F1XD's. The cutoff is the HB-F1XD's.
+audio:
+  cartridge_gain_db: 3.33
+  lowpass_hz: 19300

@@ -176,6 +176,15 @@ class MachineSpec:
     # device.
     has_s1985_switched_io: bool = False
 
+    # Weight of the cartridge sound pin (SCC, Majutsushi DAC, OPLL) against
+    # the PSG in the mix, Q8 (256 = unity), resolved from the machine YAML's
+    # audio.cartridge_gain_db.
+    cartridge_sound_gain: int = 256
+
+    # Cutoff in Hz of the output low-pass the frontend applies to the core's
+    # PCM, from the machine YAML's audio.lowpass_hz.
+    audio_lowpass_hz: int = 20000
+
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves
     # every machine configured before this became configurable.

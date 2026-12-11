@@ -426,7 +426,7 @@ Five sources render audio:
 
 Each one renders signed 16-bit mono PCM at 44,100 Hz. A frame has 735 samples on NTSC machines and 882 on PAL machines.
 
-At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. This happens with or without a frontend, so the chips advance the same way in a headless run (a run with no window and no audio output). The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
+At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. The sources on the cartridge sound pin (SCC, Majutsushi DAC and OPLL) are weighted by the machine's cartridge sound gain G, in Q8 (256 is unity): each sample is `PSG + click + ((SCC + DAC + OPLL) * G) >> 8`. The machine YAML's `audio.cartridge_gain_db` sets G (see [Machine YAML](#machine-yaml-configmachinesyaml)). Each source has a maximum about 6 dB below full scale (PSG channel 6144, key click 4645, SCC channel 5760, OPLL gain 23/8), so a normal mix does not clip. This happens with or without a frontend, so the chips advance the same way in a headless run (a run with no window and no audio output). The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
 
 ### DAC channels (EventDac)
 
@@ -451,9 +451,9 @@ The emulator therefore integrates the tone of each channel over the output sampl
 
 ### Output low-pass filter
 
-`frontend/audio_filter.py` (`BiquadLowPass`) is a stateful 2-pole Butterworth low-pass filter (8 kHz, RBJ coefficients, Direct Form I). The frontend applies it to each frame's PCM from the machine. It models the analog RC filter on the real MSX audio output. It uses floating point, so it stays out of the core: the core's audio output is the same on every host. The frontend owns a single instance, which carries its `x1/x2/y1/y2` state across frames. The reset hotkey clears it.
+`frontend/audio_filter.py` (`OnePoleLowPass`) is a stateful first-order low-pass filter. It uses the bilinear transform with a prewarped cutoff: `K = tan(pi * fc / 44100)`, `b0 = b1 = K / (1 + K)`, `a1 = (K - 1) / (1 + K)`. The gain at DC is 1, and the response has a zero at the Nyquist frequency. The frontend applies it to each frame's PCM from the machine. It models the analog RC filter on the real MSX audio output. It uses floating point, so it stays out of the core: the core's audio output is the same on every host. The frontend owns a single instance, which carries its state across frames. The reset hotkey clears it.
 
-The filter removes the residual high-frequency imaging and aliasing that point-sampling synthesis leaves near Nyquist. The audible band and the overall level stay almost the same, because the energy of real PSG music is far below the cutoff.
+The cutoff `fc` is the machine's `audio_lowpass_hz()` (from `audio.lowpass_hz` in the machine YAML, 20000 Hz when absent). The values come from a measurement of a PSG square wave from 250 Hz to 16 kHz on a real SONY HB-F1XD and HB-10 (2026-12-11). The PSG synthesis averages the tone over each 44.1 kHz sample, so its output already falls 1.87 dB at 16 kHz. The cutoff is therefore fitted to the PSG output after the filter, not to the filter alone: 19300 Hz gives -2.61 dB at 16 kHz (HB-F1XD measured -2.47 dB). The HB-10 measured only -0.65 dB, so its machines use the maximum, 20000 Hz (-2.29 dB).
 
 ---
 
@@ -668,6 +668,8 @@ vram_kb: 128 # documentation only (see the note above)
 | `rom_base`                  | string        | `roms/cbios` | Directory (relative to the project root) for the `file` of every `rom:` block                                                                                                                                                                                                            |
 | `video_standard`            | string        | `ntsc`       | `ntsc` → 59,736 T-states / 262 lines per frame. `pal` → 71,364 / 313 (used by `cbios_msx1_eu` and `cbios_msx2_eu`). Also selects the real-time pacing target of the SDL2 frontend (60 fps NTSC / 50 fps PAL). The loader lowercases the value. Any other value raises `MachineLoadError` |
 | `cpu.m1_wait_states`        | int           | `0`          | Extra T-states per Z80 M1 cycle, 0-15 (the core rejects other values). See [CPU emulation](#cpu-emulation) above                                                                                                                                                                         |
+| `audio.cartridge_gain_db`   | number        | `0`          | Level of the cartridge sound (SCC, Majutsushi DAC, OPLL) against the PSG, -12 to +12 dB. The loader converts it to the Q8 gain `round(256 * 10^(dB / 20))`. See [Audio](#audio)                                                                                                         |
+| `audio.lowpass_hz`          | int           | `20000`      | Cutoff of the output low-pass filter, 1000-20000 Hz. See [Output low-pass filter](#output-low-pass-filter). Any other key in `audio`, or a value out of range, raises `MachineLoadError`                                                                                                 |
 | `cpu.type`, `cpu.clock_mhz` | string, float | (none)       | Documentation only. The loader never reads them                                                                                                                                                                                                                                          |
 | `slots.primary`             | mapping       | (none)       | Keys `0`-`3`. The loader reads only `0` and `3` (below)                                                                                                                                                                                                                                  |
 | `builtin_devices`           | list          | `[]`         | See below                                                                                                                                                                                                                                                                                |
@@ -1018,7 +1020,7 @@ The machine definition reaches the core in two layers:
 1. **Authored YAML** (`config/machines`, `config/devices`, `config/extensions`). It keeps its comments about the hardware, and only the host reads it (see [Machine and extension YAML schema](#machine-and-extension-yaml-schema)).
 2. **The MachineConfig document**, which `load_machine_config()` makes from the YAML and the command-line choices. It is RFC 8785 (JCS) canonical JSON: UTF-8, sorted keys, no whitespace, integers only. It holds the resolved machine, the cartridges per slot with their mapper (never `auto`), and the extension overlays. `msx/machine_config.py` encodes and parses it. `msx/machine_config.schema.json` (JSON Schema draft 2020-12) describes it. The tests read the schema, and the core never does.
 
-`format_version` is `9`. The encoder writes only 9. The parser also reads formats 1 to 8 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
+`format_version` is `10`. The encoder writes only 10. The parser also reads formats 1 to 9 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
 
 | Key                  | Added in format | Value in an older document                                              |
 | -------------------- | --------------- | ----------------------------------------------------------------------- |
@@ -1030,13 +1032,15 @@ The machine definition reaches the core in two layers:
 | `rtc_read_back`      | 7               | `plain`                                                                 |
 | `psg_pin67_read`     | 8               | `plain`                                                                 |
 | `psg_keyboard_layout` | 9              | `jis`                                                                   |
+| `cartridge_sound_gain` | 10            | `256` (unity)                                                           |
+| `audio_lowpass_hz`   | 10              | `20000`                                                                 |
 
 `tests/vectors/canonical_json.json` lists inputs with their canonical form and its SHA-256, inputs the reader refuses, and base64 blobs, so another implementation of the core can check its own writer and reader.
 
 Every ROM in the document is a reference `{name, size, sha1, pages}`. `name` is a bare file name, used only as a label. `sha1` is the SHA1 of the bytes that the host read. The images travel in `MachineConfig.roms` by that SHA1. The parser is strict. It rejects:
 
 - an unknown or missing key, a wrong type or range, a float, and a duplicate key
-- a `format_version` other than 1 to 9
+- a `format_version` other than 1 to 10
 - a name outside a closed set (mapper, FDC controller, connection style and their pair, flat-extension device, sub-slot device, I/O device)
 - a device that needs a ROM and has none, and a `ram_mapper` without `size_kb`
 - a ROM image that is absent or whose size or SHA1 differs from its reference
@@ -1113,7 +1117,7 @@ persist_dirty_media(machine, sram_paths(config), disk_files)  # write SRAM/CMOS/
 release_machine(machine)
 ```
 
-The SDL2 frontend (`frontend/sdl2_frontend.py`) follows the same pattern. Each frame, it passes the frame of its input builder to `step_frame`. It uploads `out.video_pixels` when the core rendered the frame (`out.video_width` is not 0). It passes `out.audio` through `BiquadLowPass` (`frontend/audio_filter.py`) and queues it to SDL. On exit, `__main__.py` calls `persist_dirty_media`. A frontend with no host side of its own can keep the document and the ROM images of one run (see [MachineConfig document](#machineconfig-document)).
+The SDL2 frontend (`frontend/sdl2_frontend.py`) follows the same pattern. Each frame, it passes the frame of its input builder to `step_frame`. It uploads `out.video_pixels` when the core rendered the frame (`out.video_width` is not 0). It passes `out.audio` through `OnePoleLowPass` (`frontend/audio_filter.py`) at the machine's `audio_lowpass_hz()` and queues it to SDL. On exit, `__main__.py` calls `persist_dirty_media`. A frontend with no host side of its own can keep the document and the ROM images of one run (see [MachineConfig document](#machineconfig-document)).
 
 ### Porting the core
 
@@ -1127,7 +1131,7 @@ The host takes the audio rate, the frame height and the media sizes, the cartrid
 
 #### ABI version
 
-The header is ABI version 1.10. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
+The header is ABI version 1.11. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
 - An added function or constant raises the minor version.
 - A changed or removed declaration or macro value raises the major version and resets the minor version to 0.

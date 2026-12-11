@@ -76,3 +76,11 @@ builtin_devices:
     # (verified on a real HB-F1XD).
 
 default_extensions: []
+
+# Output levels measured on a real SONY HB-F1XD (2026-12-11): the cartridge
+# sound pin is the reference (0 dB), and a PSG square wave falls 2.47 dB at
+# 16 kHz; a one-pole low-pass at 19300 Hz on top of the core's PSG output
+# gives 2.61 dB.
+audio:
+  cartridge_gain_db: 0
+  lowpass_hz: 19300
