@@ -51,7 +51,7 @@ def _duration(units: int, lines: int, table: tuple[tuple[int, int], ...], kind: 
 _G4 = 0x06  # SCREEN 5: 256 dots, 4 bpp, 2 dots/byte
 _G5 = 0x08  # SCREEN 6: 512 dots, 2 bpp, 4 dots/byte
 _G6 = 0x0A  # SCREEN 7: 512 dots, 4 bpp, 2 dots/byte
-_G7 = 0x0C  # SCREEN 8: 256 dots, 8 bpp, 1 dot/byte
+_G7 = 0x0E  # SCREEN 8: 256 dots, 8 bpp, 1 dot/byte
 
 _CE = 0x01
 _BD = 0x10
@@ -195,7 +195,7 @@ def test_graphic5_colour_is_masked_to_two_bits() -> None:
 def test_graphic7_line_pitch_is_256_bytes() -> None:
     vdp = _make_vdp(_G7)
     _dispatch(vdp, cmd_code=0x5, dx=0, dy=1, clr=0x5A)
-    assert vdp.vram[256] == 0x5A
+    assert vdp.vram[phys(_G7, 256)] == 0x5A
 
 
 # ---------------------------------------------------------------------------
@@ -1110,7 +1110,9 @@ def test_lmcm_keeps_its_dispatch_geometry_after_a_mode_switch() -> None:
     vdp.vram[0] = 0xAB
     vdp.vram[1] = 0xCD
     _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=4, ny=1)  # LMCM in GRAPHIC 4
-    _write_reg(vdp, 0, _G7)  # 8-bit dots from here on, but not for this LMCM
+    # M5+M4 without M3: 8-bit dots from here on, but not for this LMCM
+    # (linear, so the bytes stay where GRAPHIC 4 put them).
+    _write_reg(vdp, 0, 0x0C)
     assert [_read_status(vdp, 7) for _ in range(4)] == [0xA, 0xB, 0xC, 0xD]
 
 # ---------------------------------------------------------------------------

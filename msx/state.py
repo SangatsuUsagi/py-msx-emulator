@@ -158,7 +158,7 @@ if TYPE_CHECKING:
 #   line by line"). The same version also adds s1985, the S1985 switched
 #   I/O device, None when the machine has none (io-s1985). One version per
 #   release: these changes go out together.
-CURRENT_FORMAT_VERSION: int = 28
+CURRENT_FORMAT_VERSION: int = 29
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40
