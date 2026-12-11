@@ -25,7 +25,7 @@ def test_r13_zero_holds_off() -> None:
     vdp = V9938()
     _write_reg(vdp, 13, 0x00)
     for _ in range(50):
-        vdp.increment_frame()
+        vdp.advance_blink()
     assert vdp.blink_state is False
     assert vdp.blink_count == 0
 
@@ -34,7 +34,7 @@ def test_r13_on_time_only_holds_on() -> None:
     vdp = V9938()
     _write_reg(vdp, 13, 0xF0)
     for _ in range(200):
-        vdp.increment_frame()
+        vdp.advance_blink()
     assert vdp.blink_state is True
     assert vdp.blink_count == 0
 
@@ -43,7 +43,7 @@ def test_r13_off_time_only_holds_off() -> None:
     vdp = V9938()
     _write_reg(vdp, 13, 0x0F)
     for _ in range(200):
-        vdp.increment_frame()
+        vdp.advance_blink()
     assert vdp.blink_state is False
     assert vdp.blink_count == 0
 
@@ -54,13 +54,13 @@ def test_periodic_r13_alternates_on_and_off() -> None:
     assert vdp.blink_state is True
     assert vdp.blink_count == 20
     for _ in range(19):
-        vdp.increment_frame()
+        vdp.advance_blink()
     assert vdp.blink_state is True
-    vdp.increment_frame()  # 20th advance: ON period over
+    vdp.advance_blink()  # 20th advance: ON period over
     assert vdp.blink_state is False
     assert vdp.blink_count == 10
     for _ in range(10):
-        vdp.increment_frame()  # 30th advance: OFF period over
+        vdp.advance_blink()  # 30th advance: OFF period over
     assert vdp.blink_state is True
     assert vdp.blink_count == 20
 
@@ -69,7 +69,7 @@ def test_rewriting_r13_restarts_the_on_period() -> None:
     vdp = V9938()
     _write_reg(vdp, 13, 0x22)
     for _ in range(25):
-        vdp.increment_frame()
+        vdp.advance_blink()
     assert vdp.blink_state is False
     _write_reg(vdp, 13, 0x22)
     assert vdp.blink_state is True
@@ -237,3 +237,67 @@ def test_r12_write_is_logged_for_banded_rendering() -> None:
     vdp.display_line = 50
     _write_reg(vdp, 12, 0x4A)
     assert any(getattr(e, "reg", None) == 12 for e in vdp._reg_write_log)
+
+
+# ---------------------------------------------------------------------------
+# When the timer steps (openspec vdp-v9938 "V9938 R#13 blink timer": where
+# vertical blanking starts; real SONY HB-F1XD R13RST.BAS 2026-12-11)
+# ---------------------------------------------------------------------------
+
+_DUMMY_EXTROM = bytes(16384)
+
+
+def _rom_writing_r13(reload: int) -> bytes:
+    """LD B,1; then EI; HALT; JR $-2. The IM 1 handler reads S#0 (clears
+    F) and, when DJNZ reaches 0, writes R#13 = 0x11 and loads B with
+    `reload` (0 = 256 frames). It ends with EI; JP 0002h (no RAM for a
+    return address)."""
+    rom = bytearray(32768)
+    rom[0:6] = bytes([0x06, 0x01, 0xFB, 0x76, 0x18, 0xFC])
+    rom[0x38:0x38 + 18] = bytes([
+        0xDB, 0x99,              # IN A,(99h)  (S#0: clears F)
+        0x10, 0x0A,              # DJNZ skip
+        0x06, reload,            # LD B,reload
+        0x3E, 0x11, 0xD3, 0x99,  # LD A,11h; OUT (99h),A
+        0x3E, 0x8D, 0xD3, 0x99,  # LD A,8Dh; OUT (99h),A  -> R#13
+        0xFB, 0xC3, 0x02, 0x00,  # skip: EI; JP 0002h
+    ])
+    return bytes(rom)
+
+
+def _rendered_blink_states(reload: int, frames: int) -> list[bool]:
+    """blink_state as each frame is rendered (just before the step)."""
+    from tests.factories import make_machine_msx2
+
+    machine = make_machine_msx2(_rom_writing_r13(reload), _DUMMY_EXTROM)
+    vdp = machine.vdp
+    assert isinstance(vdp, V9938)
+    vdp.regs[0] = 0x06    # GRAPHIC 4
+    vdp.regs[1] = 0x60    # BL, IE0
+    vdp.regs[15] = 0
+    machine.cpu.registers.SP = 0xF000
+    machine.cpu.im = 1
+    seen: list[bool] = []
+    advance = vdp.advance_blink
+
+    def record_and_advance() -> None:
+        seen.append(vdp.blink_state)
+        advance()
+
+    vdp.advance_blink = record_and_advance  # type: ignore[method-assign]
+    for _ in range(frames):
+        machine.run_frame(skip_render=True)
+    return seen
+
+
+def test_a_write_in_the_vblank_interrupt_shows_a_full_on_period() -> None:
+    states = _rendered_blink_states(0, 30)
+    first = states.index(True)
+    assert not any(states[:first])
+    assert states[first:first + 20] == [True] * 10 + [False] * 10
+
+
+def test_a_write_every_15_frames_gives_10_on_and_5_off() -> None:
+    states = _rendered_blink_states(15, 60)
+    first = states.index(True)
+    assert states[first:first + 45] == ([True] * 10 + [False] * 5) * 3
