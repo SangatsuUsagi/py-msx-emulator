@@ -477,6 +477,8 @@ class V9938CmdEngineState(TypedDict):
     hmmv: V9938HmmvFollowState
     line_units: int
     cost_set: int
+    prev_dx: int
+    prev_dy: int
 
 
 class V9938State(TypedDict):
@@ -675,6 +677,8 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "hmmv": _parse_hmmv_follow(engine["hmmv"], f"{engine_label}.hmmv"),
         "line_units": _state_int(engine, engine_label, "line_units", 0, 512),
         "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
+        "prev_dx": _state_int(engine, engine_label, "prev_dx", 0, 0x1FF),
+        "prev_dy": _state_int(engine, engine_label, "prev_dy", 0, 0x3FF),
     }
     cmd_remaining = _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX)
     _check_hmmv_follow(cmd_engine, f"{engine_label}.hmmv")
@@ -784,6 +788,11 @@ class V9938:
     # transfers now take Y from the live DY/SY registers; these stay for the
     # save state (cmd_engine sy/dy) and for inspection.
     _cmd_dy: int = field(default=0, init=False, repr=False)
+    # DX and DY as the previous command left them (after its write-back).
+    # With R#0 = 0x0C, PSET, LMMV and HMMV write at that X and at that Y's
+    # bit 0 (real SONY HB-F1XD R0CMD2/R0CMD3; _cmd_undefined_bitmap).
+    _prev_dx: int = field(default=0, init=False, repr=False)
+    _prev_dy: int = field(default=0, init=False, repr=False)
     _cmd_sx: int = field(default=0, init=False, repr=False)  # LMCM source origin
     _cmd_sy: int = field(default=0, init=False, repr=False)
     _cmd_nx: int = field(default=0, init=False, repr=False)
@@ -1054,6 +1063,7 @@ class V9938:
             "tr_delay": self._tr_delay,
             "hmmv": self._snapshot_hmmv_follow(),
             "line_units": self._cmd_line_units, "cost_set": self._cmd_cost_set,
+            "prev_dx": self._prev_dx, "prev_dy": self._prev_dy,
         }
         return {
             "palette": list(self.palette),
@@ -1122,6 +1132,8 @@ class V9938:
         self._restore_hmmv_follow(engine["hmmv"])
         self._cmd_line_units = engine["line_units"]
         self._cmd_cost_set = engine["cost_set"]
+        self._prev_dx = engine["prev_dx"]
+        self._prev_dy = engine["prev_dy"]
         self._line_kind = self._kind_of_line(self.display_line)
 
     @property
@@ -1220,6 +1232,8 @@ class V9938:
         self._drop_hmmv_follow()
         self._cmd_line_units = 0
         self._cmd_cost_set = _COST_SET_BITMAP
+        self._prev_dx = 0
+        self._prev_dy = 0
         self._cmd_transfer = False
         self._tr_delay = 0
         self._cmd_x = 0
@@ -1816,7 +1830,16 @@ class V9938:
         self._cmd_x = 0
         self._cmd_y += 1
         self._cmd_ny = lines_left - 1
+        if lines_left == 1:
+            self._record_end_point()
         return lines_left == 1
+
+    def _record_end_point(self) -> None:
+        """Keep DX and DY as this command leaves them, for the next R#0 =
+        0x0C command (_cmd_undefined_bitmap)."""
+        regs = self.cmd_regs
+        self._prev_dx = regs[4] | ((regs[5] & 0x01) << 8)
+        self._prev_dy = self._cmd_reg10(_REG_DY)
 
     def _dispatch_command(self) -> None:
         """Execute or start the command written to R46 (cmd_regs[14]).
@@ -1883,8 +1906,16 @@ class V9938:
         # alone leave it (real SONY HB-F1XD, CMDSCAN8/CMDSCAN9 2026-12-07).
         self._status8 = ops.sx & 0xFF
         self._status9 = 0xFE | ((ops.sx >> 8) & 0x01)
+        self._run_command(cmd, ops)
+        self._record_end_point()
+
+    def _run_command(self, cmd: int, ops: _CmdOperands) -> None:
+        """Run a dispatched command (not STOP or a reserved code)."""
         if self._cmd_non_bitmap:
             self._dispatch_non_bitmap(cmd, ops)
+            return
+        if (self.regs[0] & 0x0E) == 0x0C and cmd in (_CMD_PSET, _CMD_LMMV, _CMD_HMMV):
+            self._cmd_undefined_bitmap(cmd, ops)
             return
 
         if cmd == _CMD_POINT:
@@ -1912,6 +1943,58 @@ class V9938:
         else:
             # HMMC (0xF) or LMMC (0xB): CPU-feed transfer.
             self._cmd_cpu_feed(cmd, ops)
+
+    def _cmd_undefined_bitmap(self, cmd: int, ops: _CmdOperands) -> None:
+        """PSET, LMMV or HMMV with R#0 = 0x0C (M5 and M4, no M3).
+
+        A real SONY HB-F1XD (R0CMD2, R0CMD3) writes one byte per line in
+        GRAPHIC 4 geometry, at the X the previous command left in DX and
+        with Y bit 0 from the DY it left: every dot of a line lands in that
+        byte. PSET and LMMV write the colour's low nibble, HMMV the byte.
+        Clipping, write-back and time are those of the GRAPHIC 7 path. The
+        logical operation is applied once per line (XOR with several dots
+        is not measured).
+        """
+        if cmd == _CMD_PSET:
+            if not ops.dst_ext:
+                self._undefined_bitmap_nibble_write(ops.dy, ops.clr, ops.log)
+            return
+        lines = _clip_ny(ops.dy, ops.ny, ops.diy)
+        if cmd == _CMD_LMMV:
+            units = _clip_nx_dot(ops.dx, ops.nx, ops.dix, ops.sw)
+        else:
+            units = _clip_nx_byte(ops.dx, ops.nx, ops.dix, self._cmd_ppb, self._cmd_bpl)
+        if not ops.dst_ext and units:
+            for row in range(lines):
+                y = ops.dy + row * ops.ys
+                if cmd == _CMD_LMMV:
+                    self._undefined_bitmap_nibble_write(y, ops.clr, ops.log)
+                else:
+                    self.vram[self._undefined_bitmap_addr(y)] = ops.clr
+        self._write_back_lines(lines, ops.ys, move_sy=False, move_dy=True)
+        self._cmd_active = True
+        self._status2 |= _S2_CE
+        self._cmd_remaining = self._cmd_cycles(units, lines, _COST_SET_BITMAP)
+
+    def _undefined_bitmap_addr(self, y: int) -> int:
+        """The byte an R#0 = 0x0C command writes for line y: GRAPHIC 4
+        geometry at the previous DX, Y bit 0 from the previous DY."""
+        row = (y & 0x3FE) | (self._prev_dy & 0x01)
+        return (row * 128 + (self._prev_dx >> 1)) & 0x1FFFF
+
+    def _undefined_bitmap_nibble_write(self, y: int, color: int, log: int) -> None:
+        """Write the colour's low nibble at line y's byte, high nibble for
+        an even previous DX, with the LOG rules of _vram_pixel_write."""
+        src = color & 0x0F
+        if (log & 0x7) > 4:
+            return
+        if (log & 0x8) and src == 0:
+            return
+        addr = self._undefined_bitmap_addr(y)
+        shift = 0 if self._prev_dx & 1 else 4
+        old = self.vram[addr]
+        result = _apply_log(src, (old >> shift) & 0x0F, log & 0x7, 0x0F) & 0x0F
+        self.vram[addr] = (old & ~(0x0F << shift) & 0xFF) | (result << shift)
 
     def _dispatch_non_bitmap(self, cmd: int, ops: _CmdOperands) -> None:
         """Run a command outside GRAPHIC 4-7.

@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 28
+      "const": 29
     },
     "machine_type": {
       "enum": [
@@ -2434,6 +2434,16 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
+        "prev_dx": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "prev_dy": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
         "hmmv": {
           "$ref": "#/$defs/V9938HmmvFollowState"
         }
@@ -2453,6 +2463,8 @@
         "nx",
         "ny",
         "ppb",
+        "prev_dx",
+        "prev_dy",
         "sx",
         "sy",
         "tr_delay",

@@ -11,12 +11,13 @@ from __future__ import annotations
 import pytest
 
 from msx.vdp.v9938 import _HMMV_COST16, V9938, parse_v9938_state
+from tests.planar_vram import phys
 
 _G1 = 0x00
 _G2 = 0x02
 _G3 = 0x04
 _G4 = 0x06
-_G7 = 0x0C
+_G7 = 0x0E
 _R1_BASE = 0x60  # display on, IE0 on
 _M1 = 0x10  # R#1 bit 4
 _M2 = 0x08  # R#1 bit 3
@@ -200,7 +201,7 @@ def test_an_hmmv_started_in_graphic_7_does_not_change() -> None:
     vdp.tick(100)
     _write_reg(vdp, 0, _G1)
     _finish(vdp)
-    expected = {row * 256 + col for row in range(4) for col in range(16)}
+    expected = {phys(_G7, row * 256 + col) for row in range(4) for col in range(16)}
     assert _written(vdp) == expected
 
 
