@@ -426,7 +426,7 @@ R#44（COL）への書き込みが、HMMC/LMMC の転送ラッチ（`_cmd_transf
 
 どれも 44,100 Hz の符号付き 16 ビットモノラル PCM を作ります。1 フレームあたり、NTSC のマシンでは 735 サンプル、PAL のマシンでは 882 サンプルになります。
 
-`Machine.run_frame()` の最後に、`AudioMixer`（`msx/audio_mixer.py`）がマシンにあるチップの出力を足し、16 ビットに収めます。フロントエンドの有無に関係なく行うので、ヘッドレスの実行（ウィンドウも音声出力も持たない実行）でもチップの状態は同じように進みます。SDL2 フロントエンドは `step_frame` の `FrameOutput` でそのバッファを受け取り（[フレームの実行](#フレームの実行) を参照）、出力ローパスフィルタを通して SDL のキューに積みます。マシンが持つのは最新の 1 フレーム分だけなので、受け取られない音声がたまることはありません。
+`Machine.run_frame()` の最後に、`AudioMixer`（`msx/audio_mixer.py`）がマシンにあるチップの出力を足し、16 ビットに収めます。カートリッジのサウンド端子に来る音源（SCC、Majutsushi DAC、OPLL）には、マシンのカートリッジ音量ゲイン G（Q8、256 で等倍）をかけます。各サンプルは `PSG + クリック + ((SCC + DAC + OPLL) * G) >> 8` です。G はマシンの YAML の `audio.cartridge_gain_db` で決まります（[マシン YAML](#マシン-yamlconfigmachinesyaml) を参照）。各音源の最大はフルスケールより約 6 dB 低い値（PSG の 1 チャンネル 6144、キークリック 4645、SCC の 1 チャンネル 5760、OPLL のゲイン 23/8）なので、普通のミックスではクリップしません。フロントエンドの有無に関係なく行うので、ヘッドレスの実行（ウィンドウも音声出力も持たない実行）でもチップの状態は同じように進みます。SDL2 フロントエンドは `step_frame` の `FrameOutput` でそのバッファを受け取り（[フレームの実行](#フレームの実行) を参照）、出力ローパスフィルタを通して SDL のキューに積みます。マシンが持つのは最新の 1 フレーム分だけなので、受け取られない音声がたまることはありません。
 
 ### DAC チャンネル（EventDac）
 
@@ -451,9 +451,9 @@ Majutsushi DAC とキークリック（PPI のポート C のビット 7）は�
 
 ### 出力ローパスフィルタ
 
-`frontend/audio_filter.py`（`BiquadLowPass`）は、状態を持つ 2 極バターワースのローパスフィルタです（8 kHz、RBJ の係数、Direct Form I）。フロントエンドが、マシンから受け取った毎フレームの PCM にこのフィルタをかけます。このフィルタは、実機の MSX のアナログ音声出力にある RC フィルタを模しています。浮動小数点を使うので、コアには置きません。そのため、コアの音声出力はどのホストでも同じになります。フロントエンドが 1 つのインスタンスを持ち、`x1/x2/y1/y2` の状態をフレームをまたいで保ちます。リセットのホットキーで状態を消します。
+`frontend/audio_filter.py`（`OnePoleLowPass`）は、状態を持つ 1 次のローパスフィルタです。カットオフをプリワープした双一次変換を使います：`K = tan(pi * fc / 44100)`、`b0 = b1 = K / (1 + K)`、`a1 = (K - 1) / (1 + K)`。直流のゲインは 1 で、ナイキスト周波数に零点があります。フロントエンドが、マシンから受け取った毎フレームの PCM にこのフィルタをかけます。このフィルタは、実機の MSX のアナログ音声出力にある RC フィルタを模しています。浮動小数点を使うので、コアには置きません。そのため、コアの音声出力はどのホストでも同じになります。フロントエンドが 1 つのインスタンスを持ち、状態をフレームをまたいで保ちます。リセットのホットキーで状態を消します。
 
-フィルタは、点サンプリングの合成がナイキスト周波数の近くに残す高域のイメージングとエイリアシングを取り除きます。実際の PSG の音楽のエネルギーはカットオフよりずっと低いので、聞こえる帯域と全体の音量はほとんど変わりません。
+カットオフ `fc` はマシンの `audio_lowpass_hz()` です（マシンの YAML の `audio.lowpass_hz`、ないときは 20000 Hz）。値は、実機の SONY HB-F1XD と HB-10 で、250 Hz から 16 kHz の PSG の矩形波を測った結果から決めました（2026-12-11）。PSG の合成は音を 44.1 kHz の 1 サンプルごとに平均するので、その出力は 16 kHz ですでに 1.87 dB 下がっています。そのため、カットオフはフィルタ単体ではなく、フィルタを通した後の PSG の出力に合わせました。19300 Hz で 16 kHz は -2.61 dB です（HB-F1XD の実測は -2.47 dB）。HB-10 の実測は -0.65 dB しか下がらないので、HB-10 のマシンは最大値の 20000 Hz（-2.29 dB）を使います。
 
 ---
 
@@ -668,6 +668,8 @@ vram_kb: 128 # 説明のためだけ（上の注記を参照）
 | `rom_base`                  | string        | `roms/cbios` | すべての `rom:` ブロックの `file` の基準ディレクトリ（プロジェクトルートからの相対）                                                                                                                                                                                               |
 | `video_standard`            | string        | `ntsc`       | `ntsc` は 1 フレーム 59,736 T ステート / 262 ライン、`pal` は 71,364 / 313（`cbios_msx1_eu` と `cbios_msx2_eu` が使う）。SDL2 フロントエンドの実時間の目標（NTSC 60 fps / PAL 50 fps）もこれで決まります。ローダは値を小文字にします。それ以外の値は `MachineLoadError` になります |
 | `cpu.m1_wait_states`        | int           | `0`          | Z80 の M1 サイクルごとに足す T ステート数。0〜15（ほかの値はコアが拒否します）。上の [CPU エミュレーション](#cpu-エミュレーション)を参照                                                                                                                                           |
+| `audio.cartridge_gain_db`   | number        | `0`          | PSG に対するカートリッジの音（SCC、Majutsushi DAC、OPLL）の大きさ。-12〜+12 dB。ローダが Q8 のゲイン `round(256 * 10^(dB / 20))` に変えます。[オーディオ](#オーディオ)を参照                                                                                                    |
+| `audio.lowpass_hz`          | int           | `20000`      | 出力ローパスフィルタのカットオフ。1000〜20000 Hz。[出力ローパスフィルタ](#出力ローパスフィルタ)を参照。`audio` のほかのキーや範囲外の値は `MachineLoadError` になります                                                                                                          |
 | `cpu.type`、`cpu.clock_mhz` | string、float | （なし）     | 説明のためだけ。ローダは読みません                                                                                                                                                                                                                                                 |
 | `slots.primary`             | マッピング    | （なし）     | キーは `0`〜`3`。ローダが読むのは `0` と `3` だけ（後述）                                                                                                                                                                                                                          |
 | `builtin_devices`           | リスト        | `[]`         | 後述                                                                                                                                                                                                                                                                               |
@@ -1018,7 +1020,7 @@ MachineConfig の文書のパーサ（`msx/machine_config.py` の `parse_machine
 1. **手で書く YAML**（`config/machines`、`config/devices`、`config/extensions`）。ハードウェアについてのコメントを残せます。読むのは host だけです（[マシンと拡張の YAML スキーマ](#マシンと拡張の-yaml-スキーマ) を参照）。
 2. **MachineConfig の文書**。`load_machine_config()` が YAML とコマンドラインの指定から作ります。文書は RFC 8785（JCS）で正規化した JSON（UTF-8、キーはソート済み、空白なし、整数のみ）です。文書には、解決済みのマシン、スロットごとのカートリッジとそのマッパー（`auto` にはならない）、拡張オーバーレイが入ります。エンコードと解析は `msx/machine_config.py` が行い、形は `msx/machine_config.schema.json`（JSON Schema draft 2020-12）に書いてあります。スキーマを読むのはテストで、コアは読みません。
 
-`format_version` は `9` です。書き出すのは 9 だけですが、パーサは形式のバージョン 1 から 8 も読みます（下の表を参照）。後の形式で追加するキーには、古い文書のためのデフォルト値を決め、ABI の minor を上げます。ABI は、ネイティブのコアと host の間のバイナリのインターフェースで、C ヘッダで決めています（[ABI のバージョン](#abi-のバージョン) を参照）。major が同じコアは、古い形式をすべて読み続けます。
+`format_version` は `10` です。書き出すのは 10 だけですが、パーサは形式のバージョン 1 から 9 も読みます（下の表を参照）。後の形式で追加するキーには、古い文書のためのデフォルト値を決め、ABI の minor を上げます。ABI は、ネイティブのコアと host の間のバイナリのインターフェースで、C ヘッダで決めています（[ABI のバージョン](#abi-のバージョン) を参照）。major が同じコアは、古い形式をすべて読み続けます。
 
 | キー                  | 追加したバージョン | 古い文書での値                                                                                          |
 | --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -1030,13 +1032,15 @@ MachineConfig の文書のパーサ（`msx/machine_config.py` の `parse_machine
 | `rtc_read_back`       | 7                  | `plain`                                                                                                 |
 | `psg_pin67_read`      | 8                  | `plain`                                                                                                 |
 | `psg_keyboard_layout` | 9                  | `jis`                                                                                                   |
+| `cartridge_sound_gain` | 10                | `256`（等倍）                                                                                           |
+| `audio_lowpass_hz`    | 10                 | `20000`                                                                                                 |
 
 `tests/vectors/canonical_json.json` には、入力とその正規形と SHA-256、読み込みで拒否する入力、base64 のバイト列を載せてあります。コアを別の言語で実装するときは、このファイルで自分の書き出しと読み込みを確かめられます。
 
 文書の中の ROM は、どれも `{name, size, sha1, pages}` の参照で表します。`name` はディレクトリを含まないファイル名で、表示用のラベルにすぎません。`sha1` は host が読んだバイト列の SHA1 です。イメージは、その SHA1 をキーにして `MachineConfig.roms` で渡します。解析は厳密で、次のものを拒否します。
 
 - 未知のキーや欠けたキー、型や範囲の誤り、浮動小数点数、重複したキー
-- 1 から 9 以外の `format_version`
+- 1 から 10 以外の `format_version`
 - 決められた一覧にない名前（マッパー、FDC のコントローラ、接続方式、その 2 つの組、フラットな拡張のデバイス、サブスロットのデバイス、I/O のデバイス）
 - ROM が必要なのに持たないデバイス、`size_kb` のない `ram_mapper`
 - 見つからない ROM イメージや、サイズか SHA1 が参照と違う ROM イメージ
@@ -1113,7 +1117,7 @@ persist_dirty_media(machine, sram_paths(config), disk_files)  # SRAM/CMOS/ディ
 release_machine(machine)
 ```
 
-SDL2 フロントエンド（`frontend/sdl2_frontend.py`）も同じ形で動きます。毎フレーム、入力の組み立て側が作ったフレームを `step_frame` に渡します。コアがフレームを描画したとき（`out.video_width` が 0 でないとき）は `out.video_pixels` をアップロードします。`out.audio` は `BiquadLowPass`（`frontend/audio_filter.py`）に通して SDL のキューに積みます。終了時には `__main__.py` が `persist_dirty_media` を呼びます。自前の host 側を持たないフロントエンドは、一度の実行で得た文書と ROM イメージを取っておけます（[MachineConfig の文書](#machineconfig-の文書)を参照）。
+SDL2 フロントエンド（`frontend/sdl2_frontend.py`）も同じ形で動きます。毎フレーム、入力の組み立て側が作ったフレームを `step_frame` に渡します。コアがフレームを描画したとき（`out.video_width` が 0 でないとき）は `out.video_pixels` をアップロードします。`out.audio` は、マシンの `audio_lowpass_hz()` をカットオフにした `OnePoleLowPass`（`frontend/audio_filter.py`）に通して SDL のキューに積みます。終了時には `__main__.py` が `persist_dirty_media` を呼びます。自前の host 側を持たないフロントエンドは、一度の実行で得た文書と ROM イメージを取っておけます（[MachineConfig の文書](#machineconfig-の文書)を参照）。
 
 ### コアの移植
 
@@ -1127,7 +1131,7 @@ host は音声のレート、フレームの高さ、メディアのサイズ（
 
 #### ABI のバージョン
 
-このヘッダの ABI バージョンは 1.10 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
+このヘッダの ABI バージョンは 1.11 です。`MSX_CORE_ABI_VERSION_MAJOR` と `MSX_CORE_ABI_VERSION_MINOR` がそれぞれの値で、`msx_core_abi_version()` は `(major << 16) | minor` を返します。バージョンは次の規則で変わります。
 
 - 関数か定数を追加したら minor を上げます。
 - 既存の宣言かマクロの値を変更または削除したら major を上げ、minor を 0 に戻します。

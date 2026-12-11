@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol, cast
 
-from frontend.audio_filter import BiquadLowPass
+from frontend.audio_filter import OnePoleLowPass
 from frontend.frame_timer import FrameTimer
 from frontend.sdl2_joystick import (
     JoystickManager,
@@ -292,6 +292,17 @@ class _DiskList:
     files: DiskFiles = field(default_factory=DiskFiles)
 
 
+
+def _audio_filter_for(machine: CoreApi) -> OnePoleLowPass:
+    """The output low-pass at the machine's cutoff (app-sdl2-audio)."""
+    return OnePoleLowPass(machine.audio_lowpass_hz())
+
+
+def _default_audio_filter() -> OnePoleLowPass:
+    """The output low-pass at the 20 kHz cap, for a state made without a
+    machine (run() passes the machine's cutoff)."""
+    return OnePoleLowPass(20000)
+
 @dataclass
 class _HotkeyState:
     """Bound frontend hotkeys and the state their actions act on.
@@ -314,9 +325,10 @@ class _HotkeyState:
     # frame (app-sdl2-video "Tape-fast runs as fast-forward").
     tape_fast: bool = False
     tape_running: bool = False
-    # Output low-pass applied to the machine's PCM; one instance so its state
+    # Output low-pass applied to the machine's PCM, at the machine's cutoff
+    # (run() builds it from audio_lowpass_hz()); one instance so its state
     # carries across frames. The reset action clears it with the machine.
-    audio_filter: BiquadLowPass = field(default_factory=BiquadLowPass)
+    audio_filter: OnePoleLowPass = field(default_factory=_default_audio_filter)
     # The debug REPL a stop or the Ctrl-C hotkey opens, when one is given.
     debugger: Debugger | None = None
 
@@ -1273,6 +1285,7 @@ def run(
         ),
         debugger=debugger,
         tape_fast=tape_fast,
+        audio_filter=_audio_filter_for(machine),
     )
 
     if resume is not None:

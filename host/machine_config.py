@@ -776,6 +776,43 @@ def _parse_form_option(
     return form_type(str(form))
 
 
+# Range of the machine YAML's audio block (machine-loader "A machine
+# declares its audio output levels").
+_CARTRIDGE_GAIN_DB_RANGE = 12.0
+_LOWPASS_HZ_MIN = 1000
+_LOWPASS_HZ_MAX = 20000
+_AUDIO_KEYS = frozenset({"cartridge_gain_db", "lowpass_hz"})
+
+
+def _parse_audio(raw: object, machine_path: Path) -> tuple[int, int]:
+    """The machine's cartridge sound gain (Q8, 256 = unity) and output
+    low-pass cutoff (Hz) from its optional audio block."""
+    if raw is None:
+        return 256, _LOWPASS_HZ_MAX
+    if not isinstance(raw, dict):
+        raise MachineLoadError(f"{machine_path}: audio: expected a YAML mapping")
+    unknown = sorted(str(key) for key in raw if key not in _AUDIO_KEYS)
+    if unknown:
+        raise MachineLoadError(f"{machine_path}: audio: unknown key {unknown[0]!r}")
+    gain_db = raw.get("cartridge_gain_db", 0)
+    if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not (
+        -_CARTRIDGE_GAIN_DB_RANGE <= gain_db <= _CARTRIDGE_GAIN_DB_RANGE
+    ):
+        raise MachineLoadError(
+            f"{machine_path}: audio.cartridge_gain_db {gain_db!r}: expected a number "
+            f"from -{_CARTRIDGE_GAIN_DB_RANGE:g} to {_CARTRIDGE_GAIN_DB_RANGE:g}"
+        )
+    lowpass_hz = raw.get("lowpass_hz", _LOWPASS_HZ_MAX)
+    if isinstance(lowpass_hz, bool) or not isinstance(lowpass_hz, int) or not (
+        _LOWPASS_HZ_MIN <= lowpass_hz <= _LOWPASS_HZ_MAX
+    ):
+        raise MachineLoadError(
+            f"{machine_path}: audio.lowpass_hz {lowpass_hz!r}: expected an integer "
+            f"from {_LOWPASS_HZ_MIN} to {_LOWPASS_HZ_MAX}"
+        )
+    return round(256 * 10 ** (gain_db / 20)), lowpass_hz
+
+
 def _parse_builtin_devices(
     raw: MachineEntryYaml,
     device_registry: dict[str, _DeviceDef],
@@ -975,6 +1012,8 @@ def load_machine_spec(
             IO_DEVICES, IO_DEVICES_REQUIRING_ROM,
         )
 
+    cartridge_sound_gain, audio_lowpass_hz = _parse_audio(raw.get("audio"), machine_path)
+
     return MachineSpec(
         name=name,
         machine_id=machine_id,
@@ -999,6 +1038,8 @@ def load_machine_spec(
         psg_keyboard_layout=devices.psg_keyboard_layout,
         rtc_read_back=devices.rtc_read_back,
         has_s1985_switched_io=devices.has_s1985_switched_io,
+        cartridge_sound_gain=cartridge_sound_gain,
+        audio_lowpass_hz=audio_lowpass_hz,
         device_io_ports=devices.io_ports,
         video_standard=video_standard,
         m1_wait_states=m1_wait_states,

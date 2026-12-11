@@ -1,9 +1,10 @@
-version 1.10
+version 1.11
 const msx_trace_event *msx_core_drain_trace(msx_core *core, size_t *count);
 int32_t msx_core_abi_version(void);
 int32_t msx_core_apply_input(msx_core *core, const msx_input_frame *frame_input);
 int32_t msx_core_attach_mouse(msx_core *core, int32_t port);
 int32_t msx_core_attach_printer(msx_core *core);
+int32_t msx_core_audio_lowpass_hz(msx_core *core);
 int32_t msx_core_break_halt_di(msx_core *core);
 int32_t msx_core_breakpoints(msx_core *core, int32_t out[MSX_MAX_BREAKPOINTS]);
 int32_t msx_core_create(const msx_machine_config *config, msx_core **out_core, char *error_text, size_t error_cap, size_t *error_len);

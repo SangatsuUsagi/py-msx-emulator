@@ -116,6 +116,9 @@ class Machine:
     input: InputLines = field(default_factory=InputLines)
     # Per-frame audio mix, produced by run_frame() and read with take_audio().
     audio: AudioMixer = field(default_factory=AudioMixer, repr=False)
+    # Cutoff in Hz of the output low-pass the frontend applies to this
+    # machine's PCM (audio_lowpass_hz()); the core does not filter.
+    output_lowpass_hz: int = 20000
     video_standard: VideoStandard = VideoStandard.NTSC
     # The keyboard matrix layout, from the machine definition (frontends pick
     # their host-key table from it).
@@ -1071,6 +1074,10 @@ class Machine:
         self._resume_skip_pc = -1
         self._frame_line = self._stop_line
         return True
+
+    def audio_lowpass_hz(self) -> int:
+        """The machine's output low-pass cutoff in Hz, for the frontend's filter."""
+        return self.output_lowpass_hz
 
     def samples_per_frame(self) -> int:
         """Audio samples per frame: the output rate over the pacing rate (735 at

@@ -58,3 +58,11 @@ builtin_devices:
     overrides: { form: plain }
 
 default_extensions: []
+
+# Output levels measured on a real SONY HB-10 (2026-12-11): the cartridge
+# sound pin is 0.76 dB below the HB-F1XD's against the PSG, and a PSG square
+# wave falls only 0.65 dB at 16 kHz, less than the core's PSG output alone,
+# so the low-pass takes its 20000 Hz cap.
+audio:
+  cartridge_gain_db: -0.76
+  lowpass_hz: 20000

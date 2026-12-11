@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from msx.fdc.interface import FloppyDisk
     from msx.machine import Machine
 
+from msx.audio_mixer import AudioMixer
 from msx.boundary import (
     DRIVE_MEDIA_IDS,
     STATUS_BAD_CONFIG,
@@ -1076,6 +1077,8 @@ def _build_msx1(
         input=input_state,
         video_standard=spec.video_standard,
         keyboard_layout=spec.keyboard_type,
+        audio=AudioMixer(spec.cartridge_sound_gain),
+        output_lowpass_hz=spec.audio_lowpass_hz,
         ppi=ppi,
     )
 
@@ -1206,6 +1209,8 @@ def _build_msx2(
         input=input_state,
         video_standard=spec.video_standard,
         keyboard_layout=spec.keyboard_type,
+        audio=AudioMixer(spec.cartridge_sound_gain),
+        output_lowpass_hz=spec.audio_lowpass_hz,
         fdc=fdc_device,
         rtc=rtc,
         ppi=ppi,

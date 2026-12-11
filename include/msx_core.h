@@ -53,7 +53,7 @@ extern "C" {
 #endif
 
 #define MSX_CORE_ABI_VERSION_MAJOR 1
-#define MSX_CORE_ABI_VERSION_MINOR 10
+#define MSX_CORE_ABI_VERSION_MINOR 11
 #define MSX_CORE_ABI_VERSION ((MSX_CORE_ABI_VERSION_MAJOR << 16) | MSX_CORE_ABI_VERSION_MINOR)
 #define MSX_CORE_ABI_COMPATIBLE(v)                         \
     ((((v) >> 16) == MSX_CORE_ABI_VERSION_MAJOR) &&        \
@@ -351,6 +351,7 @@ int64_t msx_core_cycle_count(msx_core *core);
 int32_t msx_core_video_standard(msx_core *core);   /* MSX_VIDEO_* */
 int32_t msx_core_keyboard_layout(msx_core *core);  /* MSX_KEYBOARD_* */
 int32_t msx_core_samples_per_frame(msx_core *core);
+int32_t msx_core_audio_lowpass_hz(msx_core *core);  /* output low-pass cutoff, Hz */
 
 /* -- Running ------------------------------------------------------------------ */
 

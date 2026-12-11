@@ -128,3 +128,28 @@ def test_reset_clears_the_pending_frame() -> None:
     assert mixer.take() == b""
     mixer.mix_frame(N, 0, 100, _Gen(psg), None, None, None, None)
     assert mixer.take() == psg
+
+
+def _mix_with_gain(gain: int, psg: bytes, click: bytes | None = None,
+                   opll: bytes | None = None) -> bytes:
+    mixer = AudioMixer(gain)
+    mixer.mix_frame(
+        N, 0, 100, _Gen(psg), None, None,
+        None if click is None else _Gen(click), None if opll is None else _Gen(opll),
+    )
+    return mixer.take()
+
+
+def test_cartridge_sources_are_weighted_by_the_machines_gain() -> None:
+    # audio-mixer "Cartridge sources are weighted by the machine's gain".
+    assert _mix_with_gain(235, _pcm(100), opll=_pcm(1000)) == _pcm(100 + (1000 * 235 >> 8))
+    assert _mix_with_gain(235, _pcm(100), opll=_pcm(1000)) == _pcm(1017)
+
+
+def test_negative_cartridge_sum_floors() -> None:
+    assert _mix_with_gain(235, _pcm(0), opll=_pcm(-1000)) == _pcm(-918)
+
+
+def test_the_key_click_is_not_weighted() -> None:
+    # audio-mixer "The key click is not weighted".
+    assert _mix_with_gain(235, _pcm(100), click=_pcm(4645)) == _pcm(4745)

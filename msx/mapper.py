@@ -1541,8 +1541,9 @@ class KonamiMapper(BankTracingMapper):
 
 
 def _dac_level(value: int) -> int:
-    """8-bit unsigned DAC byte to a signed 16-bit level, as openMSX DACSound8U."""
-    return (value - 0x80) * 256
+    """8-bit unsigned DAC byte to a signed level: openMSX DACSound8U at half
+    scale, so every source leaves the mix 6 dB of headroom (audio-mixer)."""
+    return (value - 0x80) * 128
 
 
 class MajutsushiMapperState(KonamiMapperState):

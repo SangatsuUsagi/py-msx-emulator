@@ -196,18 +196,25 @@ def test_the_s1985_media_id_is_the_tenth_minor_increase() -> None:
     # machine-c-abi "The S1985 media id is the tenth minor increase": two
     # added constants, and MEDIA_COUNT grows from 16 to 17, a changed value
     # that stays at major 1 because no native core implements the header.
-    version, items = _read_baseline()
-    assert version == "version 1.10"
-    assert _version_macros() == (1, 10)
+    _version, items = _read_baseline()
     assert _S1985_ITEMS <= items
     assert "macro MEDIA_COUNT 16" not in items
 
 
+def test_the_audio_lowpass_is_the_eleventh_minor_increase() -> None:
+    # machine-c-abi "The audio output levels are the eleventh minor
+    # increase", with MachineConfig format version 10.
+    version, items = _read_baseline()
+    assert version == "version 1.11"
+    assert _version_macros() == (1, 11)
+    assert "int32_t msx_core_audio_lowpass_hz(msx_core *core);" in items
+
+
 def test_the_cassette_additions_are_a_minor_change() -> None:
     # machine-c-abi "The additions are a minor change": the 1.1 items are the
-    # 1.2 baseline (still held in 1.3 to 1.10) without the cassette items.
+    # 1.2 baseline (still held in 1.3 to 1.11) without the cassette items.
     version, items = _read_baseline()
-    assert version == "version 1.10"
+    assert version == "version 1.11"
     assert _TAPE_ITEMS <= items
     assert _classify(items - _TAPE_ITEMS, _abi_items(_text())) == "minor"
 
