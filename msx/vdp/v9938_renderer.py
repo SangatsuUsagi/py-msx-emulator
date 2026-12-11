@@ -21,6 +21,7 @@ from msx.vdp._v9938_defs import (
     display_height_of,
     display_width_of,
     even_odd_enabled_of,
+    is_mode_bit_mix,
     is_planar,
     planar_addr,
 )
@@ -317,6 +318,8 @@ def _border_pattern(regs: list[int]) -> bytes:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
+    if regs[1] & 0x18:  # M1 or M2: no G5/G7 border (real HB-F1XD MIXED8)
+        return bytes((regs[7] & 0x0F,))
     if m5 and m4 and m3:
         return bytes((regs[7],))
     if m5 and not m4 and not m3:
@@ -686,7 +689,11 @@ def _render_pass_range(
     m2 = (r1 >> 3) & 1
 
     # Background plane only — sprites are dispatched separately (see _render_sprites_for_mode).
-    if m5:
+    if is_mode_bit_mix(r0, r1):
+        # M4 or M5 with M1 or M2: palette colour 15, no table read (real
+        # HB-F1XD MIXED8.BAS). No sprite plane.
+        buf[y_start * w : y_end * w] = b"\x0f" * ((y_end - y_start) * w)
+    elif m5:
         if m4 and m3:
             _render_g7(vdp, regs, buf, h, y_start, y_end)
         elif m4:
@@ -861,6 +868,8 @@ def _sprite_mode_of(regs: list[int]) -> int:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
+    if is_mode_bit_mix(r0, r1):
+        return _SPRITES_NONE  # M4/M5 with M1/M2 (real HB-F1XD MIXED8.BAS)
     if m5:
         return _SPRITES_NONE if (m4 and not m3) else _SPRITES_MODE2
     if m1 or _is_undefined_mix(r0, r1):

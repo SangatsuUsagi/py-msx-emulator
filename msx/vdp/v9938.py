@@ -93,14 +93,17 @@ def _apply_log(src: int, dst: int, log_op: int, mask: int = 0xF) -> int:
 # (upward) it never runs past the top either. An origin already past the right
 # edge processes exactly one element per line.
 
-def _is_command_mode(r0: int) -> bool:
-    """True when R#0 selects a mode the command engine runs in.
+def _is_command_mode(r0: int, r1: int) -> bool:
+    """True when R#0 and R#1 select a mode the command engine runs in.
 
     Handbook Sec. 6.2: command actions are only defined in GRAPHIC 4-7. Every
     other mode is openMSX's scrMode -1, where a dispatch finishes immediately
     without touching VRAM. (The V9958 CMD bit, which enables commands in the
-    non-bitmap modes, is out of scope for the V9938.)
+    non-bitmap modes, is out of scope for the V9938.) R#1 M1 or M2 makes any
+    R#0 run outside GRAPHIC 4-7 (real HB-F1XD MIXED8.BAS, 2026-12-11).
     """
+    if r1 & 0x18:
+        return False
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
@@ -1138,10 +1141,11 @@ class V9938:
 
     @property
     def framebuffer_format(self) -> FramebufferFormat:
-        """SCREEN 8 (G7, M5+M4+M3) stores direct GRB332 pixels; all other
-        modes, M5+M4 without M3 included, store 4-bit palette indices."""
+        """SCREEN 8 (G7, M5+M4+M3, R#1 M1 and M2 clear) stores direct GRB332
+        pixels; all other modes, M5+M4 without M3 and G7 with M1 or M2
+        included, store 4-bit palette indices."""
         r0 = self.regs[0]
-        is_g7 = (r0 & 0x0E) == 0x0E
+        is_g7 = (r0 & 0x0E) == 0x0E and not (self.regs[1] & 0x18)
         return FramebufferFormat.GRB332 if is_g7 else FramebufferFormat.PALETTE_INDEX4
 
     @property
@@ -1868,7 +1872,7 @@ class V9938:
         self._drop_hmmv_follow()
 
         self._cmd_bpl, self._cmd_ppb, self._cmd_bpp = self._cmd_geometry()
-        self._cmd_non_bitmap = not _is_command_mode(self.regs[0])
+        self._cmd_non_bitmap = not _is_command_mode(self.regs[0], self.regs[1])
         regs = self.cmd_regs
         arg = regs[13]
         dix = bool(arg & _ARG_DIX)
@@ -2370,7 +2374,7 @@ class V9938:
         """Apply an R#0 or R#1 write to the followed HMMV: a move between the
         bitmap and the other modes starts a new segment at the byte reached,
         and a new speed rescales the time left."""
-        bitmap = _is_command_mode(self.regs[0])
+        bitmap = _is_command_mode(self.regs[0], self.regs[1])
         if bitmap:
             num, den = 1, 1
         elif _is_text_speed(self.regs[1]):

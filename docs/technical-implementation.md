@@ -303,7 +303,7 @@ The `display_height` property returns 192 normally, or 212 when R#9 bit 7 (LN) i
 - The wide modes SCREEN 6/G5 and SCREEN 7/G6 (M5 set, M4 clear; M4 and M5 are R#0 bits 2 and 3).
 - TEXT2, SCREEN 0 WIDTH 80 (M1 and M4 set, M3 clear).
 
-R#0 with M5 and M4 set and M3 clear shows palette color 15 over a 256-wide display area, as on a real HB-F1XD. With M4 and M5 clear, the four mixes of two or three of M1, M2 and M3 also show palette color 15 over 256 dots and read no table. They have no sprite plane: no sprite is drawn, and 5S/9S (S#0 bit 6, too many sprites), C (S#0 bit 5, sprite collision) and S#3-S#6 do not change.
+R#0 with M5 and M4 set and M3 clear shows palette color 15 over a 256-wide display area, as on a real HB-F1XD. With M4 and M5 clear, the four mixes of two or three of M1, M2 and M3 also show palette color 15 over 256 dots and read no table. They have no sprite plane: no sprite is drawn, and 5S/9S (S#0 bit 6, too many sprites), C (S#0 bit 5, sprite collision) and S#3-S#6 do not change. M4 or M5 with M1 or M2 set (other than Text 2 and the M5+M4 mix above) does the same, as on a real HB-F1XD, and a VDP command then runs as outside Graphic 4-7.
 
 ### Banded renderer
 

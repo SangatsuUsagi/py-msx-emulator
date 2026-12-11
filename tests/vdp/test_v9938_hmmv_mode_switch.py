@@ -150,10 +150,12 @@ def test_text_modes_slow_the_command_more() -> None:
     _hmmv(vdp, 0, 0, 256, 100, _CLR)
     vdp.tick(1000)
     left = vdp._cmd_remaining
-    _write_reg(vdp, 1, _R1_BASE | _M1)  # M1 while still in GRAPHIC 4: no change
-    assert vdp._cmd_remaining == left
-    _write_reg(vdp, 0, _G1)  # now TEXT 1
+    # M1 in GRAPHIC 4 already runs outside the bitmap modes, at the text
+    # speed (vdp-command-engine "M1 or M2 makes a command run outside the
+    # bitmap modes"); the move to TEXT 1 then keeps that speed.
+    _write_reg(vdp, 1, _R1_BASE | _M1)
     slow = (left * 81 + 31) // 32
+    _write_reg(vdp, 0, _G1)  # now TEXT 1
     vdp.tick(slow - 1)
     assert vdp._status2 & _CE
     vdp.tick(1)
