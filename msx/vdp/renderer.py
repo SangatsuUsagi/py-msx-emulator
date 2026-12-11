@@ -400,6 +400,13 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     coincidence = False
     allow_5s = (status & 0xC0) == 0
     stop = 32
+    # Graphic 2 sprite copies (real SONY HB-10, SPRCLON2-5): with R#4 bits
+    # 1-0 not 3, sprites 8-31 test Y on a line masked by R#4 (see
+    # _g2_copy_eval_line). openMSX draws no copies.
+    r4_keep = vdp.regs[4] & 0x03
+    g2_copies = (
+        (vdp.regs[0] & 0x02) != 0 and (r1 & 0x18) == 0 and r4_keep != 0x03
+    )
 
     for i in range(32):
         y_byte = vram[(sat_base + i * 4) & 0x3FFF]
@@ -422,13 +429,26 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
         # coincidence, so this is equivalent to the old full [0, _H) scan.
         end = y_top + render_size
         lines: Iterable[int]
-        if end <= 256:
+        masked = g2_copies and i >= 8
+        if masked:
+            lines = range(_H)  # the copies can be anywhere on screen
+        elif end <= 256:
             lines = range(y_top, min(_H, end))
         else:
             lines = chain(range(0, min(_H, end - 256)), range(y_top, _H))
 
         for line in lines:
-            sprite_row = (line - y_top) & 0xFF  # guaranteed < render_size
+            if masked:
+                # Two tests (see _g2_copy_eval_line): R#4 bits OR Y bits 7-6
+                # kept, then R#4 bits alone. Same row when Y bits 7-6 are 0.
+                keep = r4_keep | (y_byte >> 6)
+                sprite_row = (_g2_copy_eval_line(line, keep) - y_byte) & 0xFF
+                if sprite_row >= render_size:
+                    sprite_row = (_g2_copy_eval_line(line, r4_keep) - y_byte) & 0xFF
+                    if sprite_row >= render_size:
+                        continue
+            else:
+                sprite_row = (line - y_top) & 0xFF  # guaranteed < render_size
 
             if line_count[line] >= 4:  # TMS9918A: max 4 sprites per scanline
                 if allow_5s and line < fifth_line:
@@ -465,6 +485,21 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     if not (status & 0x40):
         status = (status & 0xE0) | min(stop, 31)
     return status
+
+
+def _g2_copy_eval_line(line: int, keep: int) -> int:
+    """A line a graphic 2 sprite 8-31 compares with its Y to show on display
+    line `line`, when R#4 bits 1-0 are not 3: line - 1 (mod 256) with bits
+    7-6 ANDed with `keep` (2 bits).
+
+    The sprite pass tests two of them, keep = R#4 bits 1-0 OR the sprite's
+    Y bits 7-6, then keep = R#4 bits 1-0 alone. A top-third sprite therefore
+    repeats in a lower third whose R#4 bit is clear, is cut at line 64, and
+    line 0 (line - 1 = 255) gives 63; a sprite at Y 255 shows its rows 1-31
+    in the copies. Fitted to real SONY HB-10 results (extras/HB-10/
+    SPRCLON2.BAS to SPRCLON5.BAS, 2026-12-11), not derived from the chip."""
+    prev = (line - 1) & 0xFF
+    return (prev & 0x3F) | (prev & ((keep & 0x03) << 6))
 
 
 def _plot_sprite_pixel(
