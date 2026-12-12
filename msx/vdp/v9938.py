@@ -2679,35 +2679,54 @@ class V9938:
         (_follow_end_write_back).
         """
         follow = self._follow
-        cols = follow.cols
-        ys = follow.ys
-        lines_done = self._follow_units_done() // cols
-        reg = self._cmd_reg10(_REG_NY)
-        if follow.ny_mark < 0:
-            live = (reg + follow.rows - lines_done) & 0x3FF
-        else:
-            live = (reg - (lines_done - follow.ny_mark)) & 0x3FF
+        lines_done = self._follow_units_done() // follow.cols
+        live = self._follow_live_ny(lines_done)
         if index == 42:
             live = (live & 0x300) | value
         else:
             live = (live & 0xFF) | ((value & 0x03) << 8)
+        rows = self._follow_rows_for_ny(live, lines_done)
+        old_rows = follow.rows
+        self._follow_resize(rows)
+        # The time left changes by whole lines, rounded up when lines are
+        # added (CE must still clear). Both divisions take non-negative
+        # operands, so a truncating divide gives the same result.
+        # PORT-NOTE: the products need 64 bits.
+        line_total = self._cmd_line_total()
+        if rows >= old_rows:
+            added = ((rows - old_rows) * line_total + 15) // 16
+            remaining = self._cmd_remaining + added
+        else:
+            removed = ((old_rows - rows) * line_total) // 16
+            remaining = self._cmd_remaining - removed
+        self._cmd_remaining = max(1, remaining)
+        self._set_cmd_reg10(_REG_NY, live)  # sets R#42 and R#43
+        follow.ny_mark = lines_done
+
+    def _follow_live_ny(self, lines_done: int) -> int:
+        """The live NY of a followed command after `lines_done` lines: the
+        register plus the rows not yet done before any NY write, else the
+        register counted down from the last write (ny_mark)."""
+        follow = self._follow
+        reg = self._cmd_reg10(_REG_NY)
+        if follow.ny_mark < 0:
+            return (reg + follow.rows - lines_done) & 0x3FF
+        # 10-bit count down; the 0x400 keeps the operand non-negative.
+        since = (lines_done - follow.ny_mark) & 0x3FF
+        return (reg + 0x400 - since) & 0x3FF
+
+    def _follow_rows_for_ny(self, live: int, lines_done: int) -> int:
+        """The lines a followed command gets when NY `live` is written after
+        `lines_done` lines: those done plus `live` from the line in
+        progress, clipped at line 0 when it moves up."""
+        follow = self._follow
+        ys = follow.ys
         diy = ys < 0
         dy = (follow.dy + lines_done * ys) & 0x3FF
         if follow.cmd == _CMD_HMMM:
             sy = (follow.sy + lines_done * ys) & 0x3FF
-            left = _clip_ny_pair(sy, dy, live, diy)
-        else:
-            left = _clip_ny(dy, live, diy)
-        rows = lines_done + left
-        old_rows = follow.rows
-        self._follow_resize(rows)
-        # The time left changes by whole lines (rounded up; CE must clear).
-        # PORT-NOTE: the product needs 64 bits.
-        delta = (rows - old_rows) * self._cmd_line_total()
-        self._cmd_remaining = max(1, self._cmd_remaining - ((-delta) // 16))
-        self.cmd_regs[index - 32] = value
-        self._set_cmd_reg10(_REG_NY, live)
-        follow.ny_mark = lines_done
+            return lines_done + _clip_ny_pair(sy, dy, live, diy)
+        return lines_done + _clip_ny(dy, live, diy)
 
     def _follow_resize(self, rows: int) -> None:
         """Give the followed command `rows` lines. With one bitmap segment
