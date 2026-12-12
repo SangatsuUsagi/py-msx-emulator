@@ -408,6 +408,10 @@ class _BlockFollow:
     scol: int = 0  # HMMM first source byte column, 0-127
     sy: int = 0  # HMMM first source line, 0-1023
     ppb: int = 2  # dots per byte: 2 (GRAPHIC 4) or 4 (GRAPHIC 5)
+    # Lines done at the last R#42/R#43 write (_follow_set_ny), -1 before
+    # any: the NY register then holds the live NY of that moment instead of
+    # the value written back at dispatch.
+    ny_mark: int = -1
 
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
@@ -469,6 +473,7 @@ class V9938FollowState(TypedDict):
     seg_start: list[int]
     seg_rule: list[int]
     seg_low: list[int]
+    ny_mark: int
 
 
 class V9938CmdEngineState(TypedDict):
@@ -591,6 +596,7 @@ def _parse_follow(obj: object, label: str) -> V9938FollowState:
         "seg_start": _state_var_int_list(follow, label, "seg_start", 0, 0x80000),
         "seg_rule": _state_var_int_list(follow, label, "seg_rule", 0, 1),
         "seg_low": _state_var_int_list(follow, label, "seg_low", 0, 0xFF),
+        "ny_mark": _state_int(follow, label, "ny_mark", -1, 0x400),
     }
 
 
@@ -625,7 +631,7 @@ def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
             "active": False, "cmd": 0, "col": 0, "xs": 1, "cols": 0, "dy": 0,
             "ys": 1, "rows": 0, "clr": 0, "log": 0, "scol": 0, "sy": 0,
             "ppb": 2, "base": 0, "copy": bytearray(),
-            "seg_start": [], "seg_rule": [], "seg_low": [],
+            "seg_start": [], "seg_rule": [], "seg_low": [], "ny_mark": -1,
         }
         if follow != defaults:
             raise SchemaError(f"{label}: an inactive follow must hold the defaults")
@@ -1443,6 +1449,8 @@ class V9938:
         if self._cmd_remaining > 0:
             self._cmd_remaining -= cycles
             if self._cmd_remaining <= 0:
+                if self._follow_active and self._follow.ny_mark >= 0:
+                    self._follow_end_write_back()
                 self._complete_command()
         if self._tr_delay > 0:
             self._tr_delay -= cycles
@@ -1466,6 +1474,9 @@ class V9938:
         if index == 46:
             self.cmd_regs[14] = value
             self._dispatch_command()
+            return
+        if (index == 42 or index == 43) and self._follow_active and self._cmd_active:
+            self._follow_set_ny(index, value)
             return
         self.cmd_regs[index - 32] = value
         if index == 44:
@@ -1739,13 +1750,13 @@ class V9938:
                 self._cmd_data_write(result)
             return result
         if sel == 8:
-            return self._status8
+            return self._follow_running_x() & 0xFF
         if sel == 9:
             # Reading S#9 is the only thing that clears BD (openMSX VDP.cc
             # readStatusReg case 9 → resetBD); a SRCH that finds nothing
             # leaves the previous flag standing.
             # Bits 7-1 are unused and read as 1, also before any SRCH.
-            result = self._status9 | 0xFE
+            result = (self._follow_running_x() >> 8) | 0xFE
             self._status2 &= ~_S2_BD
             return result
         return 0xFF  # non-existent status register
@@ -2438,6 +2449,7 @@ class V9938:
             "seg_start": list(self._follow_seg_start),
             "seg_rule": list(self._follow_seg_rule),
             "seg_low": list(self._follow_seg_low),
+            "ny_mark": follow.ny_mark,
         }
 
     def _restore_follow(self, saved: V9938FollowState) -> None:
@@ -2445,7 +2457,7 @@ class V9938:
         self._follow = _BlockFollow(
             saved["cmd"], saved["col"], saved["xs"], saved["cols"], saved["dy"],
             saved["ys"], saved["rows"], saved["clr"], saved["log"], saved["scol"],
-            saved["sy"], saved["ppb"],
+            saved["sy"], saved["ppb"], saved["ny_mark"],
         )
         copy = saved["copy"]
         self._follow_copy[0:len(copy)] = copy
@@ -2639,6 +2651,122 @@ class V9938:
                 y = follow.dy + row * follow.ys
                 index = min(end - 1, row * cols + cols - 1)
                 self._follow_write((((y >> 1) << 8) | low) & 0x1FFFF, index, x)
+
+    def _follow_set_ny(self, index: int, value: int) -> None:
+        """Take an R#42 or R#43 write to a followed command as the lines
+        left, the line in progress included (real HB-F1XD CMDREG2 case N:
+        NY = 10 after 33 lines and 98 bytes gave 43 lines; openMSX also
+        counts the live NY down per line).
+
+        Before any such write the NY register holds the value written back
+        at dispatch (NY minus the rows), so the live NY is the register
+        plus the rows minus the lines done; after one it holds the live NY
+        of that write (ny_mark lines done). The written byte replaces bits
+        7-0 (R#42) or 9-8 (R#43) of the live NY, and the register keeps
+        that live NY, so a command dispatched next starts from the value
+        written. DY, SY and NY get the end values when the command runs out
+        (_follow_end_write_back).
+        """
+        follow = self._follow
+        cols = follow.cols
+        ys = follow.ys
+        lines_done = self._follow_units_done() // cols
+        reg = self._cmd_reg10(_REG_NY)
+        if follow.ny_mark < 0:
+            live = (reg + follow.rows - lines_done) & 0x3FF
+        else:
+            live = (reg - (lines_done - follow.ny_mark)) & 0x3FF
+        if index == 42:
+            live = (live & 0x300) | value
+        else:
+            live = (live & 0xFF) | ((value & 0x03) << 8)
+        diy = ys < 0
+        dy = (follow.dy + lines_done * ys) & 0x3FF
+        if follow.cmd == _CMD_HMMM:
+            sy = (follow.sy + lines_done * ys) & 0x3FF
+            left = _clip_ny_pair(sy, dy, live, diy)
+        else:
+            left = _clip_ny(dy, live, diy)
+        rows = lines_done + left
+        old_rows = follow.rows
+        self._follow_resize(rows)
+        # The time left changes by whole lines (rounded up; CE must clear).
+        # PORT-NOTE: the product needs 64 bits.
+        delta = (rows - old_rows) * self._cmd_line_total()
+        self._cmd_remaining = max(1, self._cmd_remaining - ((-delta) // 16))
+        self.cmd_regs[index - 32] = value
+        self._set_cmd_reg10(_REG_NY, live)
+        follow.ny_mark = lines_done
+
+    def _follow_resize(self, rows: int) -> None:
+        """Give the followed command `rows` lines. With one bitmap segment
+        only the units added are written, or the units dropped restored
+        from the dispatch copy, so CPU writes elsewhere stay; after a mode
+        switch the whole area is rebuilt."""
+        follow = self._follow
+        old_total = follow.cols * follow.rows
+        new_total = follow.cols * rows
+        self._follow_grow_copy(rows)
+        follow.rows = rows
+        if len(self._follow_seg_rule) > 1 or self._follow_seg_rule[0] != _SEG_BITMAP:
+            self._rebuild_follow()
+            return
+        for index in range(old_total, new_total):
+            self._follow_write(self._follow_bitmap_addr(index), index, self._follow_x(index))
+        base = self._follow_base
+        size = self._follow_copy_len
+        for index in range(new_total, old_total):
+            addr = self._follow_bitmap_addr(index)
+            if base <= addr < base + size:
+                self.vram[addr] = self._follow_copy[addr - base]
+
+    def _follow_end_write_back(self) -> None:
+        """At the natural end of a followed command that took an NY write,
+        leave DY (and SY for HMMM) past its last line and NY counted down
+        from the live NY of the last write."""
+        follow = self._follow
+        rows = follow.rows
+        self._set_cmd_reg10(_REG_DY, follow.dy + rows * follow.ys)
+        if follow.cmd == _CMD_HMMM:
+            self._set_cmd_reg10(_REG_SY, follow.sy + rows * follow.ys)
+        self._set_cmd_reg10(_REG_NY, self._cmd_reg10(_REG_NY) - (rows - follow.ny_mark))
+
+    def _follow_grow_copy(self, rows: int) -> None:
+        """Extend the dispatch copy to the line pairs `rows` lines reach:
+        the lines added have not been written by the command yet, so they
+        are copied from VRAM as they are now."""
+        follow = self._follow
+        base, end = _follow_copy_span(follow.dy, follow.ys, rows)
+        if base < 0:
+            base = 0
+        if end > _VRAM_SIZE:
+            end = _VRAM_SIZE
+        old_base = self._follow_base
+        old_end = old_base + self._follow_copy_len
+        if base >= old_base and end <= old_end:
+            return
+        if base > old_base:
+            base = old_base
+        if end < old_end:
+            end = old_end
+        grown = bytearray(self.vram[base:old_base])
+        grown += self._follow_copy[0:self._follow_copy_len]
+        grown += self.vram[old_end:end]
+        self._follow_copy[0:end - base] = grown
+        self._follow_copy_len = end - base
+        self._follow_base = base
+
+    def _follow_running_x(self) -> int:
+        """The 9-bit X that S#8/S#9 read: for a running followed HMMM the
+        dot X of the source byte reached (SX plus 2 dots per byte of the
+        line in progress; real HB-F1XD CMDSCAN10 case 1: EC during, SX
+        after), else the X the last command left."""
+        x = ((self._status9 & 1) << 8) | self._status8
+        follow = self._follow
+        if self._follow_active and self._cmd_active and follow.cmd == _CMD_HMMM:
+            done = self._follow_units_done()
+            x += (done % follow.cols) * follow.ppb * follow.xs
+        return x & 0x1FF
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
         """HMMV outside GRAPHIC 4-7: one CLR byte per line at
