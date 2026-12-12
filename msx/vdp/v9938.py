@@ -2157,18 +2157,25 @@ class V9938:
         self.vram[addr] = (old & 0x0F) | (result << 4)
 
     def _cmd_lmmv_non_bitmap(self, ops: _CmdOperands) -> None:
-        """LMMV outside GRAPHIC 4-7: one CLR dot per line (DX, NX ignored)."""
+        """LMMV outside GRAPHIC 4-7: the CLR dot written once for each of the
+        NX dots of a line (clipped as for the time), all to the line's byte
+        (real HB-F1XD CMDSCAN11: XOR NX 1, 2, 3 on 0x55 gives 95, 55, 95).
+
+        Every write of a line hits the same byte, so only XOR depends on the
+        count: it is applied units & 1 times, every other operation once.
+        """
         dy = ops.dy
         ys = ops.ys
         lines = _clip_ny(dy, ops.ny, ops.diy)
-        if not ops.dst_ext:
+        units = _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS)
+        writes = units & 1 if (ops.log & 0x7) == 3 else 1
+        if not ops.dst_ext and writes:
             for row in range(lines):
                 self._non_bitmap_dot_write(dy + row * ys, ops.clr, ops.log)
         self._write_back_lines(lines, ys, move_sy=False, move_dy=True)
         self._cmd_active = True
         self._status2 |= _S2_CE
-        self._cmd_remaining = self._non_bitmap_cycles(
-            _clip_nx_dot(ops.dx, ops.nx, ops.dix, _NON_BITMAP_DOTS), lines)
+        self._cmd_remaining = self._non_bitmap_cycles(units, lines)
 
     def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
         """LMMM outside GRAPHIC 4-7: the SY line's dot to the DY line's dot,
@@ -2864,9 +2871,12 @@ class V9938:
             mask = (1 << self._cmd_bpp) - 1
             if dst_ext:
                 pass
-            elif self._cmd_non_bitmap:
+            elif self._cmd_non_bitmap and not _is_command_mode(self.regs[0], self.regs[1]):
                 self._non_bitmap_dot_write(py, value, self._cmd_log)
             else:
+                # An LMMC dispatched outside GRAPHIC 4-7 writes in the
+                # dispatch (GRAPHIC 4) geometry while R#0 selects a bitmap
+                # mode (real HB-F1XD CMDSCAN11 case 7).
                 self._vram_pixel_write(px, py, value & mask, self._cmd_log)
             step = 1
         else:

@@ -820,13 +820,13 @@ def test_hmmc_outside_ignores_nx() -> None:
     assert _read_status(vdp, 2) & _CE == 0
 
 
-def test_a_transfer_keeps_the_rule_chosen_at_dispatch() -> None:
+def test_an_lmmc_dot_follows_the_live_mode() -> None:
     vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
     _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
     _write_reg(vdp, 0, _G4)
     _write_data(vdp, 0x02)
-    assert vdp.vram[0x000FF] == 0x80
-    assert vdp.vram[0x00000] == 0x00
+    assert vdp.vram[0x000FF] == 0x40
+    assert vdp.vram[0x00000] == 0x02
     assert _read_status(vdp, 2) & _CE == 0
 
 
@@ -835,7 +835,9 @@ def test_the_dispatch_time_rule_survives_a_save_state() -> None:
     _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
     saved = vdp.snapshot_state()
     assert saved["cmd_engine"]["non_bitmap"] is True
-    other = _make_vdp()  # GRAPHIC 4: the rule must come from the state
+    # GRAPHIC 1 with the flag clear would write in GRAPHIC 4 geometry, so
+    # the line-byte rule must come from the state.
+    other = _make_vdp(r0=_G1_R0, r1=_G1_R1)
     other.vram[:] = vdp.vram
     other.restore_state(saved)
     _write_data(other, 0x02)
@@ -964,7 +966,7 @@ def test_lmmv_outside_source_dot_0_is_transparent() -> None:
 
 
 def test_lmmv_outside_writes_once_per_line() -> None:
-    vdp = _outside(_LMMV, dy=0, ny=2, clr=0xFF, log=_LOG_XOR)
+    vdp = _outside(_LMMV, dy=0, nx=1, ny=2, clr=0xFF, log=_LOG_XOR)
     assert _written(vdp) == {}
 
 
