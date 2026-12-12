@@ -38,6 +38,7 @@ from msx.boundary import (
     VideoStandard,
 )
 from msx.core_api import CoreApi
+from msx.machine_spec import AUDIO_LOWPASS_HZ_MAX
 
 if TYPE_CHECKING:
     from host.debugger.prompt import Debugger
@@ -301,7 +302,7 @@ def _audio_filter_for(machine: CoreApi) -> OnePoleLowPass:
 def _default_audio_filter() -> OnePoleLowPass:
     """The output low-pass at the 20 kHz cap, for a state made without a
     machine (run() passes the machine's cutoff)."""
-    return OnePoleLowPass(20000)
+    return OnePoleLowPass(AUDIO_LOWPASS_HZ_MAX)
 
 @dataclass
 class _HotkeyState:

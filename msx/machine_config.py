@@ -22,6 +22,11 @@ from typing import TypeVar
 from msx.boundary import KeyboardLayout, VideoStandard
 from msx.canonical_json import decode_strict, encode_canonical, mismatched_version
 from msx.machine_spec import (
+    AUDIO_LOWPASS_HZ_MAX,
+    AUDIO_LOWPASS_HZ_MIN,
+    CARTRIDGE_GAIN_MAX,
+    CARTRIDGE_GAIN_MIN,
+    CARTRIDGE_GAIN_UNITY,
     AnyExtensionOverlay,
     ExpandedExtensionOverlay,
     ExpandedSubslotDevice,
@@ -515,29 +520,21 @@ def _s1985_switched_io(obj: dict[str, object], label: str) -> bool:
     return check_bool(obj["s1985_switched_io"], f"{label}.s1985_switched_io")
 
 
-# Bounds of the audio fields: the gain covers -12 to +12 dB in Q8, the
-# cutoff 1 to 20 kHz (machine-loader "A machine declares its audio output
-# levels").
-_CARTRIDGE_GAIN_MIN = 64
-_CARTRIDGE_GAIN_MAX = 1019
-_LOWPASS_HZ_MIN = 1000
-_LOWPASS_HZ_MAX = 20000
-
-
 def _cartridge_sound_gain(obj: dict[str, object], label: str) -> int:
     if "cartridge_sound_gain" not in obj:  # format version 1 to 9
-        return 256
+        return CARTRIDGE_GAIN_UNITY
     return check_int(
         obj["cartridge_sound_gain"], f"{label}.cartridge_sound_gain",
-        _CARTRIDGE_GAIN_MIN, _CARTRIDGE_GAIN_MAX,
+        CARTRIDGE_GAIN_MIN, CARTRIDGE_GAIN_MAX,
     )
 
 
 def _audio_lowpass_hz(obj: dict[str, object], label: str) -> int:
     if "audio_lowpass_hz" not in obj:  # format version 1 to 9
-        return _LOWPASS_HZ_MAX
+        return AUDIO_LOWPASS_HZ_MAX
     return check_int(
-        obj["audio_lowpass_hz"], f"{label}.audio_lowpass_hz", _LOWPASS_HZ_MIN, _LOWPASS_HZ_MAX,
+        obj["audio_lowpass_hz"], f"{label}.audio_lowpass_hz",
+        AUDIO_LOWPASS_HZ_MIN, AUDIO_LOWPASS_HZ_MAX,
     )
 
 

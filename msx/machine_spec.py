@@ -16,6 +16,16 @@ from pathlib import Path
 
 from msx.boundary import KeyboardLayout, VideoStandard
 
+# Audio levels of a machine (machine-loader "A machine declares its audio
+# output levels"): the cartridge sound gain in Q8 over -12 to +12 dB, and
+# the output low-pass cutoff over 1 to 20 kHz.
+CARTRIDGE_GAIN_UNITY = 256  # Q8 1.0, 0 dB
+CARTRIDGE_GAIN_DB_RANGE = 12
+CARTRIDGE_GAIN_MIN = 64  # round(256 * 10 ** (-12 / 20))
+CARTRIDGE_GAIN_MAX = 1019  # round(256 * 10 ** (12 / 20))
+AUDIO_LOWPASS_HZ_MIN = 1000
+AUDIO_LOWPASS_HZ_MAX = 20000
+
 
 class PrinterPortForm(str, Enum):
     """A machine's printer port decode (msx/printer.py), from the openMSX
@@ -179,11 +189,11 @@ class MachineSpec:
     # Weight of the cartridge sound pin (SCC, Majutsushi DAC, OPLL) against
     # the PSG in the mix, Q8 (256 = unity), resolved from the machine YAML's
     # audio.cartridge_gain_db.
-    cartridge_sound_gain: int = 256
+    cartridge_sound_gain: int = CARTRIDGE_GAIN_UNITY
 
     # Cutoff in Hz of the output low-pass the frontend applies to the core's
     # PCM, from the machine YAML's audio.lowpass_hz.
-    audio_lowpass_hz: int = 20000
+    audio_lowpass_hz: int = AUDIO_LOWPASS_HZ_MAX
 
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves

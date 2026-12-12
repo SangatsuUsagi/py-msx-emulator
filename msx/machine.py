@@ -53,6 +53,7 @@ from msx.cpu.z80 import Z80
 from msx.input import InputFrame, InputLines
 from msx.io import IOBus
 from msx.kanji import KanjiRom
+from msx.machine_spec import AUDIO_LOWPASS_HZ_MAX
 from msx.mapper import MajutsushiMapper
 from msx.mapper_io import S1985MapperLatch
 from msx.memory import Memory
@@ -118,7 +119,7 @@ class Machine:
     audio: AudioMixer = field(default_factory=AudioMixer, repr=False)
     # Cutoff in Hz of the output low-pass the frontend applies to this
     # machine's PCM (audio_lowpass_hz()); the core does not filter.
-    output_lowpass_hz: int = 20000
+    output_lowpass_hz: int = AUDIO_LOWPASS_HZ_MAX
     video_standard: VideoStandard = VideoStandard.NTSC
     # The keyboard matrix layout, from the machine definition (frontends pick
     # their host-key table from it).

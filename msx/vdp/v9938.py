@@ -30,6 +30,12 @@ from msx.snapshot_schema import (
 from msx.vdp import v9938_renderer
 from msx.vdp._geometry import CYCLES_PER_LINE, NTSC_LINES_PER_FRAME
 from msx.vdp._v9938_defs import (
+    _R0_M4,
+    _R0_M5,
+    _R0_MODE,
+    _R1_M1,
+    _R1_M2,
+    _R1_MODE,
     _S0_5S,
     _S0_C,
     _S0_F,
@@ -102,7 +108,7 @@ def _is_command_mode(r0: int, r1: int) -> bool:
     non-bitmap modes, is out of scope for the V9938.) R#1 M1 or M2 makes any
     R#0 run outside GRAPHIC 4-7 (real HB-F1XD MIXED8.BAS, 2026-12-11).
     """
-    if r1 & 0x18:
+    if r1 & _R1_MODE:
         return False
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
@@ -307,8 +313,6 @@ _SRCH_COST16: _DotCostTable = ((237, 0, 103), (332, 0, 321), (332, 0, 321))
 _COST_SET_BITMAP = 0
 _COST_SET_CHAR = 1
 _COST_SET_TEXT = 2
-_R1_M1: int = 0x10
-_R1_M2: int = 0x08
 
 
 def _cost16_of(cmd: int, cost_set: int) -> _CostTable:
@@ -1010,7 +1014,7 @@ class V9938:
         """
         low = (self._addr + 1) & 0x3FFF
         high = self._addr & 0x1C000
-        if low == 0 and self.regs[0] & 0x0C:
+        if low == 0 and self.regs[0] & (_R0_M5 | _R0_M4):
             r14 = (self.regs[14] + 1) & 0x07
             self.regs[14] = r14
             high = r14 << 14
@@ -1207,7 +1211,7 @@ class V9938:
         pixels; all other modes, M5+M4 without M3 and G7 with M1 or M2
         included, store 4-bit palette indices."""
         r0 = self.regs[0]
-        is_g7 = (r0 & 0x0E) == 0x0E and not (self.regs[1] & 0x18)
+        is_g7 = (r0 & _R0_MODE) == _R0_MODE and not (self.regs[1] & _R1_MODE)
         return FramebufferFormat.GRB332 if is_g7 else FramebufferFormat.PALETTE_INDEX4
 
     @property
@@ -2052,7 +2056,8 @@ class V9938:
         if self._cmd_non_bitmap:
             self._dispatch_non_bitmap(cmd, ops)
             return
-        if (self.regs[0] & 0x0E) == 0x0C and cmd in (_CMD_PSET, _CMD_LMMV, _CMD_HMMV):
+        undefined = (self.regs[0] & _R0_MODE) == _R0_M5 | _R0_M4
+        if undefined and cmd in (_CMD_PSET, _CMD_LMMV, _CMD_HMMV):
             self._cmd_undefined_bitmap(cmd, ops)
             return
 
