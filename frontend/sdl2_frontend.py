@@ -293,7 +293,6 @@ class _DiskList:
     files: DiskFiles = field(default_factory=DiskFiles)
 
 
-
 def _audio_filter_for(machine: CoreApi) -> OnePoleLowPass:
     """The output low-pass at the machine's cutoff (app-sdl2-audio)."""
     return OnePoleLowPass(machine.audio_lowpass_hz())
@@ -303,6 +302,7 @@ def _default_audio_filter() -> OnePoleLowPass:
     """The output low-pass at the 20 kHz cap, for a state made without a
     machine (run() passes the machine's cutoff)."""
     return OnePoleLowPass(AUDIO_LOWPASS_HZ_MAX)
+
 
 @dataclass
 class _HotkeyState:
