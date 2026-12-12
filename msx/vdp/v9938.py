@@ -618,12 +618,14 @@ def _follow_copy_span(dy: int, ys: int, rows: int) -> tuple[int, int]:
     return (first & ~1) * _FOLLOW_LINE_BYTES, ((last | 1) + 1) * _FOLLOW_LINE_BYTES
 
 
-def _follow_line_units(follow: V9938FollowState, cost_set: int) -> int:
+def _follow_line_units(cmd: int, cols: int, ppb: int, cost_set: int) -> int:
     """The line units a followed command is timed with under a cost set:
-    its units per line in a bitmap mode, else its NX in dots."""
-    if cost_set == _COST_SET_BITMAP or follow["cmd"] == _CMD_LMMV:
-        return follow["cols"]
-    return follow["cols"] * follow["ppb"]
+    its units per line in a bitmap mode, else its NX in dots (LMMV's unit
+    is a dot already). Used at run time (_follow_mode) and by the
+    save-state check, so the two cannot disagree."""
+    if cost_set == _COST_SET_BITMAP or cmd == _CMD_LMMV:
+        return cols
+    return cols * ppb
 
 
 def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
@@ -674,7 +676,8 @@ def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
     for k in range(count):
         if rules[k] == _SEG_BITMAP and lows[k] != 0:
             raise SchemaError(f"{label}.seg_low[{k}] must be 0 for a bitmap segment")
-    if engine["line_units"] != _follow_line_units(follow, engine["cost_set"]):
+    units = _follow_line_units(follow["cmd"], follow["cols"], follow["ppb"], engine["cost_set"])
+    if engine["line_units"] != units:
         raise SchemaError(f"{label}: cmd_engine.line_units does not fit the cost set")
 
 
@@ -1358,14 +1361,8 @@ class V9938:
                 #   about 34 M times a line total up to about 154 K); the
                 #   quotient fits the 32-bit field. _cmd_remaining > 0, so
                 #   truncating and floor division agree.
-                if self._cmd_code == _CMD_LINE or self._cmd_code == _CMD_SRCH:
-                    old_cost = self._dot_cmd_total(self._line_kind)
-                    new_cost = self._dot_cmd_total(kind)
-                else:
-                    cost16 = _cost16_of(self._cmd_code, self._cmd_cost_set)
-                    units = self._cmd_line_units
-                    old_cost = units * cost16[self._line_kind][0] + cost16[self._line_kind][1]
-                    new_cost = units * cost16[kind][0] + cost16[kind][1]
+                old_cost = self._line_total_on(self._line_kind)
+                new_cost = self._line_total_on(kind)
                 self._cmd_remaining = (
                     self._cmd_remaining * new_cost + old_cost - 1
                 ) // old_cost
@@ -1828,6 +1825,7 @@ class V9938:
         """Write a pixel at (x, y) applying the V9938 LOG operation."""
         mask = (1 << self._cmd_bpp) - 1
         src = color & mask
+        # _log_dot_write's tests, inline on the hot path.
         if (log & 0x7) > 4:  # undefined logical operation: no write (openMSX DummyOp)
             return
         if (log & 0x8) and src == 0:  # transparent: skip zero source pixels
@@ -1838,6 +1836,18 @@ class V9938:
         dst = (existing >> shift) & mask
         result = _apply_log(src, dst, log & 0x7, mask) & mask
         self.vram[addr] = (existing & ~(mask << shift) & 0xFF) | (result << shift)
+
+    def _log_dot_write(self, addr: int, shift: int, mask: int, src: int, log: int) -> None:
+        """Write dot `src` into the bits `mask << shift` of the byte at
+        `addr` through LOG. An undefined logical operation writes nothing
+        (openMSX DummyOp), and a T operation skips a source dot of 0."""
+        if (log & 0x7) > 4:
+            return
+        if (log & 0x8) and src == 0:
+            return
+        old = self.vram[addr]
+        result = _apply_log(src, (old >> shift) & mask, log & 0x7, mask) & mask
+        self.vram[addr] = (old & ~(mask << shift) & 0xFF) | (result << shift)
 
     def _cmd_cycles(self, units: int, ny: int, cost_set: int) -> int:
         """CE duration of a timed block command (_cmd_code), in T-states:
@@ -1850,8 +1860,7 @@ class V9938:
         """
         self._cmd_line_units = units
         self._cmd_cost_set = cost_set
-        unit16, line16 = _cost16_of(self._cmd_code, cost_set)[self._line_kind]
-        return ny * (units * unit16 + line16) // 16
+        return ny * self._line_total_on(self._line_kind) // 16
 
     def _dot_cmd_total(self, kind: int) -> int:
         """Time of the timed LINE or SRCH on a line of `kind`, in 1/16
@@ -2101,16 +2110,8 @@ class V9938:
     def _undefined_bitmap_nibble_write(self, y: int, color: int, log: int) -> None:
         """Write the colour's low nibble at line y's byte, high nibble for
         an even previous DX, with the LOG rules of _vram_pixel_write."""
-        src = color & 0x0F
-        if (log & 0x7) > 4:
-            return
-        if (log & 0x8) and src == 0:
-            return
-        addr = self._undefined_bitmap_addr(y)
         shift = 0 if self._prev_dx & 1 else 4
-        old = self.vram[addr]
-        result = _apply_log(src, (old >> shift) & 0x0F, log & 0x7, 0x0F) & 0x0F
-        self.vram[addr] = (old & ~(0x0F << shift) & 0xFF) | (result << shift)
+        self._log_dot_write(self._undefined_bitmap_addr(y), shift, 0x0F, color & 0x0F, log)
 
     def _dispatch_non_bitmap(self, cmd: int, ops: _CmdOperands) -> None:
         """Run a command outside GRAPHIC 4-7.
@@ -2165,15 +2166,7 @@ class V9938:
         (colour & 3) << 2 (real HB-F1XD CMDSCAN4/CMDSCAN5); LOG then applies
         at 4-bit width, and a T operation skips a source dot of 0.
         """
-        if (log & 0x7) > 4:  # undefined logical operation: no write
-            return
-        src = (colour & 0x03) << 2
-        if (log & 0x8) and src == 0:
-            return
-        addr = _non_bitmap_line_addr(y)
-        old = self.vram[addr]
-        result = _apply_log(src, old >> 4, log & 0x7, 0xF) & 0xF
-        self.vram[addr] = (old & 0x0F) | (result << 4)
+        self._log_dot_write(_non_bitmap_line_addr(y), 4, 0x0F, (colour & 0x03) << 2, log)
 
     def _cmd_lmmv_non_bitmap(self, ops: _CmdOperands) -> None:
         """LMMV outside GRAPHIC 4-7: the CLR dot written once for each of the
@@ -2501,7 +2494,8 @@ class V9938:
             return
         old_total = self._cmd_line_total()
         self._cmd_cost_set = cost_set
-        self._cmd_line_units = self._follow_units_for(cost_set)
+        follow = self._follow
+        self._cmd_line_units = _follow_line_units(follow.cmd, follow.cols, follow.ppb, cost_set)
         new_total = self._cmd_line_total()
         if self._cmd_remaining > 0:
             # Rounded up, as the line-kind rescale (CE must still clear).
@@ -2510,18 +2504,18 @@ class V9938:
                 self._cmd_remaining * new_total + old_total - 1
             ) // old_total
 
-    def _follow_units_for(self, cost_set: int) -> int:
-        """The followed command's line units under a cost set: its units per
-        line in a bitmap mode, else its NX in dots (_follow_line_units)."""
-        follow = self._follow
-        if cost_set == _COST_SET_BITMAP or follow.cmd == _CMD_LMMV:
-            return follow.cols
-        return follow.cols * follow.ppb
-
     def _cmd_line_total(self) -> int:
-        """The running block command's time per line on the current line
-        kind, in 1/16 T-state: line units x U + L of its cost set."""
-        unit16, line16 = _cost16_of(self._cmd_code, self._cmd_cost_set)[self._line_kind]
+        """The running command's time per line on the current line kind,
+        in 1/16 T-state (_line_total_on)."""
+        return self._line_total_on(self._line_kind)
+
+    def _line_total_on(self, kind: int) -> int:
+        """The running timed command's time per line on a line of `kind`,
+        in 1/16 T-state: LINE and SRCH by _dot_cmd_total, a block command
+        line units x U + L of its cost set."""
+        if self._cmd_code == _CMD_LINE or self._cmd_code == _CMD_SRCH:
+            return self._dot_cmd_total(kind)
+        unit16, line16 = _cost16_of(self._cmd_code, self._cmd_cost_set)[kind]
         return self._cmd_line_units * unit16 + line16
 
     def _add_follow_seg(self, done: int, rule: int, low: int) -> None:
@@ -2598,17 +2592,10 @@ class V9938:
     def _follow_dot_write(self, addr: int, x: int, color: int, log: int) -> None:
         """Write a followed LMMV dot of X `x` into the byte at `addr`, with
         the LOG rules of _vram_pixel_write in GRAPHIC 4/5 geometry."""
-        if (log & 0x7) > 4:
-            return
-        if (log & 0x8) and color == 0:
-            return
         ppb = self._follow.ppb
         bpp = 8 // ppb
-        mask = (1 << bpp) - 1
         shift = (ppb - 1 - x % ppb) * bpp
-        old = self.vram[addr]
-        result = _apply_log(color, (old >> shift) & mask, log & 0x7, mask) & mask
-        self.vram[addr] = (old & ~(mask << shift) & 0xFF) | (result << shift)
+        self._log_dot_write(addr, shift, (1 << bpp) - 1, color, log)
 
     def _follow_source(self, index: int) -> int:
         """The source byte a followed HMMM reads for unit `index`."""
