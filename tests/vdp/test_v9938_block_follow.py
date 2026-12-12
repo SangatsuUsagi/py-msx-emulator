@@ -227,3 +227,57 @@ def test_a_graphic_5_command_counts_4_dots_a_byte(cmd: int) -> None:
     assert vdp._follow.ppb == 4
     _write_reg(vdp, 0, _G1)
     assert vdp._cmd_line_units == 512
+
+
+# --- Past line 1023 (openspec "A followed block command wraps past line
+# 1023"; openMSX clips NY only upward) ------------------------------------
+
+_WRAPPED = {addr: 0x55 for addr in list(range(0x1F400, 0x20000)) + list(range(0x2600))}
+
+
+def _wrapped_fill() -> V9938:
+    vdp = _make_vdp()
+    _command(vdp, _HMMV, dx=0, dy=1000, nx=256, ny=100, clr=0x55)
+    _tick_to(vdp, 12800, 10)
+    _write_reg(vdp, 0, _G1)
+    return vdp
+
+
+def test_a_switch_and_back_does_not_change_the_wrapped_fill() -> None:
+    vdp = _wrapped_fill()
+    _write_reg(vdp, 0, _G4)
+    _finish(vdp)
+    assert len(vdp.vram) == 0x20000
+    assert _written(vdp) == _WRAPPED
+
+
+def test_a_save_state_during_the_wrapped_fill_loads() -> None:
+    vdp = _wrapped_fill()
+    state = parse_v9938_state(vdp.snapshot_state())
+    loaded = V9938()
+    loaded.vram[:] = vdp.vram
+    loaded.regs[:] = vdp.regs
+    loaded._line_kind = vdp._line_kind
+    loaded.restore_state(state)
+    for machine in (vdp, loaded):
+        _write_reg(machine, 0, _G4)
+        _finish(machine)
+    assert len(loaded.vram) == 0x20000
+    assert _written(loaded) == _written(vdp)
+
+
+def test_an_ny_write_past_1024_lines_keeps_vram_and_the_save_state() -> None:
+    # 500 lines done, then NY 1000: 1500 lines in all, the last 476 of
+    # them a second pass over lines 0-475.
+    vdp = _make_vdp()
+    _command(vdp, _HMMV, dx=0, dy=0, nx=256, ny=600, clr=0x55)
+    _tick_to(vdp, 128 * 600, 128 * 500)
+    _write_reg(vdp, 0, _G1)
+    _write_reg(vdp, 42, 1000 & 0xFF)
+    _write_reg(vdp, 43, 1000 >> 8)
+    assert vdp._follow.rows == 1500
+    parse_v9938_state(vdp.snapshot_state())
+    _write_reg(vdp, 0, _G4)
+    _finish(vdp)
+    assert len(vdp.vram) == 0x20000
+    assert all(value == 0x55 for value in vdp.vram)

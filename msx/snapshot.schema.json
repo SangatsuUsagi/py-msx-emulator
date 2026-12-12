@@ -2696,7 +2696,7 @@
         "rows": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 1024
+          "maximum": 2047
         },
         "clr": {
           "type": "integer",
@@ -2739,7 +2739,7 @@
           "items": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 524288
+            "maximum": 1048064
           }
         },
         "seg_rule": {
