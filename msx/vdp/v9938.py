@@ -301,14 +301,16 @@ _LMMV_TEXT_COST16: _CostTable = ((449, 312), (449, 312), (449, 312))
 _LMMM_TEXT_COST16: _CostTable = ((603, 254), (603, 254), (603, 254))
 # Untimed commands: every line total is the units, so a rescale is a no-op.
 _NO_COST16: _CostTable = ((1, 0), (1, 0), (1, 0))
+_DotCostTable = tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]
 # LINE and SRCH in GRAPHIC 4-7: CE time = (dots x U + minor steps x M + L)
 # // 16 T-states, (U, M, L) in 1/16 T-state per line kind (blank, sprites
 # off, sprites on). Least-squares fit to a real SONY HB-F1XD (CMDTIME8,
 # 2026-12-11: SCREEN 5 and 8 give the same counts). Sprites-off lines are
 # not measured and take the sprites-on costs. SRCH has no minor steps.
-_DotCostTable = tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]
 _LINE_COST16: _DotCostTable = ((305, 85, 278), (365, 178, 308), (365, 178, 308))
 _SRCH_COST16: _DotCostTable = ((237, 0, 103), (332, 0, 321), (332, 0, 321))
+# Bytes per line in GRAPHIC 4 (256 dots, 2 dots per byte).
+_G4_LINE_BYTES = 128
 # Which table set a command was timed with (_cmd_cost_set, saved).
 _COST_SET_BITMAP = 0
 _COST_SET_CHAR = 1
@@ -642,9 +644,6 @@ def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
     off but not at its defaults, or one whose command, copy, segments or
     time units do not fit its geometry (_start_follow, _add_follow_seg)."""
     follow = engine["follow"]
-    starts = follow["seg_start"]
-    rules = follow["seg_rule"]
-    lows = follow["seg_low"]
     if not follow["active"]:
         defaults: V9938FollowState = {
             "active": False, "cmd": 0, "col": 0, "xs": 1, "cols": 0, "dy": 0,
@@ -674,20 +673,31 @@ def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
     base, end = _follow_copy_span(follow["dy"], follow["ys"], rows)
     if follow["base"] != base or len(follow["copy"]) != end - base:
         raise SchemaError(f"{label}.copy must cover lines {base >> 7}-{(end >> 7) - 1}")
+    _check_follow_segments(follow, label)
+    units = _follow_line_units(follow["cmd"], follow["cols"], follow["ppb"], engine["cost_set"])
+    if engine["line_units"] != units:
+        raise SchemaError(f"{label}: cmd_engine.line_units does not fit the cost set")
+
+
+def _check_follow_segments(follow: V9938FollowState, label: str) -> None:
+    """Reject segment lists that _add_follow_seg cannot make: one entry per
+    segment in each list, starts rising from unit 0 within the units, and a
+    low byte of 0 for a bitmap segment."""
+    starts = follow["seg_start"]
+    rules = follow["seg_rule"]
+    lows = follow["seg_low"]
     count = len(starts)
     if count == 0 or len(rules) != count or len(lows) != count:
         raise SchemaError(f"{label}.seg_*: the three lists need one entry per segment")
     if starts[0] != 0:
         raise SchemaError(f"{label}.seg_start must start at unit 0")
+    units = follow["cols"] * follow["rows"]
     for k in range(1, count):
-        if starts[k] <= starts[k - 1] or starts[k] > cols * rows:
+        if starts[k] <= starts[k - 1] or starts[k] > units:
             raise SchemaError(f"{label}.seg_start[{k}] must rise and stay within the units")
     for k in range(count):
         if rules[k] == _SEG_BITMAP and lows[k] != 0:
             raise SchemaError(f"{label}.seg_low[{k}] must be 0 for a bitmap segment")
-    units = _follow_line_units(follow["cmd"], follow["cols"], follow["ppb"], engine["cost_set"])
-    if engine["line_units"] != units:
-        raise SchemaError(f"{label}: cmd_engine.line_units does not fit the cost set")
 
 
 def _check_line_total(engine: V9938CmdEngineState, remaining: int, label: str) -> None:
@@ -1800,7 +1810,7 @@ class V9938:
             return 256, 2, 4
         if m5:             # GRAPHIC 5 (SCREEN 6): 512 wide, 2 bpp
             return 128, 4, 2
-        return 128, 2, 4   # GRAPHIC 4 (SCREEN 5): 256 wide, 4 bpp (default)
+        return _G4_LINE_BYTES, 2, 4   # GRAPHIC 4 (SCREEN 5): 256 wide, 4 bpp (default)
 
     def _cpu_vram_read(self) -> int:
         """The VRAM byte at the CPU address pointer (planar in GRAPHIC 6/7)."""
@@ -1962,8 +1972,7 @@ class V9938:
 
         The lines left come from the current Y register, NY and DIY, so a
         write made during the transfer counts. Moves Y by the current DIY and
-        NY on, and returns True
-        when this was the last line.
+        NY on, and returns True when this was the last line.
         """
         diy = bool(self.cmd_regs[13] & _ARG_DIY)
         lines_left = _clip_ny(self._cmd_reg10(y_reg), self._cmd_reg10(_REG_NY), diy)
@@ -1980,6 +1989,7 @@ class V9938:
         """Keep DX and DY as this command leaves them, for the next R#0 =
         0x0C command (_cmd_undefined_bitmap)."""
         regs = self.cmd_regs
+        # DX is 9 bits (R#37 bit 0 only), not the 10-bit _cmd_reg10 pair.
         self._prev_dx = regs[4] | ((regs[5] & 0x01) << 8)
         self._prev_dy = self._cmd_reg10(_REG_DY)
 
@@ -2125,7 +2135,7 @@ class V9938:
         """The byte an R#0 = 0x0C command writes for line y: GRAPHIC 4
         geometry at the previous DX, Y bit 0 from the previous DY."""
         row = (y & 0x3FE) | (self._prev_dy & 0x01)
-        return (row * 128 + (self._prev_dx >> 1)) & 0x1FFFF
+        return (row * _G4_LINE_BYTES + (self._prev_dx >> 1)) & 0x1FFFF
 
     def _undefined_bitmap_nibble_write(self, y: int, color: int, log: int) -> None:
         """Write the colour's low nibble at line y's byte, high nibble for
@@ -3042,9 +3052,10 @@ class V9938:
             elif self._cmd_non_bitmap and not _is_command_mode(self.regs[0], self.regs[1]):
                 self._non_bitmap_dot_write(py, value, self._cmd_log)
             else:
-                # An LMMC dispatched outside GRAPHIC 4-7 writes in the
-                # dispatch (GRAPHIC 4) geometry while R#0 selects a bitmap
-                # mode (real HB-F1XD CMDSCAN11 case 7).
+                # Bitmap geometry: a bitmap-mode LMMC, and an LMMC dispatched
+                # outside GRAPHIC 4-7 while R#0 now selects a bitmap mode,
+                # which writes in the dispatch (GRAPHIC 4) geometry (real
+                # HB-F1XD CMDSCAN11 case 7).
                 self._vram_pixel_write(px, py, value & mask, self._cmd_log)
             step = 1
         else:
