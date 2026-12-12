@@ -179,6 +179,10 @@ _REG_DX = 4  # R#36/R#37
 _REG_DY = 6  # R#38/R#39
 _REG_NX = 8  # R#40/R#41
 _REG_NY = 10  # R#42/R#43
+# Register numbers of NY low and high, for writes that steer a running
+# followed command (_follow_set_ny).
+_R_NY_LO = 32 + _REG_NY  # R#42
+_R_NY_HI = 33 + _REG_NY  # R#43
 
 
 # V9938 power-on default palette (the MSX2 standard palette), 9-bit packed as
@@ -412,8 +416,9 @@ class _BlockFollow:
     sy: int = 0  # HMMM first source line, 0-1023
     ppb: int = 2  # dots per byte: 2 (GRAPHIC 4) or 4 (GRAPHIC 5)
     # Lines done at the last R#42/R#43 write (_follow_set_ny), -1 before
-    # any: the NY register then holds the live NY of that moment instead of
-    # the value written back at dispatch.
+    # any (signed; a port may use an optional): the NY register then holds
+    # the live NY of that moment instead of the value written back at
+    # dispatch.
     ny_mark: int = -1
 
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
@@ -831,8 +836,10 @@ class V9938:
     _cmd_transfer: bool = field(default=False, init=False, repr=False)
     _cmd_remaining: int = field(default=0, init=False, repr=False)
     _cmd_code: int = field(default=0, init=False, repr=False)
-    # Units per line and table set of the timed command, kept from dispatch
-    # for the line-kind rescale (_cmd_cycles).
+    # Units per line and table set of the timed command, for the line-kind
+    # rescale: set at dispatch (_cmd_cycles; a LINE or SRCH holds its dots
+    # tested or drawn, _start_dot_cmd_time), and reset by a followed
+    # command's mode switch (_follow_mode).
     _cmd_line_units: int = field(default=0, init=False, repr=False)
     _cmd_cost_set: int = field(default=_COST_SET_BITMAP, init=False, repr=False)
     # Minor-axis steps of the timed LINE (0 for every other command), kept
@@ -848,10 +855,12 @@ class V9938:
     # bit 0 (real SONY HB-F1XD R0CMD2/R0CMD3; _cmd_undefined_bitmap).
     _prev_dx: int = field(default=0, init=False, repr=False)
     _prev_dy: int = field(default=0, init=False, repr=False)
-    _cmd_sx: int = field(default=0, init=False, repr=False)  # LMCM source origin
+    # LMCM: the live source X, moved per dot (_advance_transfer_x).
+    _cmd_sx: int = field(default=0, init=False, repr=False)
     _cmd_sy: int = field(default=0, init=False, repr=False)
     _cmd_nx: int = field(default=0, init=False, repr=False)
     _cmd_ny: int = field(default=0, init=False, repr=False)
+    # CPU transfers: dots (or HMMC bytes' dots) done on the current line.
     _cmd_x: int = field(default=0, init=False, repr=False)
     _cmd_y: int = field(default=0, init=False, repr=False)
     _cmd_log: int = field(default=0, init=False, repr=False)
@@ -1358,7 +1367,8 @@ class V9938:
                 # never clears CE (the command never ends).
                 # The ratio is that of the two line totals (units x U + L).
                 # PORT-NOTE: the product needs 64 bits (_cmd_remaining up to
-                #   about 34 M times a line total up to about 154 K); the
+                #   about 34 M times a line total up to about 556 K, a LINE
+                #   of 1024 dots and 1023 minor steps); the
                 #   quotient fits the 32-bit field. _cmd_remaining > 0, so
                 #   truncating and floor division agree.
                 old_cost = self._line_total_on(self._line_kind)
@@ -1480,7 +1490,7 @@ class V9938:
             self.cmd_regs[14] = value
             self._dispatch_command()
             return
-        if (index == 42 or index == 43) and self._follow_active and self._cmd_active:
+        if (index == _R_NY_LO or index == _R_NY_HI) and self._follow_active and self._cmd_active:
             self._follow_set_ny(index, value)
             return
         self.cmd_regs[index - 32] = value
@@ -1916,23 +1926,28 @@ class V9938:
             self._set_cmd_reg10(_REG_DY, self._cmd_reg10(_REG_DY) + lines * ys)
         self._set_cmd_reg10(_REG_NY, self._cmd_reg10(_REG_NY) - lines)
 
-    def _transfer_x_step(self, step: int, x_reg: int) -> bool:
-        """Move a CPU transfer's X to its next dot; False at the line end.
+    def _advance_transfer_x(self, step: int, move_sx: bool) -> bool:
+        """Count `step` dots done on a CPU transfer's line and move its X
+        (SX for LMCM, else DX) to the next dot; False at the line end.
 
         X moves by `step` dots in the current DIX direction (R#45 bit 2), so
         a DIX write turns the dot after the next one (real SONY HB-F1XD,
         CMDREG2.BAS 2026-12-11, for LMMC; openMSX executeLmmc / executeHmmc /
         executeLmcm for HMMC and LMCM). The line ends when its dot count is
         done or the next X leaves the line; X then stays where it is.
+
+        PORT-NOTE: x is signed (DIX steps left past 0); compute it in a
+        signed type, then range-check before storing it.
         """
+        self._cmd_x += step
         if self._cmd_x >= self._cmd_nx:
             return False
         if self.cmd_regs[13] & _ARG_DIX:
             step = -step
-        x = (self._cmd_sx if x_reg == _REG_SX else self._cmd_dx) + step
+        x = (self._cmd_sx if move_sx else self._cmd_dx) + step
         if x < 0 or x >= self._cmd_bpl * self._cmd_ppb:
             return False
-        if x_reg == _REG_SX:
+        if move_sx:
             self._cmd_sx = x
         else:
             self._cmd_dx = x
@@ -2422,9 +2437,14 @@ class V9938:
         self._follow_copy[0:size] = memoryview(self.vram)[base:end]
         self._follow_copy_len = size
         self._follow_base = base
-        self._follow_seg_start = [0]  # bitmap from the first unit
-        self._follow_seg_rule = [_SEG_BITMAP]
-        self._follow_seg_low = [0]
+        # The segment lists are reused for the machine's life (see the
+        # field PORT-NOTE): cleared, not rebound.
+        self._follow_seg_start.clear()
+        self._follow_seg_rule.clear()
+        self._follow_seg_low.clear()
+        self._follow_seg_start.append(0)  # bitmap from the first unit
+        self._follow_seg_rule.append(_SEG_BITMAP)
+        self._follow_seg_low.append(0)
         self._follow_active = True
 
     def _drop_follow(self) -> None:
@@ -2434,9 +2454,9 @@ class V9938:
         self._follow = _BlockFollow()
         self._follow_copy_len = 0
         self._follow_base = 0
-        self._follow_seg_start = []
-        self._follow_seg_rule = []
-        self._follow_seg_low = []
+        self._follow_seg_start.clear()
+        self._follow_seg_rule.clear()
+        self._follow_seg_low.clear()
 
     def _snapshot_follow(self) -> V9938FollowState:
         follow = self._follow
@@ -2668,7 +2688,7 @@ class V9938:
         follow = self._follow
         lines_done = self._follow_units_done() // follow.cols
         live = self._follow_live_ny(lines_done)
-        if index == 42:
+        if index == _R_NY_LO:
             live = (live & 0x300) | value
         else:
             live = (live & 0xFF) | ((value & 0x03) << 8)
@@ -2778,6 +2798,8 @@ class V9938:
         follow = self._follow
         if self._follow_active and self._cmd_active and follow.cmd == _CMD_HMMM:
             done = self._follow_units_done()
+            # PORT-NOTE: x is signed (xs -1 steps left past 0); compute it
+            # in a signed type before the 9-bit mask.
             x += (done % follow.cols) * follow.ppb * follow.xs
         return x & 0x1FF
 
@@ -3029,8 +3051,7 @@ class V9938:
             else:
                 self.vram[self._vram_byte_addr(px, py)] = value
             step = self._cmd_ppb
-        self._cmd_x += step
-        if not self._transfer_x_step(step, _REG_DX):
+        if not self._advance_transfer_x(step, move_sx=False):
             if self._end_transfer_line(_REG_DY):
                 self._tr_delay = 0
                 self._complete_command()
@@ -3082,8 +3103,7 @@ class V9938:
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
         self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(x, y)) & dot_mask
-        self._cmd_x += 1
-        if self._transfer_x_step(1, _REG_SX):
+        if self._advance_transfer_x(1, move_sx=True):
             return
         if self._end_transfer_line(_REG_SY):
             self._complete_command()
