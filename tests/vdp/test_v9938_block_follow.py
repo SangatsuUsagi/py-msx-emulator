@@ -209,3 +209,21 @@ def test_a_save_state_keeps_an_lmmv_switch() -> None:
     _finish(vdp)
     assert _written(loaded) == _written(vdp)
     assert vdp.vram[0x0A700] == 0x55  # full lines again after the switch back
+
+
+# --- GRAPHIC 5 -------------------------------------------------------------
+
+_G5 = 0x08
+_HMMV = 0xC
+
+
+@pytest.mark.parametrize("cmd", [_HMMV, _LMMV, _HMMM])
+def test_a_graphic_5_command_counts_4_dots_a_byte(cmd: int) -> None:
+    # 128 bytes a line in GRAPHIC 5 are 512 dots: outside the bitmap modes
+    # the command's cost is for 512 dots a line (LMMV counts dots already).
+    vdp = _make_vdp(_G5)
+    _command(vdp, cmd, sy=600, dx=0, dy=300, nx=512, ny=8, clr=0x1B)
+    vdp.tick(1000)
+    assert vdp._follow.ppb == 4
+    _write_reg(vdp, 0, _G1)
+    assert vdp._cmd_line_units == 512
