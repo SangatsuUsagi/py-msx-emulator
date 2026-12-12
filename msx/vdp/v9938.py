@@ -390,7 +390,7 @@ _SEG_BITMAP: int = 0  # GRAPHIC 4/5 bitmap units
 _SEG_LINE_PAIR: int = 1  # ((Y >> 1) << 8) | L
 
 
-@dataclass
+@dataclass(kw_only=True)
 class _BlockFollow:
     """The geometry of an HMMV, LMMV or HMMM dispatched in GRAPHIC 4 or 5
     that follows mode switches. Its unit is a byte (HMMV, HMMM) or a dot
@@ -2325,8 +2325,8 @@ class V9938:
         clr_px = clr & px_mask
         if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and actual_nx and actual_ny:
             self._start_follow(_BlockFollow(
-                _CMD_LMMV, dx, xs, actual_nx, dy, ys, actual_ny, clr_px, log,
-                ppb=self._cmd_ppb))
+                cmd=_CMD_LMMV, col=dx, xs=xs, cols=actual_nx, dy=dy, ys=ys,
+                rows=actual_ny, clr=clr_px, log=log, ppb=self._cmd_ppb))
         if not dst_ext:
             for row in range(actual_ny):
                 yy = dy + row * ys
@@ -2387,7 +2387,8 @@ class V9938:
         start_col = dx // self._cmd_ppb
         if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and byte_cols and actual_ny:
             self._start_follow(_BlockFollow(
-                _CMD_HMMV, start_col, xs, byte_cols, dy, ys, actual_ny, clr))
+                cmd=_CMD_HMMV, col=start_col, xs=xs, cols=byte_cols, dy=dy,
+                ys=ys, rows=actual_ny, clr=clr, ppb=self._cmd_ppb))
         if not dst_ext:
             # _vram_byte_addr_col inlined (hot path): R#0 cannot change
             # while this loop runs, so the planar test is made once.
@@ -2455,9 +2456,11 @@ class V9938:
     def _restore_follow(self, saved: V9938FollowState) -> None:
         self._follow_active = saved["active"]
         self._follow = _BlockFollow(
-            saved["cmd"], saved["col"], saved["xs"], saved["cols"], saved["dy"],
-            saved["ys"], saved["rows"], saved["clr"], saved["log"], saved["scol"],
-            saved["sy"], saved["ppb"], saved["ny_mark"],
+            cmd=saved["cmd"], col=saved["col"], xs=saved["xs"],
+            cols=saved["cols"], dy=saved["dy"], ys=saved["ys"],
+            rows=saved["rows"], clr=saved["clr"], log=saved["log"],
+            scol=saved["scol"], sy=saved["sy"], ppb=saved["ppb"],
+            ny_mark=saved["ny_mark"],
         )
         copy = saved["copy"]
         self._follow_copy[0:len(copy)] = copy
@@ -2804,8 +2807,8 @@ class V9938:
         if (not dst_ext and not src_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES
                 and byte_cols and actual_ny):
             self._start_follow(_BlockFollow(
-                _CMD_HMMM, dst_col, xs, byte_cols, dy, ys, actual_ny,
-                scol=src_col, sy=sy, ppb=self._cmd_ppb))
+                cmd=_CMD_HMMM, col=dst_col, xs=xs, cols=byte_cols, dy=dy,
+                ys=ys, rows=actual_ny, scol=src_col, sy=sy, ppb=self._cmd_ppb))
         if not dst_ext:
             # _vram_byte_addr_col inlined (hot path): R#0 cannot change
             # while this loop runs, so the planar test is made once.
