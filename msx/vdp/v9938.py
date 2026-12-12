@@ -388,6 +388,9 @@ _FOLLOW_LINE_BYTES: int = 128
 # Rules of a followed command's segments (V9938._follow_seg_rule).
 _SEG_BITMAP: int = 0  # GRAPHIC 4/5 bitmap units
 _SEG_LINE_PAIR: int = 1  # ((Y >> 1) << 8) | L
+# Lines a followed command can reach: lines done before an NY write plus
+# a 10-bit NY (_follow_set_ny).
+_FOLLOW_MAX_ROWS: int = 0x7FF
 
 
 @dataclass(kw_only=True)
@@ -585,7 +588,7 @@ def _parse_follow(obj: object, label: str) -> V9938FollowState:
         "cols": _state_int(follow, label, "cols", 0, 0x200),
         "dy": _state_int(follow, label, "dy", 0, 0x3FF),
         "ys": _state_int(follow, label, "ys", -1, 1),
-        "rows": _state_int(follow, label, "rows", 0, 0x400),
+        "rows": _state_int(follow, label, "rows", 0, _FOLLOW_MAX_ROWS),
         "clr": _state_int(follow, label, "clr", 0, 0xFF),
         "log": _state_int(follow, label, "log", 0, 0x0F),
         "scol": _state_int(follow, label, "scol", 0, 0x7F),
@@ -593,7 +596,8 @@ def _parse_follow(obj: object, label: str) -> V9938FollowState:
         "ppb": _state_int(follow, label, "ppb", 2, 4),
         "base": _state_int(follow, label, "base", 0, 0x1FFFF),
         "copy": check_bytes(follow["copy"], f"{label}.copy", max_length=_VRAM_SIZE),
-        "seg_start": _state_var_int_list(follow, label, "seg_start", 0, 0x80000),
+        "seg_start": _state_var_int_list(
+            follow, label, "seg_start", 0, 0x200 * _FOLLOW_MAX_ROWS),
         "seg_rule": _state_var_int_list(follow, label, "seg_rule", 0, 1),
         "seg_low": _state_var_int_list(follow, label, "seg_low", 0, 0xFF),
         "ny_mark": _state_int(follow, label, "ny_mark", -1, 0x400),
@@ -602,11 +606,15 @@ def _parse_follow(obj: object, label: str) -> V9938FollowState:
 
 def _follow_copy_span(dy: int, ys: int, rows: int) -> tuple[int, int]:
     """The VRAM a followed command copies at dispatch: whole line pairs from
-    the first to the last line it fills, as (base, end) byte addresses."""
+    the first to the last line it fills, as (base, end) byte addresses.
+    A command that runs down past line 1023 wraps to line 0 (NY is clipped
+    only upward, _clip_ny), so it gets all of VRAM."""
     first = dy
     last = dy + (rows - 1) * ys
     if last < first:
         first, last = last, first
+    if last > 0x3FF:
+        return 0, _VRAM_SIZE
     return (first & ~1) * _FOLLOW_LINE_BYTES, ((last | 1) + 1) * _FOLLOW_LINE_BYTES
 
 
@@ -650,8 +658,8 @@ def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
     if cols < 1 or rows < 1:
         raise SchemaError(f"{label}.cols/rows must be at least 1")
     last = follow["dy"] + (rows - 1) * follow["ys"]
-    if last < 0 or last > 0x3FF:
-        raise SchemaError(f"{label}.rows: the last line {last} is outside 0-1023")
+    if last < 0:  # downward lines wrap past 1023 (_follow_copy_span)
+        raise SchemaError(f"{label}.rows: the last line {last} is above line 0")
     base, end = _follow_copy_span(follow["dy"], follow["ys"], rows)
     if follow["base"] != base or len(follow["copy"]) != end - base:
         raise SchemaError(f"{label}.copy must cover lines {base >> 7}-{(end >> 7) - 1}")
@@ -2740,10 +2748,6 @@ class V9938:
         are copied from VRAM as they are now."""
         follow = self._follow
         base, end = _follow_copy_span(follow.dy, follow.ys, rows)
-        if base < 0:
-            base = 0
-        if end > _VRAM_SIZE:
-            end = _VRAM_SIZE
         old_base = self._follow_base
         old_end = old_base + self._follow_copy_len
         if base >= old_base and end <= old_end:
