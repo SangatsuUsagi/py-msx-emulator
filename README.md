@@ -40,12 +40,14 @@ The author verified this emulator only against hardware and software that the au
 - **MSX2:**
   - [Dragon Slayer IV - Drasle Family (ドラゴンスレイヤーIVドラスレファミリー) by Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-iv-drasle-family/979)
   - [Romancia - Dragon Slayer Jr. (ロマンシア) by Falcom](https://generation-msx.nl/software/falcom/romancia-dragon-slayer-jr/881)
+  - [Space Manbow (スペースマンボウ) by KONAMI](https://generation-msx.nl/software/konami/space-manbow/1238)
 - **MSX2 (floppy disk):**
   - [Dragon Slayer VI - The Legend of Heroes (ドラゴンスレイヤー英雄伝説) by Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-vi-the-legend-of-heroes/1387)
   - [Letter Writer: Print Like Handwriting (はがき書右衛門) by Sony](https://generation-msx.nl/software/sony-corporation/letter-writer-print-like-handwriting/1181)
   - [The Print Shop II (プリントショップII) by Broderbund Japan](https://generation-msx.nl/software/broderbund-japan/the-print-shop-ii/1347)
   - [Balance of Power (バランス・オブ・パワー) by Mindscape](https://generation-msx.nl/software/mindscape/balance-of-power/1187)
   - [Urusei Yatsura: Koi no Survival Birthday (うる星やつら 恋のサバイバル・バースディ) by Micro Cabin](https://generation-msx.nl/software/arrow-soft/urusei-yatsura-koi-no-survival-birthday/897)
+  - [Snatcher (スナッチャー) by KONAMI](https://generation-msx.nl/software/konami/snatcher/1144), with its SCC-I sound cartridge
 
 ---
 
