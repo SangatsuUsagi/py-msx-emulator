@@ -40,12 +40,14 @@
 - **MSX2：**
   - [ドラゴンスレイヤーIVドラスレファミリー（Dragon Slayer IV - Drasle Family）、Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-iv-drasle-family/979)
   - [ロマンシア（Romancia - Dragon Slayer Jr.）、Falcom](https://generation-msx.nl/software/falcom/romancia-dragon-slayer-jr/881)
+  - [スペースマンボウ（Space Manbow）、KONAMI](https://generation-msx.nl/software/konami/space-manbow/1238)
 - **MSX2（フロッピーディスク）：**
   - [ドラゴンスレイヤー英雄伝説（Dragon Slayer VI - The Legend of Heroes）、Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-vi-the-legend-of-heroes/1387)
   - [はがき書右衛門（Letter Writer: Print Like Handwriting）、Sony](https://generation-msx.nl/software/sony-corporation/letter-writer-print-like-handwriting/1181)
   - [プリントショップII（The Print Shop II）、Broderbund Japan](https://generation-msx.nl/software/broderbund-japan/the-print-shop-ii/1347)
   - [バランス・オブ・パワー（Balance of Power）、Mindscape](https://generation-msx.nl/software/mindscape/balance-of-power/1187)
   - [うる星やつら 恋のサバイバル・バースディ（Urusei Yatsura: Koi no Survival Birthday）、Micro Cabin](https://generation-msx.nl/software/arrow-soft/urusei-yatsura-koi-no-survival-birthday/897)
+  - [スナッチャー（Snatcher）、KONAMI](https://generation-msx.nl/software/konami/snatcher/1144)、付属の SCC-I サウンドカートリッジを含む
 
 ---
 
