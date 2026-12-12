@@ -92,6 +92,10 @@ from msx.machine_config import (
 )
 from msx.machine_loader import create_machine
 from msx.machine_spec import (
+    AUDIO_LOWPASS_HZ_MAX,
+    AUDIO_LOWPASS_HZ_MIN,
+    CARTRIDGE_GAIN_DB_RANGE,
+    CARTRIDGE_GAIN_UNITY,
     AnyExtensionOverlay,
     ExpandedExtensionOverlay,
     ExpandedSubslotDevice,
@@ -778,9 +782,6 @@ def _parse_form_option(
 
 # Range of the machine YAML's audio block (machine-loader "A machine
 # declares its audio output levels").
-_CARTRIDGE_GAIN_DB_RANGE = 12.0
-_LOWPASS_HZ_MIN = 1000
-_LOWPASS_HZ_MAX = 20000
 _AUDIO_KEYS = frozenset({"cartridge_gain_db", "lowpass_hz"})
 
 
@@ -788,7 +789,7 @@ def _parse_audio(raw: object, machine_path: Path) -> tuple[int, int]:
     """The machine's cartridge sound gain (Q8, 256 = unity) and output
     low-pass cutoff (Hz) from its optional audio block."""
     if raw is None:
-        return 256, _LOWPASS_HZ_MAX
+        return CARTRIDGE_GAIN_UNITY, AUDIO_LOWPASS_HZ_MAX
     if not isinstance(raw, dict):
         raise MachineLoadError(f"{machine_path}: audio: expected a YAML mapping")
     unknown = sorted(str(key) for key in raw if key not in _AUDIO_KEYS)
@@ -796,21 +797,21 @@ def _parse_audio(raw: object, machine_path: Path) -> tuple[int, int]:
         raise MachineLoadError(f"{machine_path}: audio: unknown key {unknown[0]!r}")
     gain_db = raw.get("cartridge_gain_db", 0)
     if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not (
-        -_CARTRIDGE_GAIN_DB_RANGE <= gain_db <= _CARTRIDGE_GAIN_DB_RANGE
+        -CARTRIDGE_GAIN_DB_RANGE <= gain_db <= CARTRIDGE_GAIN_DB_RANGE
     ):
         raise MachineLoadError(
             f"{machine_path}: audio.cartridge_gain_db {gain_db!r}: expected a number "
-            f"from -{_CARTRIDGE_GAIN_DB_RANGE:g} to {_CARTRIDGE_GAIN_DB_RANGE:g}"
+            f"from -{CARTRIDGE_GAIN_DB_RANGE:g} to {CARTRIDGE_GAIN_DB_RANGE:g}"
         )
-    lowpass_hz = raw.get("lowpass_hz", _LOWPASS_HZ_MAX)
+    lowpass_hz = raw.get("lowpass_hz", AUDIO_LOWPASS_HZ_MAX)
     if isinstance(lowpass_hz, bool) or not isinstance(lowpass_hz, int) or not (
-        _LOWPASS_HZ_MIN <= lowpass_hz <= _LOWPASS_HZ_MAX
+        AUDIO_LOWPASS_HZ_MIN <= lowpass_hz <= AUDIO_LOWPASS_HZ_MAX
     ):
         raise MachineLoadError(
             f"{machine_path}: audio.lowpass_hz {lowpass_hz!r}: expected an integer "
-            f"from {_LOWPASS_HZ_MIN} to {_LOWPASS_HZ_MAX}"
+            f"from {AUDIO_LOWPASS_HZ_MIN} to {AUDIO_LOWPASS_HZ_MAX}"
         )
-    return round(256 * 10 ** (gain_db / 20)), lowpass_hz
+    return round(CARTRIDGE_GAIN_UNITY * 10 ** (gain_db / 20)), lowpass_hz
 
 
 def _parse_builtin_devices(

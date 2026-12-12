@@ -15,6 +15,8 @@ import sys
 from array import array
 from typing import TYPE_CHECKING
 
+from msx.machine_spec import CARTRIDGE_GAIN_UNITY
+
 if TYPE_CHECKING:
     from msx.dac import EventDac
     from msx.mapper import MajutsushiMapper
@@ -35,7 +37,7 @@ class AudioMixer:
     next one, so memory stays bounded on a headless run.
     """
 
-    def __init__(self, cartridge_gain: int = 256) -> None:
+    def __init__(self, cartridge_gain: int = CARTRIDGE_GAIN_UNITY) -> None:
         self._pending = b""
         self._cartridge_gain = cartridge_gain
 
@@ -156,7 +158,7 @@ def _mix_one_cartridge(
     no key click, with the gain test out of the sample loop: at unity gain
     (cart * 256) >> 8 is cart, so the multiply is skipped."""
     out_arr = array("h", bytes(2 * n))
-    if cart_gain == 256:
+    if cart_gain == CARTRIDGE_GAIN_UNITY:
         for i in range(n):
             total = psg_arr[i] + cart_arr[i]
             if total > _S16_MAX:
