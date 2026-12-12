@@ -120,6 +120,8 @@ def _sum_and_clamp(
     #   pre-port; a native port's per-sample loop is trivially fast regardless
     #   of which of these shapes it's translated from.
     psg_arr = _decode(psg_buf)
+    if not main_bufs and len(cart_bufs) == 1:
+        return _mix_one_cartridge(n, psg_arr, _decode(cart_bufs[0]), cart_gain)
     main_arrs = []
     for buf in main_bufs:
         main_arrs.append(_decode(buf))
@@ -142,6 +144,35 @@ def _sum_and_clamp(
         elif total < _S16_MIN:
             total = _S16_MIN
         out_arr[i] = total
+    if _SWAP_BYTES:
+        out_arr.byteswap()
+    return out_arr.tobytes()
+
+
+def _mix_one_cartridge(
+    n: int, psg_arr: array[int], cart_arr: array[int], cart_gain: int
+) -> bytes:
+    """_sum_and_clamp for the usual frame, PSG plus one cartridge source and
+    no key click, with the gain test out of the sample loop: at unity gain
+    (cart * 256) >> 8 is cart, so the multiply is skipped."""
+    out_arr = array("h", bytes(2 * n))
+    if cart_gain == 256:
+        for i in range(n):
+            total = psg_arr[i] + cart_arr[i]
+            if total > _S16_MAX:
+                total = _S16_MAX
+            elif total < _S16_MIN:
+                total = _S16_MIN
+            out_arr[i] = total
+    else:
+        for i in range(n):
+            # PORT-NOTE: `>>` of a negative product floors (arithmetic shift).
+            total = psg_arr[i] + ((cart_arr[i] * cart_gain) >> 8)
+            if total > _S16_MAX:
+                total = _S16_MAX
+            elif total < _S16_MIN:
+                total = _S16_MIN
+            out_arr[i] = total
     if _SWAP_BYTES:
         out_arr.byteswap()
     return out_arr.tobytes()
