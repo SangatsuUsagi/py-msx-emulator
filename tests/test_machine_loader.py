@@ -1714,3 +1714,72 @@ def test_expanded_overlay_io_device_without_device_rejected(tmp_path: Path) -> N
     )
     with pytest.raises(MachineLoadError, match="io_device: missing required field 'device'"):
         load_extension_overlay("bad", config_dir, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Audio output levels (machine-loader "A machine declares its audio output
+# levels")
+# ---------------------------------------------------------------------------
+
+def _audio_values(machine_id: str) -> tuple[int, int]:
+    reg = load_device_registry(Path("config"))
+    spec = load_machine_spec(machine_id, Path("config"), reg, Path("."))
+    return spec.cartridge_sound_gain, spec.audio_lowpass_hz
+
+
+@pytest.mark.parametrize(
+    "machine_id",
+    ["hb_f1xd", "hb_f1xd_256k"]
+    + sorted(p.stem for p in Path("config/machines").glob("cbios_msx2*.yaml")),
+)
+def test_msx2_machines_have_the_hb_f1xd_audio_levels(machine_id: str) -> None:
+    # machine-loader "Machine values".
+    assert _audio_values(machine_id) == (256, 19300)
+
+
+@pytest.mark.parametrize(
+    "machine_id",
+    ["hb_10", "hb_10_64k"]
+    + sorted(p.stem for p in Path("config/machines").glob("cbios_msx1*.yaml")),
+)
+def test_msx1_machines_have_the_hb_10_audio_levels(machine_id: str) -> None:
+    # machine-loader "Machine values".
+    assert _audio_values(machine_id) == (235, 20000)
+
+
+def test_fs_a1f_has_its_audio_levels() -> None:
+    # machine-loader "Machine values": +3.33 dB, not verified on real hardware.
+    assert _audio_values("fs_a1f") == (376, 19300)
+
+
+def _copy_config_with_audio(tmp_path: Path, audio: str) -> Path:
+    source = Path("config/machines/hb_10.yaml").read_text(encoding="utf-8")
+    head = source[:source.index("\naudio:")]
+    config_dir = tmp_path / "config"
+    _write(config_dir / "machines" / "hb_10.yaml", head + "\n" + audio)
+    (config_dir / "devices").mkdir()
+    for path in Path("config/devices").glob("*.yaml"):
+        (config_dir / "devices" / path.name).write_bytes(path.read_bytes())
+    return config_dir
+
+
+def test_a_machine_without_an_audio_block_has_the_defaults(tmp_path: Path) -> None:
+    # machine-loader "A machine without an audio block has the defaults".
+    config_dir = _copy_config_with_audio(tmp_path, "")
+    spec = load_machine_spec("hb_10", config_dir, load_device_registry(config_dir), tmp_path)
+    assert (spec.cartridge_sound_gain, spec.audio_lowpass_hz) == (256, 20000)
+
+
+def test_an_out_of_range_low_pass_is_rejected(tmp_path: Path) -> None:
+    # machine-loader "An out-of-range low-pass is rejected".
+    config_dir = _copy_config_with_audio(tmp_path, "audio:\n  lowpass_hz: 22050\n")
+    reg = load_device_registry(config_dir)
+    with pytest.raises(MachineLoadError, match="22050"):
+        load_machine_spec("hb_10", config_dir, reg, tmp_path)
+
+
+def test_an_out_of_range_cartridge_gain_is_rejected(tmp_path: Path) -> None:
+    config_dir = _copy_config_with_audio(tmp_path, "audio:\n  cartridge_gain_db: 13\n")
+    reg = load_device_registry(config_dir)
+    with pytest.raises(MachineLoadError, match="cartridge_gain_db"):
+        load_machine_spec("hb_10", config_dir, reg, tmp_path)

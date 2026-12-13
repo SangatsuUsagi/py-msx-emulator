@@ -634,3 +634,93 @@ def test_a_date_set_by_software_is_kept_until_the_day_advances() -> None:
     clock.cycle = _SECOND
     d = _read_block0(rtc)
     assert (d[7], d[8], d[9], d[10]) == (1, 3, 2, 0)
+
+
+# ---------------------------------------------------------------------------
+# io-rtc "A 12/24-hour switch keeps the hour digits" (real SONY HB-F1XD
+# RTCTEST.BAS, 2026-12-11)
+# ---------------------------------------------------------------------------
+
+def _clocked_in_mode(hour: int, is_24h: bool, minute: int = 59,
+                     second: int = 59) -> tuple[RTC, CoreClock]:
+    """An RTC at 2026-01-01 hour:minute:second (a 0-23 hour) whose register
+    file holds the 12/24-hour mode."""
+    clock = CoreClock()
+    rtc = RTC(sram=_settings_image(is_24h),
+              start=RtcTime(2026, 1, 1, hour, minute, second), _clock=clock)
+    return rtc, clock
+
+
+def _time(rtc: RTC) -> tuple[int, int, int]:
+    """Block 0's (hour, minute, second) digit values."""
+    d = _read_block0(rtc)
+    return d[5] * 10 + d[4], d[3] * 10 + d[2], d[1] * 10 + d[0]
+
+
+def _day(rtc: RTC) -> int:
+    d = _read_block0(rtc)
+    return d[8] * 10 + d[7]
+
+
+def test_12_to_24_hour_keeps_21() -> None:
+    rtc, _clock = _clocked_in_mode(13, is_24h=False)   # 1 PM reads 21
+    _set_hour_mode(rtc, is_24h=True)
+    assert _time(rtc) == (21, 59, 59)
+
+
+def test_24_to_12_hour_keeps_13() -> None:
+    rtc, _clock = _clocked_in_mode(13, is_24h=True)
+    _set_hour_mode(rtc, is_24h=False)
+    assert _time(rtc)[0] == 13
+
+
+def test_kept_digits_count_on_under_the_new_mode() -> None:
+    rtc, clock = _clocked_in_mode(13, is_24h=False)
+    _set_hour_mode(rtc, is_24h=True)
+    clock.cycle = _SECOND
+    assert _time(rtc) == (22, 0, 0)
+
+
+def test_an_out_of_range_12_hour_value_counts_up_by_one() -> None:
+    rtc, clock = _clocked_in_mode(13, is_24h=True)
+    _set_hour_mode(rtc, is_24h=False)
+    clock.cycle = _SECOND
+    assert _time(rtc) == (14, 0, 0)
+    assert _day(rtc) == 1
+
+
+def test_12_hour_11_am_goes_to_12_pm() -> None:
+    rtc, clock = _clocked_in_mode(11, is_24h=False)
+    clock.cycle = _SECOND
+    assert _time(rtc)[0] == 20
+
+
+def test_12_hour_11_pm_goes_to_the_next_day() -> None:
+    rtc, clock = _clocked_in_mode(23, is_24h=False)
+    assert _time(rtc)[0] == 31
+    clock.cycle = _SECOND
+    assert _time(rtc)[0] == 0
+    assert _day(rtc) == 2
+
+
+def test_24_hour_23_goes_to_the_next_day() -> None:
+    rtc, clock = _clocked_in_mode(23, is_24h=True)
+    clock.cycle = _SECOND
+    assert _time(rtc)[0] == 0
+    assert _day(rtc) == 2
+
+
+def test_a_register_10_write_of_the_same_mode_changes_nothing() -> None:
+    rtc, _clock = _clocked_in_mode(13, is_24h=False, minute=0, second=0)
+    _set_hour_mode(rtc, is_24h=False)
+    assert _time(rtc)[0] == 21
+
+
+def test_an_out_of_range_value_then_counts_hours_normally() -> None:
+    # 12-hour 13 steps to 14 ... 19, then 20 (12 PM) is valid: 8 hours on
+    # from 13:00 the digits read 21 (1 PM) with no day carry.
+    rtc, clock = _clocked_in_mode(13, is_24h=True, minute=0, second=0)
+    _set_hour_mode(rtc, is_24h=False)
+    clock.cycle = 8 * 3600 * _SECOND
+    assert _time(rtc) == (21, 0, 0)
+    assert _day(rtc) == 1

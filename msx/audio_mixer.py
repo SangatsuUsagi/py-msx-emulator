@@ -1,5 +1,9 @@
 """Per-frame audio mix: PSG plus the optional sources, summed and clamped.
 
+The cartridge sources (SCC, Majutsushi DAC, OPLL) reach the mix through the
+cartridge sound pin, so their sum is weighted by the machine's cartridge
+sound gain (Q8, 256 = unity) before the PSG and the key click are added.
+
 Machine.run_frame() calls mix_frame() once per frame, with or without a
 frontend, so every sound chip advances the same way headless and under SDL2.
 A frontend reads the result with take(). The output low-pass filter is the
@@ -10,6 +14,8 @@ from __future__ import annotations
 import sys
 from array import array
 from typing import TYPE_CHECKING
+
+from msx.machine_spec import CARTRIDGE_GAIN_UNITY
 
 if TYPE_CHECKING:
     from msx.dac import EventDac
@@ -31,8 +37,9 @@ class AudioMixer:
     next one, so memory stays bounded on a headless run.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, cartridge_gain: int = CARTRIDGE_GAIN_UNITY) -> None:
         self._pending = b""
+        self._cartridge_gain = cartridge_gain
 
     def mix_frame(
         self,
@@ -53,23 +60,24 @@ class AudioMixer:
         machine keeps the PSG-only path.
         """
         psg_buf = psg.generate_samples(n, frame_start, frame_end)
-        extra_bufs = []
+        main_bufs = []
+        cart_bufs = []
         if scc is not None:
-            extra_bufs.append(scc.generate_samples(n))
+            cart_bufs.append(scc.generate_samples(n))
         if dac is not None:
             dac_buf = dac.generate_samples(n, frame_start, frame_end)
             if dac_buf is not None:
-                extra_bufs.append(dac_buf)
+                cart_bufs.append(dac_buf)
         if click is not None:
             click_buf = click.generate_samples(n, frame_start, frame_end)
             if click_buf is not None:
-                extra_bufs.append(click_buf)
+                main_bufs.append(click_buf)
         if opll is not None:
-            extra_bufs.append(opll.generate_samples(n))
-        if not extra_bufs:
+            cart_bufs.append(opll.generate_samples(n))
+        if not main_bufs and not cart_bufs:
             self._pending = bytes(psg_buf)
             return
-        self._pending = _sum_and_clamp(n, psg_buf, extra_bufs)
+        self._pending = _sum_and_clamp(n, psg_buf, main_bufs, cart_bufs, self._cartridge_gain)
 
     def take(self) -> bytes:
         """Return the held frame and clear it; b"" when nothing is held."""
@@ -82,8 +90,24 @@ class AudioMixer:
         self._pending = b""
 
 
-def _sum_and_clamp(n: int, psg_buf: bytes | bytearray, extra_bufs: list[bytearray]) -> bytes:
-    """Sum the buffers sample by sample and clamp to signed 16-bit.
+def _decode(buf: bytes | bytearray) -> array[int]:
+    """A little-endian signed 16-bit buffer as a native array("h")."""
+    arr = array("h")
+    arr.frombytes(buf)
+    if _SWAP_BYTES:
+        arr.byteswap()
+    return arr
+
+
+def _sum_and_clamp(
+    n: int,
+    psg_buf: bytes | bytearray,
+    main_bufs: list[bytearray],
+    cart_bufs: list[bytearray],
+    cart_gain: int,
+) -> bytes:
+    """Sum the buffers sample by sample and clamp to signed 16-bit:
+    PSG + main sources + (cartridge sum * cart_gain) >> 8.
 
     Each buffer is batch-decoded with array("h") (one C call per buffer)
     instead of a per-sample struct.unpack_from. Sums are taken in Python ints
@@ -97,27 +121,60 @@ def _sum_and_clamp(n: int, psg_buf: bytes | bytearray, extra_bufs: list[bytearra
     #   against a 16.6ms (60fps) budget either way. Not worth restructuring
     #   pre-port; a native port's per-sample loop is trivially fast regardless
     #   of which of these shapes it's translated from.
-    psg_arr = array("h")
-    psg_arr.frombytes(psg_buf)
-    if _SWAP_BYTES:
-        psg_arr.byteswap()
-    extra_arrs = []
-    for buf in extra_bufs:
-        chan_arr = array("h")
-        chan_arr.frombytes(buf)
-        if _SWAP_BYTES:
-            chan_arr.byteswap()
-        extra_arrs.append(chan_arr)
+    psg_arr = _decode(psg_buf)
+    if not main_bufs and len(cart_bufs) == 1:
+        return _mix_one_cartridge(n, psg_arr, _decode(cart_bufs[0]), cart_gain)
+    main_arrs = []
+    for buf in main_bufs:
+        main_arrs.append(_decode(buf))
+    cart_arrs = []
+    for buf in cart_bufs:
+        cart_arrs.append(_decode(buf))
     out_arr = array("h", bytes(2 * n))
     for i in range(n):
         total = psg_arr[i]
-        for chan_arr in extra_arrs:
+        for chan_arr in main_arrs:
             total += chan_arr[i]
+        if cart_arrs:
+            cart = 0
+            for chan_arr in cart_arrs:
+                cart += chan_arr[i]
+            # PORT-NOTE: `>>` of a negative product floors (arithmetic shift).
+            total += (cart * cart_gain) >> 8
         if total > _S16_MAX:
             total = _S16_MAX
         elif total < _S16_MIN:
             total = _S16_MIN
         out_arr[i] = total
+    if _SWAP_BYTES:
+        out_arr.byteswap()
+    return out_arr.tobytes()
+
+
+def _mix_one_cartridge(
+    n: int, psg_arr: array[int], cart_arr: array[int], cart_gain: int
+) -> bytes:
+    """_sum_and_clamp for the usual frame, PSG plus one cartridge source and
+    no key click, with the gain test out of the sample loop: at unity gain
+    (cart * 256) >> 8 is cart, so the multiply is skipped."""
+    out_arr = array("h", bytes(2 * n))
+    if cart_gain == CARTRIDGE_GAIN_UNITY:
+        for i in range(n):
+            total = psg_arr[i] + cart_arr[i]
+            if total > _S16_MAX:
+                total = _S16_MAX
+            elif total < _S16_MIN:
+                total = _S16_MIN
+            out_arr[i] = total
+    else:
+        for i in range(n):
+            # PORT-NOTE: `>>` of a negative product floors (arithmetic shift).
+            total = psg_arr[i] + ((cart_arr[i] * cart_gain) >> 8)
+            if total > _S16_MAX:
+                total = _S16_MAX
+            elif total < _S16_MIN:
+                total = _S16_MIN
+            out_arr[i] = total
     if _SWAP_BYTES:
         out_arr.byteswap()
     return out_arr.tobytes()

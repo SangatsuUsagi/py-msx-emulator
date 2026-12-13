@@ -40,3 +40,8 @@ builtin_devices:
     # machine files have a CassettePort).
 
 default_extensions: []
+
+# Output levels of a generic MSX1: the values measured on a real SONY HB-10.
+audio:
+  cartridge_gain_db: -0.76
+  lowpass_hz: 20000

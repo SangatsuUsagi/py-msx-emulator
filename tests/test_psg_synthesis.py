@@ -575,3 +575,29 @@ def test_power_on_envelope_state_equals_shape_0() -> None:
     reset.reset()
     assert reset._env_hold_flag is True
     assert reset._env_alternate is False
+
+
+# ---------------------------------------------------------------------------
+# Volume table scale (audio-psg "Volume and amplitude table")
+# ---------------------------------------------------------------------------
+
+def test_level_15_is_the_table_maximum() -> None:
+    # audio-psg "Level 15 is the table maximum".
+    psg = PSG()
+    psg.regs[7] = 0x3E          # channel A tone only
+    _set_tone_period(psg, 0, 254)
+    psg.regs[8] = 15
+    s = struct.unpack("<735h", bytes(psg.generate_samples(735)))
+    assert _VOL_TABLE[15] == 6144
+    assert max(s) == 6144
+
+
+def test_three_channels_at_max_do_not_clip() -> None:
+    # audio-psg "Three channels at max do not clip".
+    psg = PSG()
+    psg.regs[7] = 0x38          # tones A, B, C, no noise
+    for ch, period in ((0, 254), (1, 190), (2, 151)):
+        _set_tone_period(psg, ch, period)
+        psg.regs[8 + ch] = 15
+    s = struct.unpack("<2940h", bytes(psg.generate_samples(2940)))
+    assert max(s) == 18432

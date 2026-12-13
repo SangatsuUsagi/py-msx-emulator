@@ -1,22 +1,24 @@
-"""HMMV follows a mode switch (openspec vdp-command-engine).
+"""HMMV across a mode switch (openspec vdp-command-engine "Block fills and
+copies follow a mode switch"; LMMV and HMMM: test_v9938_block_follow.py).
 
 An HMMV dispatched in GRAPHIC 4 or 5 writes its bytes in order as its CE
 time passes. Outside the bitmap modes the byte reached goes to
-((Y >> 1) << 8) | L, L the low address byte of the last byte written, at
-41/20 of the time (81/32 with R#1 M1). Real SONY HB-F1XD: CMDG1B, CMDG1C
-and CMDG1D (2026-12-07 and 2026-12-08).
+((Y >> 1) << 8) | L, L the low address byte of the last byte written, at the
+character or text cost for NX dots per line. Real SONY HB-F1XD: CMDG1B,
+CMDG1C, CMDG1D and CMDG1F (2026-12-07 to 2026-12-11).
 """
 from __future__ import annotations
 
 import pytest
 
-from msx.vdp.v9938 import _HMMV_COST16, V9938, parse_v9938_state
+from msx.vdp.v9938 import V9938, parse_v9938_state
+from tests.planar_vram import phys
 
 _G1 = 0x00
 _G2 = 0x02
 _G3 = 0x04
 _G4 = 0x06
-_G7 = 0x0C
+_G7 = 0x0E
 _R1_BASE = 0x60  # display on, IE0 on
 _M1 = 0x10  # R#1 bit 4
 _M2 = 0x08  # R#1 bit 3
@@ -44,14 +46,12 @@ def _make_vdp(r0: int = _G4) -> V9938:
     return vdp
 
 
-def _tick_to(vdp: V9938, total: int, done: int, num: int, den: int) -> None:
-    """Tick until the HMMV has written `done` of its `total` bytes, with each
-    byte taking num/den of its normal time (the line kind does not change).
-    A line of `cols` bytes costs (cols x U + L) / 16, L spread over its bytes."""
-    cols = vdp._cmd_line_units
-    unit16, line16 = _HMMV_COST16[vdp._line_kind]
-    line_cost = (cols * unit16 + line16) * num
-    target = (total - done) * line_cost // (16 * den * cols)
+def _tick_to(vdp: V9938, total: int, done: int) -> None:
+    """Tick until the followed command has reached `done` of its `total`
+    units (the line kind does not change): a line's time (units x U + L) / 16
+    of the cost set in force is spread over its units."""
+    cols = vdp._follow.cols
+    target = (total - done) * vdp._cmd_line_total() // (16 * cols)
     vdp.tick(vdp._cmd_remaining - target)
 
 
@@ -72,7 +72,7 @@ def test_switch_to_graphic_1_holds_the_low_address_byte() -> None:
     # CMDG1D case 2: 31 bytes in SCREEN 5, then GRAPHIC 1.
     vdp = _make_vdp()
     _hmmv(vdp, 0, 300, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 31, 1, 1)
+    _tick_to(vdp, 5120, 31)
     _write_reg(vdp, 0, _G1)
     _finish(vdp)
     expected = set(range(0x09600, 0x0961F)) | _pairs(0x97, 0xA9, 0x1E)
@@ -85,7 +85,7 @@ def test_an_odd_start_line_shares_the_pair_byte() -> None:
     # CMDG1C case 3: DY 301, 17 bytes in SCREEN 5.
     vdp = _make_vdp()
     _hmmv(vdp, 0, 301, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 17, 1, 1)
+    _tick_to(vdp, 5120, 17)
     _write_reg(vdp, 0, _G1)
     _finish(vdp)
     expected = set(range(0x09680, 0x09691)) | _pairs(0x97, 0xAA, 0x90)
@@ -103,7 +103,7 @@ def test_an_odd_start_line_shares_the_pair_byte() -> None:
 def test_the_other_non_bitmap_modes_use_the_same_rule(r1_bits: int, r0: int) -> None:
     vdp = _make_vdp()
     _hmmv(vdp, 0, 300, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 31, 1, 1)
+    _tick_to(vdp, 5120, 31)
     _write_reg(vdp, 0, r0)
     _write_reg(vdp, 1, _R1_BASE | r1_bits)
     _finish(vdp)
@@ -112,7 +112,7 @@ def test_the_other_non_bitmap_modes_use_the_same_rule(r1_bits: int, r0: int) -> 
 
 def _switch_back(vdp: V9938) -> None:
     _hmmv(vdp, 0, 300, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 19, 1, 1)
+    _tick_to(vdp, 5120, 19)
     _write_reg(vdp, 0, _G1)
 
 
@@ -124,52 +124,64 @@ def test_switch_back_to_screen_5() -> None:
     # CMDG1D case 8: back to SCREEN 5 at line 321, byte 0x66.
     vdp = _make_vdp()
     _switch_back(vdp)
-    _tick_to(vdp, 5120, 2790, 41, 20)
+    _tick_to(vdp, 5120, 2790)
     _write_reg(vdp, 0, _G4)
     _finish(vdp)
     assert len(_SWITCH_BACK_BYTES) == 2359
     assert _written(vdp) == _SWITCH_BACK_BYTES
 
 
-def test_a_non_bitmap_mode_slows_the_command() -> None:
+def _time_after_switch(r0: int, r1_bits: int, line: int | None) -> tuple[int, int]:
+    """(time left before, time left after) an HMMV (NX 256) goes from
+    GRAPHIC 4 to R#0 `r0` with R#1 bits `r1_bits`, on a sprites-on line
+    (`line` 0) or a blank one (None)."""
     vdp = _make_vdp()
+    if line is not None:
+        vdp.begin_scanline(line)
     _hmmv(vdp, 0, 0, 256, 100, _CLR)
     vdp.tick(1000)
     left = vdp._cmd_remaining
-    _write_reg(vdp, 0, _G1)
-    slow = (left * 41 + 19) // 20
-    vdp.tick(slow - 1)
-    assert vdp._status2 & _CE
-    vdp.tick(1)
-    assert vdp._status2 & _CE == 0
+    if r1_bits:
+        _write_reg(vdp, 1, _R1_BASE | r1_bits)
+    _write_reg(vdp, 0, r0)
+    return left, vdp._cmd_remaining
 
 
-def test_text_modes_slow_the_command_more() -> None:
-    vdp = _make_vdp()
-    _hmmv(vdp, 0, 0, 256, 100, _CLR)
-    vdp.tick(1000)
-    left = vdp._cmd_remaining
-    _write_reg(vdp, 1, _R1_BASE | _M1)  # M1 while still in GRAPHIC 4: no change
-    assert vdp._cmd_remaining == left
-    _write_reg(vdp, 0, _G1)  # now TEXT 1
-    slow = (left * 81 + 31) // 32
-    vdp.tick(slow - 1)
-    assert vdp._status2 & _CE
-    vdp.tick(1)
-    assert vdp._status2 & _CE == 0
+def _scaled(left: int, new: int, old: int) -> int:
+    return (left * new + old - 1) // old
+
+
+def test_the_time_is_the_character_mode_cost() -> None:
+    left, after = _time_after_switch(_G1, 0, 0)
+    assert after == _scaled(left, 256 * 174 + 1, 128 * 176 + 177)
+
+
+def test_the_display_off_does_not_change_the_non_bitmap_time() -> None:
+    left, after = _time_after_switch(_G1, 0, None)
+    assert after == _scaled(left, 256 * 174 + 1, 128 * 129 + 167)
+
+
+def test_text_modes_take_the_text_cost() -> None:
+    # M1 in GRAPHIC 4 already runs outside the bitmap modes, at the text
+    # speed (vdp-command-engine "M1 or M2 makes a command run outside the
+    # bitmap modes"); the move to TEXT 1 then keeps that speed.
+    left, after = _time_after_switch(_G1, _M1, 0)
+    assert after == _scaled(left, 256 * 215 - 22, 128 * 176 + 177)
 
 
 def test_m1_with_m2_takes_the_character_mode_time() -> None:
     # Not measured: the dispatch timing's rule (M1 is a text mode only with
     # M2 clear).
+    left, after = _time_after_switch(_G1, _M1 | _M2, 0)
+    assert after == _scaled(left, 256 * 174 + 1, 128 * 176 + 177)
+
+
+def test_ce_clears_after_the_rescaled_time() -> None:
     vdp = _make_vdp()
     _hmmv(vdp, 0, 0, 256, 100, _CLR)
     vdp.tick(1000)
-    left = vdp._cmd_remaining
-    _write_reg(vdp, 1, _R1_BASE | _M1 | _M2)
     _write_reg(vdp, 0, _G1)
-    slow = (left * 41 + 19) // 20
-    vdp.tick(slow - 1)
+    vdp.tick(vdp._cmd_remaining - 1)
     assert vdp._status2 & _CE
     vdp.tick(1)
     assert vdp._status2 & _CE == 0
@@ -200,7 +212,7 @@ def test_an_hmmv_started_in_graphic_7_does_not_change() -> None:
     vdp.tick(100)
     _write_reg(vdp, 0, _G1)
     _finish(vdp)
-    expected = {row * 256 + col for row in range(4) for col in range(16)}
+    expected = {phys(_G7, row * 256 + col) for row in range(4) for col in range(16)}
     assert _written(vdp) == expected
 
 
@@ -213,7 +225,7 @@ def test_a_save_state_keeps_the_switch() -> None:
     loaded.regs[:] = vdp.regs
     loaded._line_kind = vdp._line_kind
     loaded.restore_state(state)
-    _tick_to(loaded, 5120, 2790, 41, 20)
+    _tick_to(loaded, 5120, 2790)
     _write_reg(loaded, 0, _G4)
     _finish(loaded)
     assert _written(loaded) == _SWITCH_BACK_BYTES
@@ -224,20 +236,20 @@ def test_switches_with_no_byte_written_between_them_add_no_segment() -> None:
     # rounded-up rescale can move the byte reached back by one).
     vdp = _make_vdp()
     _hmmv(vdp, 0, 300, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 31, 1, 1)
+    _tick_to(vdp, 5120, 31)
     for _ in range(10):
         _write_reg(vdp, 0, _G1)
         _write_reg(vdp, 0, _G4)
     _write_reg(vdp, 0, _G1)
-    assert len(vdp._hmmv_seg_start) == 2
-    assert vdp._hmmv_seg_rule == [0, 1]
+    assert len(vdp._follow_seg_start) == 2
+    assert vdp._follow_seg_rule == [0, 1]
 
 
 def test_a_switch_back_before_a_byte_merges_the_segments() -> None:
     vdp = _make_vdp()
     _hmmv(vdp, 0, 300, 256, 40, _CLR)
-    _tick_to(vdp, 5120, 31, 1, 1)
+    _tick_to(vdp, 5120, 31)
     _write_reg(vdp, 0, _G1)
     _write_reg(vdp, 0, _G4)
-    assert vdp._hmmv_seg_start == [0]
-    assert vdp._hmmv_seg_rule == [0]
+    assert vdp._follow_seg_start == [0]
+    assert vdp._follow_seg_rule == [0]

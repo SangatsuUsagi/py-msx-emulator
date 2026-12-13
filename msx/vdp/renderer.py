@@ -400,6 +400,13 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     coincidence = False
     allow_5s = (status & 0xC0) == 0
     stop = 32
+    # Graphic 2 sprite copies (real SONY HB-10, SPRCLON2-5): with R#4 bits
+    # 1-0 not 3, sprites 8-31 test Y on a line masked by R#4 (see
+    # _g2_copy_eval_line). openMSX draws no copies.
+    r4_keep = vdp.regs[4] & 0x03
+    g2_copies = (
+        (vdp.regs[0] & 0x02) != 0 and (r1 & 0x18) == 0 and r4_keep != 0x03
+    )
 
     for i in range(32):
         y_byte = vram[(sat_base + i * 4) & 0x3FFF]
@@ -422,13 +429,23 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
         # coincidence, so this is equivalent to the old full [0, _H) scan.
         end = y_top + render_size
         lines: Iterable[int]
-        if end <= 256:
+        masked = g2_copies and i >= 8
+        copy_rows: dict[int, int] = {}
+        if masked:
+            # The copies can be anywhere on screen: look up the lines whose
+            # tested line falls in the sprite's rows.
+            copy_rows = _g2_copy_rows(y_byte, r4_keep, render_size)
+            lines = sorted(copy_rows)
+        elif end <= 256:
             lines = range(y_top, min(_H, end))
         else:
             lines = chain(range(0, min(_H, end - 256)), range(y_top, _H))
 
         for line in lines:
-            sprite_row = (line - y_top) & 0xFF  # guaranteed < render_size
+            if masked:
+                sprite_row = copy_rows[line]
+            else:
+                sprite_row = (line - y_top) & 0xFF  # guaranteed < render_size
 
             if line_count[line] >= 4:  # TMS9918A: max 4 sprites per scanline
                 if allow_5s and line < fifth_line:
@@ -465,6 +482,62 @@ def _render_sprites(vdp: VDP, buf: bytearray, status: int) -> int:
     if not (status & 0x40):
         status = (status & 0xE0) | min(stop, 31)
     return status
+
+
+def _g2_copy_eval_line(line: int, keep: int) -> int:
+    """A line a graphic 2 sprite 8-31 compares with its Y to show on display
+    line `line`, when R#4 bits 1-0 are not 3: line - 1 (mod 256) with bits
+    7-6 ANDed with `keep` (2 bits).
+
+    The sprite pass tests two of them, keep = R#4 bits 1-0 OR the sprite's
+    Y bits 7-6, then keep = R#4 bits 1-0 alone. A top-third sprite therefore
+    repeats in a lower third whose R#4 bit is clear, is cut at line 64, and
+    line 0 (line - 1 = 255) gives 63; a sprite at Y 255 shows its rows 1-31
+    in the copies. Fitted to real SONY HB-10 results (extras/HB-10/
+    SPRCLON2.BAS to SPRCLON5.BAS, 2026-12-11), not derived from the chip."""
+    prev = (line - 1) & 0xFF
+    return (prev & 0x3F) | (prev & ((keep & 0x03) << 6))
+
+
+def _g2_copy_lines_by_eval(keep: int) -> list[list[int]]:
+    """For each tested line value 0-255, the display lines whose
+    _g2_copy_eval_line with `keep` gives it."""
+    table: list[list[int]] = []
+    for _ in range(256):
+        table.append([])
+    for line in range(_H):
+        table[_g2_copy_eval_line(line, keep)].append(line)
+    return table
+
+
+# _g2_copy_lines_by_eval for keep 0-3, built once: the sprite pass looks up
+# a sprite's rows instead of testing all 192 lines.
+_G2_COPY_LINES: list[list[list[int]]] = [
+    _g2_copy_lines_by_eval(0),
+    _g2_copy_lines_by_eval(1),
+    _g2_copy_lines_by_eval(2),
+    _g2_copy_lines_by_eval(3),
+]
+
+
+def _g2_copy_rows(y_byte: int, r4_keep: int, size: int) -> dict[int, int]:
+    """The display lines a graphic 2 sprite 8-31 at Y `y_byte` shows on
+    when R#4 bits 1-0 (`r4_keep`) are not 3, each with its sprite row.
+
+    Two tests (see _g2_copy_eval_line): keep = R#4 bits OR Y bits 7-6, then
+    R#4 bits alone on the lines the first missed. A line has one tested
+    line per keep, so each test gives it at most one row."""
+    rows: dict[int, int] = {}
+    first = _G2_COPY_LINES[r4_keep | (y_byte >> 6)]
+    for row in range(size):
+        for line in first[(y_byte + row) & 0xFF]:
+            rows[line] = row
+    second = _G2_COPY_LINES[r4_keep]
+    for row in range(size):
+        for line in second[(y_byte + row) & 0xFF]:
+            if line not in rows:
+                rows[line] = row
+    return rows
 
 
 def _plot_sprite_pixel(

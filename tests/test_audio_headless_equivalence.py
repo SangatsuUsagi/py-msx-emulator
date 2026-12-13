@@ -12,7 +12,7 @@ import ctypes
 import pytest
 
 import frontend.sdl2_frontend as fe
-from frontend.audio_filter import BiquadLowPass
+from frontend.audio_filter import OnePoleLowPass
 from frontend.sdl2_frontend import _CtrlComboState, _DiskList, _HotkeyState, _LoopState
 from frontend.sdl2_keyboard import SdlKeyboard
 from host.input_state import InputState
@@ -108,7 +108,10 @@ def _run_through_frontend(machine: Machine, frames: int) -> list[bytes]:
     state = _LoopState(
         running=True, texture=object(), tex_w=256, tex_h=212, rgb_buf=b"", skip_counter=0,
     )
-    hotkeys = _HotkeyState(bindings={}, disks=_DiskList([]))
+    hotkeys = _HotkeyState(
+        bindings={}, disks=_DiskList([]),
+        audio_filter=OnePoleLowPass(machine.audio_lowpass_hz()),
+    )
     event = ctypes.c_int()
     keyboard = SdlKeyboard(InputState())     # the frontend's own input accumulator
     for _ in range(frames):
@@ -151,7 +154,7 @@ def test_same_pcm_and_snapshot_with_and_without_the_frontend(
 
     # The frontend queues the machine's PCM through its output filter; the
     # machine's own (pre-filter) PCM is what both runs must agree on.
-    output_filter = BiquadLowPass()
+    output_filter = OnePoleLowPass(headless.audio_lowpass_hz())
     assert len(frontend_pcm) == _FRAMES
     assert frontend_pcm == [output_filter.filter(frame) for frame in headless_pcm]
     assert any(frame != bytes(len(frame)) for frame in headless_pcm)  # the PSG sounded

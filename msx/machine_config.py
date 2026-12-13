@@ -22,6 +22,11 @@ from typing import TypeVar
 from msx.boundary import KeyboardLayout, VideoStandard
 from msx.canonical_json import decode_strict, encode_canonical, mismatched_version
 from msx.machine_spec import (
+    AUDIO_LOWPASS_HZ_MAX,
+    AUDIO_LOWPASS_HZ_MIN,
+    CARTRIDGE_GAIN_MAX,
+    CARTRIDGE_GAIN_MIN,
+    CARTRIDGE_GAIN_UNITY,
     AnyExtensionOverlay,
     ExpandedExtensionOverlay,
     ExpandedSubslotDevice,
@@ -63,7 +68,8 @@ _T = TypeVar("_T")
 # Version 8: machine.psg_pin67_read added.
 # Version 9: machine.psg_keyboard_layout and machine.s1985_switched_io added
 #   (one version per release: both go out together).
-MACHINE_CONFIG_FORMAT_VERSION: int = 9
+# Version 10: machine.cartridge_sound_gain and machine.audio_lowpass_hz added.
+MACHINE_CONFIG_FORMAT_VERSION: int = 10
 # The oldest version the parser accepts (machine-loader "build_machine checks
 # the document and its ROM images"). A key that a later version adds has a
 # default for an older document: version 1 has no printer_port, so its form
@@ -75,7 +81,8 @@ MACHINE_CONFIG_FORMAT_VERSION: int = 9
 # rtc_read_back, so its form is plain, versions 1 to 7 have no
 # psg_pin67_read, so its form is plain, and versions 1 to 8 have no
 # psg_keyboard_layout, so the layout is jis, and no s1985_switched_io, so
-# the machine has none.
+# the machine has none, and versions 1 to 9 have no cartridge_sound_gain
+# (256, unity) and no audio_lowpass_hz (20000).
 MACHINE_CONFIG_MIN_FORMAT_VERSION: int = 1
 
 _SHA1_HEX_LEN = 40
@@ -266,6 +273,8 @@ def _machine_object(
         "has_v9938": spec.has_v9938,
         "has_rtc": spec.has_rtc,
         "s1985_switched_io": spec.has_s1985_switched_io,
+        "cartridge_sound_gain": spec.cartridge_sound_gain,
+        "audio_lowpass_hz": spec.audio_lowpass_hz,
         "main_rom": main_ref,
         "logo_rom": logo,
         "slot0_ram": slot0_ram,
@@ -334,6 +343,7 @@ _MACHINE_KEYS = frozenset({
     "id", "name", "generation", "video_standard", "m1_wait_states", "keyboard_layout",
     "ppi_control_read", "printer_port", "cassette_port", "mapper_io", "psg_read_back",
     "rtc_read_back", "psg_pin67_read", "psg_keyboard_layout", "s1985_switched_io",
+    "cartridge_sound_gain", "audio_lowpass_hz",
     "has_v9938", "has_rtc", "main_rom",
     "logo_rom",
     "slot0_ram", "ram_size_kb", "sub_rom", "sub_rom_subslot", "has_ram_mapper",
@@ -352,6 +362,8 @@ _KEY_SINCE_VERSION: tuple[tuple[str, int], ...] = (
     ("psg_pin67_read", 8),
     ("psg_keyboard_layout", 9),
     ("s1985_switched_io", 9),
+    ("cartridge_sound_gain", 10),
+    ("audio_lowpass_hz", 10),
 )
 _ROM_KEYS = frozenset({"name", "size", "sha1", "pages"})
 _SLOT0_RAM_KEYS = frozenset({"size_kb", "page"})
@@ -508,6 +520,24 @@ def _s1985_switched_io(obj: dict[str, object], label: str) -> bool:
     return check_bool(obj["s1985_switched_io"], f"{label}.s1985_switched_io")
 
 
+def _cartridge_sound_gain(obj: dict[str, object], label: str) -> int:
+    if "cartridge_sound_gain" not in obj:  # format version 1 to 9
+        return CARTRIDGE_GAIN_UNITY
+    return check_int(
+        obj["cartridge_sound_gain"], f"{label}.cartridge_sound_gain",
+        CARTRIDGE_GAIN_MIN, CARTRIDGE_GAIN_MAX,
+    )
+
+
+def _audio_lowpass_hz(obj: dict[str, object], label: str) -> int:
+    if "audio_lowpass_hz" not in obj:  # format version 1 to 9
+        return AUDIO_LOWPASS_HZ_MAX
+    return check_int(
+        obj["audio_lowpass_hz"], f"{label}.audio_lowpass_hz",
+        AUDIO_LOWPASS_HZ_MIN, AUDIO_LOWPASS_HZ_MAX,
+    )
+
+
 def _psg_keyboard_layout(obj: dict[str, object], label: str) -> PsgKeyboardLayout:
     if "psg_keyboard_layout" not in obj:  # format version 1 to 8
         return PsgKeyboardLayout.JIS
@@ -608,6 +638,8 @@ def _parse_machine(value: object, roms: dict[str, RomRef], version: int) -> Mach
         psg_keyboard_layout=_psg_keyboard_layout(obj, label),
         rtc_read_back=_rtc_read_back(obj, label),
         has_s1985_switched_io=_s1985_switched_io(obj, label),
+        cartridge_sound_gain=_cartridge_sound_gain(obj, label),
+        audio_lowpass_hz=_audio_lowpass_hz(obj, label),
         ram_mapper_size_kb=mapper_kb,
         machine_id=check_str(obj["id"], f"{label}.id"),
         device_io_ports=io_ports,

@@ -51,7 +51,7 @@ def _duration(units: int, lines: int, table: tuple[tuple[int, int], ...], kind: 
 _G4 = 0x06  # SCREEN 5: 256 dots, 4 bpp, 2 dots/byte
 _G5 = 0x08  # SCREEN 6: 512 dots, 2 bpp, 4 dots/byte
 _G6 = 0x0A  # SCREEN 7: 512 dots, 4 bpp, 2 dots/byte
-_G7 = 0x0C  # SCREEN 8: 256 dots, 8 bpp, 1 dot/byte
+_G7 = 0x0E  # SCREEN 8: 256 dots, 8 bpp, 1 dot/byte
 
 _CE = 0x01
 _BD = 0x10
@@ -195,7 +195,7 @@ def test_graphic5_colour_is_masked_to_two_bits() -> None:
 def test_graphic7_line_pitch_is_256_bytes() -> None:
     vdp = _make_vdp(_G7)
     _dispatch(vdp, cmd_code=0x5, dx=0, dy=1, clr=0x5A)
-    assert vdp.vram[256] == 0x5A
+    assert vdp.vram[phys(_G7, 256)] == 0x5A
 
 
 # ---------------------------------------------------------------------------
@@ -452,18 +452,19 @@ def test_rescale_when_the_line_kind_changes() -> None:
 
 
 def test_a_mode_change_keeps_the_dispatch_timing() -> None:
-    """Scenario: A mode change keeps the dispatch timing -- an LMMV started in
+    """Scenario: A mode change keeps the dispatch timing -- an LMMM started in
     GRAPHIC 4 rescales with the GRAPHIC 4 costs after R#0 selects GRAPHIC 1
-    (an HMMV changes speed instead: test_v9938_hmmv_mode_switch.py)."""
+    (HMMV, LMMV and HMMM change their time instead:
+    test_v9938_hmmv_mode_switch.py, test_v9938_block_follow.py)."""
     vdp = _make_vdp()
     _on_line(vdp, 211, lines_212=True)
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=256, ny=212, clr=0x00)
+    _dispatch(vdp, cmd_code=0x9, sx=0, sy=512, dx=0, dy=0, nx=256, ny=212)
     vdp._cmd_remaining = 100000
     _write_reg(vdp, 0, 0x00)  # GRAPHIC 1
     vdp.begin_scanline(212)
     assert vdp._line_kind == _COST_BLANK
-    # LMMV, 256 dots: (256 x 260 + 182) / (256 x 367 + 276), rounded up
-    assert vdp._cmd_remaining == (100000 * 66742 + 94227) // 94228 == 70831
+    # LMMM, 256 dots: (256 x 346 + 151) / (256 x 524 + 264), rounded up
+    assert vdp._cmd_remaining == (100000 * 88727 + 134407) // 134408 == 66014
 
 
 def test_a_rescale_never_ends_a_command_at_0() -> None:
@@ -819,13 +820,13 @@ def test_hmmc_outside_ignores_nx() -> None:
     assert _read_status(vdp, 2) & _CE == 0
 
 
-def test_a_transfer_keeps_the_rule_chosen_at_dispatch() -> None:
+def test_an_lmmc_dot_follows_the_live_mode() -> None:
     vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
     _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
     _write_reg(vdp, 0, _G4)
     _write_data(vdp, 0x02)
-    assert vdp.vram[0x000FF] == 0x80
-    assert vdp.vram[0x00000] == 0x00
+    assert vdp.vram[0x000FF] == 0x40
+    assert vdp.vram[0x00000] == 0x02
     assert _read_status(vdp, 2) & _CE == 0
 
 
@@ -834,7 +835,9 @@ def test_the_dispatch_time_rule_survives_a_save_state() -> None:
     _dispatch(vdp, cmd_code=_LMMC, dy=0, nx=2, ny=1, clr=0x01)
     saved = vdp.snapshot_state()
     assert saved["cmd_engine"]["non_bitmap"] is True
-    other = _make_vdp()  # GRAPHIC 4: the rule must come from the state
+    # GRAPHIC 1 with the flag clear would write in GRAPHIC 4 geometry, so
+    # the line-byte rule must come from the state.
+    other = _make_vdp(r0=_G1_R0, r1=_G1_R1)
     other.vram[:] = vdp.vram
     other.restore_state(saved)
     _write_data(other, 0x02)
@@ -963,7 +966,7 @@ def test_lmmv_outside_source_dot_0_is_transparent() -> None:
 
 
 def test_lmmv_outside_writes_once_per_line() -> None:
-    vdp = _outside(_LMMV, dy=0, ny=2, clr=0xFF, log=_LOG_XOR)
+    vdp = _outside(_LMMV, dy=0, nx=1, ny=2, clr=0xFF, log=_LOG_XOR)
     assert _written(vdp) == {}
 
 
@@ -1072,10 +1075,11 @@ def test_the_line_kind_does_not_change_the_time_outside() -> None:
 
 def test_leaving_bitmap_mode_keeps_the_command_running() -> None:
     # Real HB-F1XD (2026-10-07): CE still 1 right after R#0 selects GRAPHIC 1.
-    # An HMMV started in GRAPHIC 4 or 5 changes speed instead
-    # (test_v9938_hmmv_mode_switch.py), so this uses LMMV.
+    # HMMV, LMMV and HMMM started in GRAPHIC 4 or 5 change their time instead
+    # (test_v9938_hmmv_mode_switch.py, test_v9938_block_follow.py), so this
+    # uses LMMM.
     vdp = _make_vdp()
-    _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=128, ny=200, clr=0x00)
+    _dispatch(vdp, cmd_code=0x9, sx=0, sy=512, dx=0, dy=0, nx=128, ny=200)
     assert vdp._status2 & _CE
     left = vdp._cmd_remaining
     _write_reg(vdp, 0, 0x00)  # leave GRAPHIC 4 for GRAPHIC 1
@@ -1110,7 +1114,9 @@ def test_lmcm_keeps_its_dispatch_geometry_after_a_mode_switch() -> None:
     vdp.vram[0] = 0xAB
     vdp.vram[1] = 0xCD
     _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=4, ny=1)  # LMCM in GRAPHIC 4
-    _write_reg(vdp, 0, _G7)  # 8-bit dots from here on, but not for this LMCM
+    # M5+M4 without M3: 8-bit dots from here on, but not for this LMCM
+    # (linear, so the bytes stay where GRAPHIC 4 put them).
+    _write_reg(vdp, 0, 0x0C)
     assert [_read_status(vdp, 7) for _ in range(4)] == [0xA, 0xB, 0xC, 0xD]
 
 # ---------------------------------------------------------------------------
@@ -1393,6 +1399,64 @@ def test_sy_written_during_lmcm_moves_the_next_dot_read() -> None:
     _write_reg(vdp, 34, 30)
     assert _read_status(vdp, 7) == 5
     assert _read_status(vdp, 7) == 9
+
+
+# The current DIX and DIY (real SONY HB-F1XD CMDREG2.BAS 2026-12-11 for the
+# LMMC DIX case; the others follow openMSX and are not measured).
+_DIX_ON = 0x04
+_DIY_ON = 0x08
+
+
+def test_dix_written_during_lmmc_turns_the_dot_after_next() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=16, dy=205, nx=4, ny=1, clr=1)  # CLR 1 is dot 1
+    _write_data(vdp, 2)
+    _write_reg(vdp, 45, _DIX_ON)
+    _write_data(vdp, 3)
+    _write_data(vdp, 4)
+    assert _g4_row(vdp, 13, 205, 8) == [0, 0, 0, 1, 4, 3, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dix_written_during_hmmc_turns_the_byte_after_next() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xF, dx=16, dy=10, nx=8, ny=1, clr=0x11)  # CLR is byte 1
+    _write_data(vdp, 0x22)
+    _write_reg(vdp, 45, _DIX_ON)
+    _write_data(vdp, 0x33)
+    _write_data(vdp, 0x44)
+    assert vdp.vram[10 * 128 + 7:10 * 128 + 12] == bytes([0, 0x11, 0x44, 0x33, 0])
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_dix_written_during_lmcm_turns_the_read_after_next() -> None:
+    vdp = _make_vdp()
+    vdp.vram[20 * 128 + 8:20 * 128 + 10] = bytes([0x12, 0x34])  # x 16-19: 1 2 3 4
+    _dispatch(vdp, 0xA, sx=16, sy=20, nx=4, ny=1)
+    reads = [_read_status(vdp, 7)]
+    _write_reg(vdp, 45, _DIX_ON)
+    for _ in range(3):
+        reads.append(_read_status(vdp, 7))
+    assert reads == [1, 2, 3, 2]
+
+
+def test_diy_written_during_lmmc_moves_the_next_line() -> None:
+    vdp = _lmmc_with_write(50, 45, _DIY_ON)
+    assert _g4_row(vdp, 16, 50, 4) == [1, 2, 3, 4]
+    assert _g4_row(vdp, 16, 49, 4) == [5, 6, 7, 8]
+    assert _g4_row(vdp, 16, 51, 4) == [0, 0, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
+
+
+def test_a_turned_x_ends_the_line_at_the_edge() -> None:
+    vdp = _make_vdp()
+    _dispatch(vdp, 0xB, dx=1, dy=30, nx=6, ny=2, clr=1)  # CLR 1 is dot 1
+    _write_reg(vdp, 45, _DIX_ON)
+    for dot in range(2, 7):
+        _write_data(vdp, dot)
+    assert _g4_row(vdp, 0, 30, 4) == [4, 3, 2, 0]
+    assert _g4_row(vdp, 0, 31, 4) == [6, 5, 0, 0]
+    assert _read_status(vdp, 2) & _CE == 0
 
 
 # ---------------------------------------------------------------------------

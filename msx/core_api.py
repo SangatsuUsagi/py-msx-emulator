@@ -102,6 +102,7 @@ class CoreApi(Protocol):
     @property
     def keyboard_layout(self) -> int: ...  # a KeyboardLayout value
     def samples_per_frame(self) -> int: ...
+    def audio_lowpass_hz(self) -> int: ...  # the output low-pass cutoff, Hz
 
     # -- running ---------------------------------------------------------------
 

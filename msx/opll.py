@@ -1385,7 +1385,8 @@ class Opll:
             # PORT-NOTE: floor division, also for a negative sum. C, C++, Rust
             # and Zig `/` truncate; a port needs a floor divide to match by 1 LSB.
             raw = (acc // cnt) if cnt else 0
-            scaled = raw * _OUTPUT_GAIN
+            # PORT-NOTE: `>>` of a negative product floors (arithmetic shift).
+            scaled = (raw * _OUTPUT_GAIN_NUM) >> _OUTPUT_GAIN_SHIFT
             if scaled > 32767:
                 scaled = 32767
             elif scaled < -32768:
@@ -1511,9 +1512,12 @@ class Opll:
 
 
 # Output gain from the chip's raw mix (each channel roughly ±4000 pre-mix,
-# melody halved) to signed 16-bit. Tuned so a loud chord peaks well under
-# full scale while a single note is clearly audible.
-_OUTPUT_GAIN = 3
+# melody halved) to signed 16-bit: (raw * 23) >> 3, 23/8. It sets FM against
+# the PSG: at a cartridge sound gain of 256 the MIXLVL FM part at volume 0 is
+# +3.49 dB against PSG channel A at volume 15, as on a real SONY HB-F1XD
+# (audio-ym2413 "OPLL output gain").
+_OUTPUT_GAIN_NUM = 23
+_OUTPUT_GAIN_SHIFT = 3
 # generate_samples' integer decimator phase step per native tick (see there).
 _PHASE_PER_TICK = 72 * AUDIO_SAMPLE_RATE
 

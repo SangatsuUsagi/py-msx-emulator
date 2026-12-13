@@ -14,6 +14,10 @@ from typing import TYPE_CHECKING, Iterable, NamedTuple
 from msx.boundary import OUTPUT_HEIGHT
 from msx.vdp._geometry import ZERO_BYTE, pad_rows, pad_to_output_height
 from msx.vdp._v9938_defs import (
+    _R0_M4,
+    _R0_M5,
+    _R0_MODE,
+    _R1_MODE,
     _S0_C,
     _S2_EO,
     _PaletteChange,
@@ -21,6 +25,7 @@ from msx.vdp._v9938_defs import (
     display_height_of,
     display_width_of,
     even_odd_enabled_of,
+    is_mode_bit_mix,
     is_planar,
     planar_addr,
 )
@@ -317,6 +322,8 @@ def _border_pattern(regs: list[int]) -> bytes:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
+    if regs[1] & _R1_MODE:  # M1 or M2: no G5/G7 border (real HB-F1XD MIXED8)
+        return bytes((regs[7] & 0x0F,))
     if m5 and m4 and m3:
         return bytes((regs[7],))
     if m5 and not m4 and not m3:
@@ -634,7 +641,7 @@ def _sprite_pass_key(regs: list[int]) -> int:
     return (
         regs[5]
         | ((regs[11] & 0x03) << 8)
-        | ((regs[0] & 0x0E) << 16)
+        | ((regs[0] & _R0_MODE) << 16)
         | ((regs[1] & 0x5B) << 24)
         | ((regs[6] & 0x3F) << 32)
         | ((regs[8] & 0x20) << 40)
@@ -686,7 +693,11 @@ def _render_pass_range(
     m2 = (r1 >> 3) & 1
 
     # Background plane only — sprites are dispatched separately (see _render_sprites_for_mode).
-    if m5:
+    if is_mode_bit_mix(r0, r1):
+        # M4 or M5 with M1 or M2: palette colour 15, no table read (real
+        # HB-F1XD MIXED8.BAS). No sprite plane.
+        buf[y_start * w : y_end * w] = b"\x0f" * ((y_end - y_start) * w)
+    elif m5:
         if m4 and m3:
             _render_g7(vdp, regs, buf, h, y_start, y_end)
         elif m4:
@@ -839,7 +850,7 @@ def _is_undefined_mix(r0: int, r1: int) -> bool:
     of M1 (R#1 bit 4), M2 (R#1 bit 3) and M3 (R#0 bit 1) set. The V9938 shows
     palette colour 15 over 256 dots and no sprite plane for these (real SONY
     HB-F1XD MIXED4-7)."""
-    if r0 & 0x0C:
+    if r0 & (_R0_M5 | _R0_M4):
         return False
     count = ((r1 >> 4) & 1) + ((r1 >> 3) & 1) + ((r0 >> 1) & 1)
     return count >= 2
@@ -861,6 +872,8 @@ def _sprite_mode_of(regs: list[int]) -> int:
     m3 = (r0 >> 1) & 1
     m4 = (r0 >> 2) & 1
     m5 = (r0 >> 3) & 1
+    if is_mode_bit_mix(r0, r1):
+        return _SPRITES_NONE  # M4/M5 with M1/M2 (real HB-F1XD MIXED8.BAS)
     if m5:
         return _SPRITES_NONE if (m4 and not m3) else _SPRITES_MODE2
     if m1 or _is_undefined_mix(r0, r1):

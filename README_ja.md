@@ -2,7 +2,7 @@
 
 純粋な Python 3.10+ で書いた、機能面で実機に忠実な MSX1/MSX2 エミュレータです。機械可読なコンポーネント仕様に基づいて実装しています。MSX は 1983 年に定められた 8 ビットパソコンの規格で、MSX2（1985 年）はその後継です。
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5587%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5802%20passing-brightgreen)
 
 [English README is here](README.md)
 
@@ -14,7 +14,7 @@
 
 ハードウェアコンポーネントはすべて純粋な Python で書いています。各コンポーネントは実装の前に機械可読な仕様として定義し、テストはその仕様から作ります。仕様はまだ公開していませんが、その構成は後の節で説明しています。コンポーネントの配線は `build_machine()` に手で書いてあり、リフレクションや依存性注入は使いません。プラットフォーム固有の依存は、画面と音声のフロントエンドに使う pysdl2 だけです。内部構造は [`docs/technical-implementation_ja.md`](docs/technical-implementation_ja.md) で説明しています。
 
-コア（`msx/`）はファイルもホストの時計も読みません。コアの外のコードは、コア API（`msx/core_api.py`）だけを通してマシンを使います。`include/msx_core.h` は、この API を C で表したヘッダで、ABI（アプリケーションバイナリインターフェース）のバージョンは 1.10 です。このヘッダは、ほかの言語で書いたコアを Python のコアと差し替えられるようにするためのものです。[コアの移植](docs/technical-implementation_ja.md#コアの移植)を参照してください。
+コア（`msx/`）はファイルもホストの時計も読みません。コアの外のコードは、コア API（`msx/core_api.py`）だけを通してマシンを使います。`include/msx_core.h` は、この API を C で表したヘッダで、ABI（アプリケーションバイナリインターフェース）のバージョンは 1.11 です。このヘッダは、ほかの言語で書いたコアを Python のコアと差し替えられるようにするためのものです。[コアの移植](docs/technical-implementation_ja.md#コアの移植)を参照してください。
 
 ### 検証済みハードウェアとソフトウェア
 
@@ -40,12 +40,14 @@
 - **MSX2：**
   - [ドラゴンスレイヤーIVドラスレファミリー（Dragon Slayer IV - Drasle Family）、Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-iv-drasle-family/979)
   - [ロマンシア（Romancia - Dragon Slayer Jr.）、Falcom](https://generation-msx.nl/software/falcom/romancia-dragon-slayer-jr/881)
+  - [スペースマンボウ（Space Manbow）、KONAMI](https://generation-msx.nl/software/konami/space-manbow/1238)
 - **MSX2（フロッピーディスク）：**
   - [ドラゴンスレイヤー英雄伝説（Dragon Slayer VI - The Legend of Heroes）、Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-vi-the-legend-of-heroes/1387)
   - [はがき書右衛門（Letter Writer: Print Like Handwriting）、Sony](https://generation-msx.nl/software/sony-corporation/letter-writer-print-like-handwriting/1181)
   - [プリントショップII（The Print Shop II）、Broderbund Japan](https://generation-msx.nl/software/broderbund-japan/the-print-shop-ii/1347)
   - [バランス・オブ・パワー（Balance of Power）、Mindscape](https://generation-msx.nl/software/mindscape/balance-of-power/1187)
   - [うる星やつら 恋のサバイバル・バースディ（Urusei Yatsura: Koi no Survival Birthday）、Micro Cabin](https://generation-msx.nl/software/arrow-soft/urusei-yatsura-koi-no-survival-birthday/897)
+  - [スナッチャー（Snatcher）、KONAMI](https://generation-msx.nl/software/konami/snatcher/1144)、付属の SCC-I サウンドカートリッジを含む
 
 ---
 
@@ -92,7 +94,7 @@ VRAM は 16 KB、コントロールレジスタは 8 個です。スクリーン
 - 実装：`msx/vdp/vdp.py`、`msx/vdp/renderer.py`
 - 既知の制限：
   - フレームの途中でレジスタを変えたときのタイミングは再現しません。ゲームがフレームの途中でスクリーンモード、色、スプライト設定を変えると、新しい状態がフレーム全体に適用されます。実機では変更したラインから先だけに適用されます。
-  - スプライトのクローンは再現しません。S#0 にある 5 番目のスプライトのフラグとスプライト番号は、実機の HB-10 で測った結果に合わせています。
+  - Graphic 2 で R#4 のビット 1〜0 が両方 1 でないときは、実機の HB-10 と同じく、スプライト 8〜31 のコピーが画面の中段か下段の 3 分の 1 に表示されます。各スプライトは、ビット 7〜6 を R#4 でマスクしたライン番号と、自分の Y を比べます。S#0 にある 5 番目のスプライトのフラグとスプライト番号は、実機の HB-10 で測った結果に合わせています。これ以外のスプライトのクローンは再現しません。
 
 ### VDP：Yamaha V9938（MSX2）
 
@@ -100,12 +102,12 @@ VRAM は 128 KB、コントロールレジスタは 24 個（R#0〜R#23）で、
 
 - 実装：`msx/vdp/v9938.py`、`msx/vdp/v9938_renderer.py`
 - 既知の制限：
-  - コマンドのタイミングは近似で、サイクル単位では正確ではありません。ビームに合わせた転送や、1 フレーム内での VRAM のダブルバッファは正しく再現しません。ブロックコマンドが 1 ラインにかかる時間は、1 バイト（または 1 ドット）あたりのコストにラインのバイト数（ドット数）を掛け、1 ラインあたりのコストを足したものです。GRAPHIC 4〜7 では、どちらのコストもラインの種類で変わります。ラインの種類は、ブランク（ボーダー、垂直ブランキング、表示オフ）、スプライトなしの表示、スプライトありの表示の 3 つです。GRAPHIC 4〜7 以外では、1 ラインの NX ドットをすべて処理します。コストの表は、文字モード（GRAPHIC 1〜3、マルチカラー）用とテキストモード（TEXT 1、TEXT 2）用の 2 つで、ラインの種類では変わりません。コストは実機の HB-F1XD で測った値です。表示中のスプライトの数ではコストは変わりません。
-  - R#13 の点滅タイマーは、R#12 の色による TEXT 2 の文字点滅と、GRAPHIC 4〜7 の自動ページ切り替えを制御します。このタイマーは 1 フレームに 1 回しか進まないため、フレーム途中の R#13 書き込みはフレーム全体に効きます。非公式の R#1 のビット 2 によるライン単位の点滅タイミングは実装していません。
+  - コマンドのタイミングは近似で、サイクル単位では正確ではありません。ビームに合わせた転送や、1 フレーム内での VRAM のダブルバッファは正しく再現しません。ブロックコマンドが 1 ラインにかかる時間は、1 バイト（または 1 ドット）あたりのコストにラインのバイト数（ドット数）を掛け、1 ラインあたりのコストを足したものです。GRAPHIC 4〜7 では、どちらのコストもラインの種類で変わります。ラインの種類は、ブランク（ボーダー、垂直ブランキング、表示オフ）、スプライトなしの表示、スプライトありの表示の 3 つです。GRAPHIC 4〜7 以外では、1 ラインの NX ドットをすべて処理します。これらのモードでは、コストの表は、文字モード（GRAPHIC 1〜3、マルチカラー）用とテキストモード（TEXT 1、TEXT 2）用の 2 つです。どちらの表でも、コストはラインの種類で変わりません。コストは実機の HB-F1XD で測った値です。表示中のスプライトの数ではコストは変わりません。GRAPHIC 4〜7 では、LINE と SRCH も測定に基づく時間だけ CE を立てたままにします。時間は、1 ドットあたりのコスト、副軸方向の 1 ステップあたりのコスト（LINE のみ）、1 コマンドあたりのコストの 3 つからなります。どのコストも、ラインの種類で変わります。
+  - R#13 の点滅タイマーは、R#12 の色による TEXT 2 の文字点滅と、GRAPHIC 4〜7 の自動ページ切り替えを制御します。このタイマーは 1 フレームに 1 回、垂直ブランキングの始めに進みます。そのため、実機の HB-F1XD と同じく、VBlank 割り込みで R#13 を書くと、ON の期間が欠けずに表示されます。フレーム途中の R#13 書き込みはフレーム全体に効きます。R#1 のビット 2（非公式）によるライン単位の点滅タイミングは実装していません。
   - 本来のインターレース出力では、ラインの位置を半ライン分ずらして縦の解像度を 2 倍にします。このずらす処理は、描画を単純で速く保つため、意図的に対象外にしています。R#9 の EO ビットによる GRAPHIC 4〜7 の偶数/奇数ページの自動切り替えは、実機の V9938 と同じく行います。
   - GRAPHIC 4〜7 以外のモードでは、どのコマンドも 1 ラインに VRAM の 1 バイトを使います。HMMV、PSET、LMMV、LMMM、LINE、HMMM、YMMM の動作は実機の HB-F1XD と同じです。ライン Y と Y + 1 は同じバイトを使い、X や NX でバイトは変わりません。POINT、SRCH、LMCM、LMMC、HMMC も、実機の HB-F1XD の SCREEN 1 と同じく、このバイトを使います。POINT、SRCH、LMCM はこのバイトのビット 7〜6 を読み、LMMC は PSET と同じように各ドットを書き、HMMC は 1 ラインに 1 バイトを書きます。
-  - GRAPHIC 4 か 5 で始めた HMMV は、実機の HB-F1XD と同じく、途中の画面モードの変更に合わせて動きます。GRAPHIC 4〜7 以外のモードに変わると、残りのバイトは 2 ラインに 1 バイトずつ書きます。書き込み先アドレスの下位バイトは、最後に書いたバイトのものから変わりません。コマンドは約 2.05 倍（TEXT 1 と TEXT 2 では約 2.53 倍）遅くなります。GRAPHIC 4〜7 に戻ると、またライン全体を書きます。ほかのコマンドと、ほかのモードで始めた HMMV は、始めたときのモードの規則のまま動きます。
-  - モードビットの非公式の組み合わせでは、実機の HB-F1XD と同じく、表示エリアをパレットの 15 番の色で表示します。対象は次の 2 種類です。R#0 で M5 と M4 が立ち M3 が立っていない組み合わせと、M4 と M5 が立っていないときの M1、M2、M3 による 4 通りの組み合わせです。後者の 4 通りでは、スプライトを表示しません。M5+M4 の組み合わせでのボーダーの色とコマンドエンジンの動作は確認していません。
+  - GRAPHIC 4 か 5 で始めた HMMV、LMMV、HMMM は、実機の HB-F1XD と同じく、途中の画面モードの変更に合わせて動きます。GRAPHIC 4〜7 以外のモードに変わると、残りを 2 ラインに 1 バイト（LMMV では 1 ドット）ずつ書きます。書き込み先アドレスの下位バイトは、最後に書いたときの値のままです。残りの時間は、同じコマンドを新しいモードで始めたときの時間になります。GRAPHIC 4〜7 に戻ると、またライン全体を書きます。ほかのコマンドと、ほかのモードで始めたコマンドは、始めたときのモードの規則に従って動きます。
+  - モードビットの非公式の組み合わせは、実機の HB-F1XD と同じく、表示エリアをパレットの 15 番の色で表示します。R#0 で M5 と M4 が立ち M3 が立っていない組み合わせでは、ボーダーは R#7 のビット 3〜0 のパレット色になります。PSET、LMMV、HMMV は 1 ラインにつき 1 バイトを書き、ほかのコマンドは確認していません。M4 と M5 が立っていないときの M1、M2、M3 による 4 通りの組み合わせでは、スプライトを表示しません。M4 か M5 に M1 か M2 が加わった組み合わせ（TEXT 2 を除く）も、パレットの 15 番の色で表示し、スプライトを表示しません。
   - S#5 を読むと、実機の HB-F1XD と同じく、そのときの走査位置が S#3〜S#6 に入ります。ただし、垂直ブランキングの始めに読んだときの Y は、実機より 2 大きくなります。X の値は実機で測っていません。
 
 ### PSG（Programmable Sound Generator）：AY-3-8910
@@ -166,7 +168,7 @@ MSX-MUSIC（MSX の FM 音源の規格）に対応した、YM2413（OPLL）FM �
 | OPLL 音源合成 | emu2413 v1.5.9 を Python に移植したもの：対数ドメイン合成（log-sin + exp テーブル）、キースケール付きの実機エンベロープレートテーブル、AM/PM LFO、YM2413 音色 ROM、実機のショートノイズ/LFSR タップに基づくリズムモード（レジスタ 0x0E：バスドラム、スネア、タム、トップシンバル、ハイハット） |
 
 - 既知の制限：
-  - 出力レートの変換には、emu2413 の窓付き sinc リサンプラではなく、積算平均による間引き（チップ clk/72 → 44100 Hz）を使います。残るイメージングはアナログ風のローパスで取り除きます。
+  - 出力レートの変換には、emu2413 の窓付き sinc リサンプラではなく、積算平均による間引き（チップ clk/72 → 44100 Hz）を使います。イメージングの大半は、平均をとる段階で減ります。残りのうち、19 kHz 以上を落とす出力ローパスフィルタが取り除くのはごく一部です。
   - 音色セットは YM2413 のものだけです（VRC7、YMF281 のバンクはない）。
   - チャンネルマスクとステレオパンはありません。
 
@@ -192,9 +194,11 @@ MSX-MUSIC（MSX の FM 音源の規格）に対応した、YM2413（OPLL）FM �
 
 ### オーディオ出力フィルタ
 
-実機 MSX の音声出力にある RC フィルタを模した、アナログ風の出力ローパスフィルタ（2 極バターワース）です。ミックス後の PSG/SCC/DAC/OPLL/キークリックの信号から、残ったイメージングとエイリアシングを取り除きます。
+実機 MSX の音声出力にある RC フィルタを、1 次のローパスフィルタで模します。カットオフはマシンの YAML（`audio.lowpass_hz`）で決めます。HB-F1XD と C-BIOS の MSX2 マシンは 19300 Hz、HB-10 と C-BIOS の MSX1 マシンは 20000 Hz です。この値にすると、PSG の矩形波が高域で下がる量は、実機の SONY HB-F1XD と HB-10 にほぼ一致します。2026-12-11 の測定では、1 kHz に対する 16 kHz の値は -2.47 dB（HB-F1XD）と -0.65 dB（HB-10）でした。HB-10 では、エミュレータの PSG の合成そのものが 16 kHz ですでに下がっているため、16 kHz で実機より 1.6 dB 多く下がります。
 
-- 実装：`frontend/audio_filter.py`。フロントエンドがかけます。コアの音声出力は、フィルタ前のミックスです
+マシンの YAML は、PSG に対するカートリッジ音源（SCC、Majutsushi DAC、FM-PAC）のレベルも決めます（`audio.cartridge_gain_db`）。測定したマシンでは、音量 0 の FM は、音量 15 の PSG チャンネル A に対して +3.49 dB（HB-F1XD）と +2.73 dB（HB-10）です。エミュレータの値も、どちらも 0.1 dB 以内で一致します。FS-A1F の値は公開資料のミキシング抵抗値から求めたもので、実機では確かめていません。PSG に対する SCC のレベルは測っていません。
+
+- 実装：`frontend/audio_filter.py`（フィルタ）と `msx/audio_mixer.py`（ミックス）。フィルタはフロントエンドがかけます。コアの音声出力は、フィルタ前のミックスです
 
 ### PPI（Programmable Peripheral Interface）：Intel i8255
 
@@ -423,7 +427,7 @@ MSX のパラレルプリンタポートです。ゲスト（エミュレータ�
 
 ファイルは正規化した JSON（RFC 8785）で、同じマシンの状態からは、ほかの実装が書いても常に同じバイト列になります。数値は整数だけで、RAM や VRAM などのバイト列は base64 の文字列で持ちます。構成は [`msx/snapshot.schema.json`](msx/snapshot.schema.json)（JSON Schema）が定めます。
 
-形式のバージョンは 28 で、それより前のバージョンのステートは読み込めません。ステートには、保存したときのマシン構成も記録します（[マシン設定](#マシン設定)を参照）。ステートを読み込めるのは、マシン、拡張、カートリッジ ROM が同じときだけです。マウント中の `.dsk` はパス、サイズ、SHA1 で記録します。読み込むときにディスクが一致しなければ、そのまま続けずにエラーにします。マウント中のテープも同じです。
+形式のバージョンは 29 で、それより前のバージョンのステートは読み込めません。ステートには、保存したときのマシン構成も記録します（[マシン設定](#マシン設定)を参照）。ステートを読み込めるのは、マシン、拡張、カートリッジ ROM が同じときだけです。マウント中の `.dsk` はパス、サイズ、SHA1 で記録します。読み込むときにディスクが一致しなければ、黙って続けずにエラーにします。マウント中のテープも同じです。
 
 ステートを保存するたびに PNG のスクリーンショットも保存し、すぐ再開できるよう `saves/states/latest.*` のシンボリックリンクを更新します。
 
@@ -481,28 +485,28 @@ v2.8.0 から、ヘッドレスの実行でもコアが毎フレーム音源を�
 
 | プラットフォーム            | ランタイム                    | ゲーム                                                  | 平均 FPS（`--benchmark`） | 60 fps 目標との比 |
 | --------------------------- | ----------------------------- | ------------------------------------------------------- | ------------------------- | ----------------- |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 393.46                    | 約 6.6 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 543.00                    | 約 9.1 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 118.47                    | 約 2.0 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 341.31                    | 約 5.7 倍         |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 1096.27                   | 約 18.3 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 1308.17                   | 約 21.8 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 735.71                    | 約 12.3 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 1030.21                   | 約 17.2 倍        |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 103.49                    | 約 1.7 倍         |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 143.81                    | 約 2.4 倍         |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 31.80                     | 約 0.53 倍        |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 90.03                     | 約 1.5 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 231.57                    | 約 3.9 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 280.74                    | 約 4.7 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 163.17                    | 約 2.7 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 221.83                    | 約 3.7 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 390.75                    | 約 6.5 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 531.50                    | 約 8.9 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 118.32                    | 約 2.0 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 342.24                    | 約 5.7 倍         |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 1078.06                   | 約 18.0 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 1273.79                   | 約 21.2 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 732.29                    | 約 12.2 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 1008.23                   | 約 16.8 倍        |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 103.46                    | 約 1.7 倍         |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 143.99                    | 約 2.4 倍         |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 31.77                     | 約 0.53 倍        |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 90.48                     | 約 1.5 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 232.73                    | 約 3.9 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 277.22                    | 約 4.6 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 161.55                    | 約 2.7 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 220.45                    | 約 3.7 倍         |
 
 計測した組み合わせのすべてが 60 fps に届くわけではありません。余裕が最も小さいのは Raspberry Pi 5 の CPython でドラゴンスレイヤー英雄伝説を動かした場合で、約 0.53 倍と目標を下回ります。計測したタイトルの処理の中で、1 フレームあたり最も重いのは FM-PAC（YM2413）の合成です。PyPy にすると、同じ組み合わせで約 2.7 倍になります。Raspberry Pi 5 と CPython のほかの組み合わせは目標に届きます。沙羅曼蛇は約 1.7 倍、ドラゴンスレイヤーIV は約 2.4 倍、HB-F1XD の沙羅曼蛇は約 1.5 倍です。
 
 60 fps を下回る環境では、ゲームは実際のフレームレートに比例してスローモーションになります。上の表で 60 fps に届かない組み合わせ、Raspberry Pi 5 より遅いハードウェア、もっと重いタイトルがこれに当たります。音声も劣化します（クリックや無音）。エミュレータは音声のサンプルをフレームごとに作るのに対し、音声デバイスは常に 44100 Hz で消費するためです。
 
-Raspberry Pi のような非力な環境で余裕を持たせたいなら、PyPy3 を勧めます。CPython の代わりにそのまま使え、Raspberry Pi 5 では CPython の約 2.0〜5.1 倍の処理速度が出ます（上の表を参照）。
+Raspberry Pi のような非力な環境で余裕を持たせたいなら、PyPy3 を勧めます。CPython の代わりにそのまま使え、Raspberry Pi 5 では CPython の約 1.9〜5.1 倍の処理速度が出ます（上の表を参照）。
 
 PyPy の数値は、OS のスケジューリングやサーマルスロットリングのためか、CPython より実行ごとのばらつきが大きくなります。目安として見てください。
 
@@ -512,7 +516,7 @@ PyPy の数値は、OS のスケジューリングやサーマルスロットリ
 
 ### ベンチマーク推移
 
-v0.1.0 から v2.13.0 までの平均 FPS（`--benchmark`）の推移を、プラットフォームごとに示します。実線が CPython、破線が PyPy です。v2.7.5 までの点は、旧方式で計測しました。旧方式は上と同じコールドブートの方法から音声合成を除いたもので、v2.7.8 まで使っていました。v2.8.1 からの点は、上の方式で計測しました。2 つの方式の数値は比べられないので、方式が変わるところで線を切っています。HB-F1XD の線は、その機種で計測した v2.8.1 と v2.11.5 以降にだけ点があります。
+v0.1.0 から v2.14.0 までの平均 FPS（`--benchmark`）の推移を、プラットフォームごとに示します。実線が CPython、破線が PyPy です。v2.7.5 までの点は、旧方式で計測しました。旧方式は上と同じコールドブートの方法から音声合成を除いたもので、v2.7.8 まで使っていました。v2.8.1 からの点は、上の方式で計測しました。2 つの方式の数値は比べられないので、方式が変わるところで線を切っています。HB-F1XD の線は、その機種で計測した v2.8.1 と v2.11.5 以降にだけ点があります。
 
 ![Apple MacBook Pro（M5 Pro）でのベンチマーク推移](assets/bench-history-m5pro.png)
 
@@ -892,6 +896,7 @@ builtin_devices:
 | `slots.primary.N.expanded` | `true` で 4 つのセカンダリスロットに拡張                                                                                                                                                                                                                                              |
 | `builtin_devices`          | スロット非経由で直接配線するデバイス：VDP、PSG、PPI、RTC、RAM マッパー                                                                                                                                                                                                                |
 | `overrides`                | マシンごとのデバイス設定。ローダーが読むのは `ppi8255` の `keyboard_type` と `control_read`、`printer_port` と `mapper_io` の `form`、`psg_ay8910` と `rtc_rp5c01` の `read_back`、`psg_ay8910` の `pin67_read` と `keyboard_layout` だけ。ほかのキーは受け付けて無視します（例：V9938 の `vram_kb: 128`） |
+| `audio`                    | 省略できる音声出力の設定。`cartridge_gain_db` は PSG に対するカートリッジ音源のレベル（-12〜+12 dB、省略時は 0）、`lowpass_hz` は出力ローパスフィルタのカットオフ（1000〜20000 Hz、省略時は 20000）。[オーディオ出力フィルタ](#オーディオ出力フィルタ)を参照 |
 | `sha1`                     | 説明のための値。ダンプの想定 SHA1 を書きます。値が `null` でもハッシュでも、ローダーはファイルと照合しません。コアが照合するのは、エミュレータが読み込んだバイト列から計算した SHA1                                                                                                   |
 
 独自のマシン定義を使うには、`config/machines/` に新しい YAML ファイルを置き、その `id` を `--machine` に渡します。デバイス YAML で `implemented: false` になっている項目は、読み込み時に警告を出して飛ばします。
@@ -902,7 +907,7 @@ builtin_devices:
 
 ## テストの実行
 
-テストスイートは 5587 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
+テストスイートは 5802 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
 
 テストには `roms/cbios/` の C-BIOS ROM が必要です（[BIOS のセットアップ](QUICK_START_ja.md#bios-のセットアップ)を参照）。ないと一部のテストが失敗します。実機の ROM や `tests/media/` のファイルを使うテストは、ファイルがなければスキップされます。`tests/media/` の各ファイルの入手先は [`tools/README_tools_ja.md`](tools/README_tools_ja.md#golden_statepy) にあります。
 
@@ -943,7 +948,7 @@ py-msx-emulator/
 ├── .github/workflows/     # GitHub の CI（継続的インテグレーションの章を参照）
 ├── __main__.py            # CLI エントリポイント（python .）
 ├── frontend/
-│   ├── audio_filter.py    # アナログ的な出力ローパス（BiquadLowPass）
+│   ├── audio_filter.py    # アナログ的な出力ローパス（OnePoleLowPass）
 │   ├── frame_timer.py     # フレームの速度調整（NTSC 60 fps / PAL 50 fps）と FPS 計測
 │   ├── sdl2_frontend.py   # SDL2 ウィンドウ、音声のキュー投入、イベントループ
 │   ├── sdl2_joystick.py   # 物理ジョイスティックマネージャ（SDL2）
@@ -1016,7 +1021,7 @@ py-msx-emulator/
 ├── allium/                # Allium の振る舞い仕様。仕様と実装のずれを確かめる（未公開）
 ├── openspec/
 │   └── specs/             # コンポーネントの仕様（未公開）
-├── tests/                 # テストスイート（5587 テスト）
+├── tests/                 # テストスイート（5802 テスト）
 ├── py_emulator.example.yaml # 設定ファイルの記述例（注釈付き）
 ├── QUICK_START_ja.md      # 必要なもの、インストール、BIOS の準備
 ├── CHANGELOG_ja.md        # 更新履歴

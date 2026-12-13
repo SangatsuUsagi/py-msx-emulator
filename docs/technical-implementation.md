@@ -273,6 +273,8 @@ The screen-mode bits are M1 and M2 (R#1 bits 4 and 3) and M3 (R#0 bit 1), not th
 
 While 5S (S#0 bit 6, set when a line has more sprites than the limit) is clear after a sprite scan, S#0 bits 4-0 hold the index where the scan stopped, limited to 31, as on a real SONY HB-10.
 
+In Graphic 2 with R#4 bits 1-0 not both set, sprites 8-31 show copies. Each one compares its Y with the line before the display line (mod 256), whose bits 7-6 are ANDed with R#4 bits 1-0. A sprite in the top third therefore repeats in a lower third whose R#4 bit is clear. The renderer looks the copy lines up in per-mask tables (`_g2_copy_rows`). The rule is fitted to results on a real SONY HB-10, not derived from the chip.
+
 `render_frame()` renders the 256×192 active frame partway through `Machine.run_frame()`, at the start of vertical blanking. `Machine.run_frame()` then calls `VDP.begin_vblank()` to set the VBlank flag and update the interrupt line (`VDP.irq`). The renderer pads the frame to a constant 256×212 output (10 border rows at the top and bottom) through the shared `msx/vdp/_geometry.py` helper. The output height stays the same, whatever the active line count of the VDP is (see V9938 `display_height` below).
 
 ### V9938 (MSX2)
@@ -282,7 +284,7 @@ While 5S (S#0 bit 6, set when a line has more sprites than the limit) is clear a
 - 128 KB VRAM (planar in GRAPHIC 6 and GRAPHIC 7, see below)
 - 24 control registers (R#0-R#23) plus 15 command-engine registers (R#32-R#46). A write to R#24-R#27 is only stored
 - Programmable 16-color palette (9-bit, 3 bits each of R, G and B). The `_MSX2_DEFAULT_PALETTE` that the VDP loads at reset matches the power-on values in the V9938 data book
-- Ten status registers S#0-S#9: S#0 (VBlank/sprite), S#1 (H-line FH), S#2 (command engine CE/TR, retrace HR/VR), S#3-S#6 (sprite collision coordinates), S#7 (color), S#8/S#9 (an X coordinate: the SX of the last command other than STOP, or the SRCH result, as on a real SONY HB-F1XD)
+- Ten status registers S#0-S#9: S#0 (VBlank/sprite), S#1 (H-line FH), S#2 (command engine CE/TR, retrace HR/VR), S#3-S#6 (sprite collision coordinates), S#7 (color), S#8/S#9 (an X coordinate: the SX of the last command other than STOP, or the SRCH result, as on a real SONY HB-F1XD. While a followed HMMM runs, they give the X of the source byte that it has reached, see below)
 - Hardware command engine
 - Level-based IRQ through `irq_pending()`
 
@@ -303,7 +305,9 @@ The `display_height` property returns 192 normally, or 212 when R#9 bit 7 (LN) i
 - The wide modes SCREEN 6/G5 and SCREEN 7/G6 (M5 set, M4 clear; M4 and M5 are R#0 bits 2 and 3).
 - TEXT2, SCREEN 0 WIDTH 80 (M1 and M4 set, M3 clear).
 
-R#0 with M5 and M4 set and M3 clear shows palette color 15 over a 256-wide display area, as on a real HB-F1XD. With M4 and M5 clear, the four mixes of two or three of M1, M2 and M3 also show palette color 15 over 256 dots and read no table. They have no sprite plane: no sprite is drawn, and 5S/9S (S#0 bit 6, too many sprites), C (S#0 bit 5, sprite collision) and S#3-S#6 do not change.
+R#0 with M5 and M4 set and M3 clear shows palette color 15 over a 256-wide display area, as on a real HB-F1XD. With M4 and M5 clear, the four mixes of two or three of M1, M2 and M3 also show palette color 15 over 256 dots and read no table. They have no sprite plane: no sprite is drawn, and 5S/9S (S#0 bit 6, too many sprites), C (S#0 bit 5, sprite collision) and S#3-S#6 do not change. M4 or M5 with M1 or M2 set (other than TEXT 2 and the M5+M4 mix above) does the same, as on a real HB-F1XD, and a VDP command then runs as outside GRAPHIC 4-7.
+
+In the M5+M4 mix (R#0 = 0x0C), PSET, LMMV and HMMV write in GRAPHIC 4 geometry, as on a real HB-F1XD. X is the DX that the previous command left, and Y is the line Y with bit 0 taken from the Y where the previous command ended. Every dot of a line goes to the same byte, so each line writes one byte: PSET and LMMV one nibble (the high one for an even X), HMMV the whole byte. Every command records its DX and end Y, and the save state holds them. The other commands in this mix run on the GRAPHIC 7 path, which is not checked on hardware.
 
 ### Banded renderer
 
@@ -358,7 +362,8 @@ Codes 1-3 are reserved and behave as ABRT.
 
 CE (S#2 bit 0) behaves in one of three ways, which depend on the command:
 
-- LINE, PSET, POINT and SRCH complete during the write to R#46, and CE stays 0.
+- PSET and POINT, and LINE and SRCH outside GRAPHIC 4-7, complete during the write to R#46, and CE stays 0.
+- In GRAPHIC 4-7, LINE and SRCH write VRAM, BD and S#8/S#9 at once and keep CE set for a timed budget (below).
 - HMMV, HMMM, YMMM, LMMV and LMMM write VRAM at once and keep CE set for a timed budget (`_cmd_remaining`), which `V9938.tick(n)` decrements.
 - HMMC, LMMC and LMCM keep CE set until the CPU moves the last byte or dot.
 
@@ -376,13 +381,20 @@ A block command costs a unit cost U for each unit and a line cost L for each lin
 | `_LMMV_COST16` | 260, 182   | 331, 127    | 367, 276   | per dot       |
 | `_LMMM_COST16` | 346, 151   | 355, 166    | 524, 264   | per dot       |
 
-At dispatch, `_cmd_remaining` is lines × (units per line × U + L) of the current line kind, divided by 16. The engine keeps the units per line and the cost table of the command. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` by the ratio of the new and old line totals (units × U + L). `_cmd_remaining` stays a count of T-states. The cost does not change inside a line, and a mode change during a command does not change its costs, with one exception, the HMMV below.
+At dispatch, `_cmd_remaining` is lines × (units per line × U + L) of the current line kind, divided by 16. The engine keeps the units per line and the cost table of the command. `begin_scanline()` finds the kind of each new line. When the kind changes while a command runs, it converts `_cmd_remaining` by the ratio of the new and old line totals (units × U + L). `_cmd_remaining` stays a count of T-states. The cost does not change inside a line, and a mode change during a command does not change its costs, with one exception, the HMMV, LMMV and HMMM below.
 
 The costs come from SCREEN 5 commands timed on a real SONY HB-F1XD (December 2026). Full-page commands with the display on and off, 192 and 212 lines, and sprites on and off set the time per full line. Commands 2 and 16 dots wide on lines of each kind set L. Every measured time is within 5.5%. GRAPHIC 5, 6 and 7 (SCREEN 6-8) use the costs measured in SCREEN 5 (GRAPHIC 4).
 
+In GRAPHIC 4-7, LINE and SRCH take (dots × U + minor-axis steps × M + L) / 16 T-states, with (U, M, L) in 1/16 T-state for each kind of line. The dots are those drawn or tested. SRCH has no minor-axis steps. A change of line kind converts the time left in the same way as for a block command. The values are a least-squares fit to a real SONY HB-F1XD (December 2026), where SCREEN 5 and 8 give the same counts. Sprites-off lines are not measured and use the sprites-on values.
+
+| Constant       | Blank         | Sprites off   | Sprites on    |
+| -------------- | ------------- | ------------- | ------------- |
+| `_LINE_COST16` | 305, 85, 278  | 365, 178, 308 | 365, 178, 308 |
+| `_SRCH_COST16` | 237, 0, 103   | 332, 0, 321   | 332, 0, 321   |
+
 #### Modes other than GRAPHIC 4-7
 
-Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. A timed command (HMMV, HMMM, YMMM, LMMV, LMMM) still costs NX dots per line, clipped at X 256 as in GRAPHIC 7 (YMMM: the dots from DX to the edge). The costs do not depend on the line kind: the HB-F1XD gives the same time with the display on and off. One table serves GRAPHIC 1-3 and MULTICOLOUR, and one serves TEXT 1 and TEXT 2. A negative L is a fitted constant, not a hardware time.
+Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, as on a real HB-F1XD, and ignores DX, SX and NX. HMMV, HMMM and YMMM write the whole byte. LMMV, LMMM, LINE and PSET write the dot to bits 7-4, with the source dot `(color & 3) << 2`. LMMV writes it once for each of the NX dots of the line (clipped as for the time), all to the same byte: on a real HB-F1XD, XOR with NX 1, 2 and 3 on 0x55 gives 0x95, 0x55 and 0x95. A timed command (HMMV, HMMM, YMMM, LMMV, LMMM) still costs NX dots per line, clipped at X 256 as in GRAPHIC 7 (YMMM: the dots from DX to the edge). The costs do not depend on the line kind: the HB-F1XD gives the same time with the display on and off. One table serves GRAPHIC 1-3 and MULTICOLOUR, and one serves TEXT 1 and TEXT 2. A negative L is a fitted constant, not a hardware time.
 
 | Command | GRAPHIC 1-3, MULTICOLOUR (U, L) | TEXT 1, TEXT 2 (U, L) |
 | ------- | ------------------------------- | --------------------- |
@@ -392,15 +404,21 @@ Outside GRAPHIC 4-7, a command writes one byte per line at `(Y × 128) | 0xFF`, 
 | LMMV    | 367, 264                        | 449, 312              |
 | LMMM    | 519, 291                        | 603, 254              |
 
-These costs fit every time measured on the HB-F1XD in SCREEN 0 (WIDTH 40 and 80), 1, 2, 3 and 4, with NX 2, 16 and 256, within 2.6%. POINT, SRCH, LMCM, LMMC and HMMC run their GRAPHIC 4 paths on the same line byte: a dot read gives bits 7-6 of the byte, and HMMC writes one byte per line. Their real behavior in these modes is not measured (openMSX ends them at once). The engine records the rule at dispatch, so an LMCM, LMMC or HMMC keeps it when R#0 changes the mode during the transfer.
+These costs fit every time measured on the HB-F1XD in SCREEN 0 (WIDTH 40 and 80), 1, 2, 3 and 4, with NX 2, 16 and 256, within 2.6%. POINT, SRCH, LMCM, LMMC and HMMC run their GRAPHIC 4 paths on the same line byte: a dot read gives bits 7-6 of the byte, and HMMC writes one byte per line. Their real behavior in these modes is not measured (openMSX ends them at once). The engine records the rule at dispatch, so an LMCM or HMMC keeps it when R#0 changes the mode during the transfer. An LMMC started outside GRAPHIC 4-7 writes in GRAPHIC 4 geometry while R#0 selects a bitmap mode, as on a real HB-F1XD.
 
-An HMMV started in GRAPHIC 4 or 5 is the exception: it follows a change of R#0 or R#1, as on a real HB-F1XD. At each change, the engine finds the byte that the command has reached from the time left, with the line cost spread evenly over the bytes of a line. It then rebuilds the area of the command from a copy of VRAM taken at dispatch: the bytes already written keep their rule, and the rest use the rule of the new mode.
+An HMMV, LMMV or HMMM started in GRAPHIC 4 or 5 is the exception: it follows a change of R#0 or R#1, as on a real HB-F1XD. Its unit is a byte (HMMV, HMMM) or a dot (LMMV). At each change, the engine finds the unit that the command has reached from the time left, with the line cost spread evenly over the units of a line. It then rebuilds the area of the command from a copy of VRAM taken at dispatch: the units already written keep their rule, and the rest use the rule of the new mode.
 
-Outside GRAPHIC 4-7, a byte goes to `((Y >> 1) << 8) | L`, where L is the low address byte of the last byte written. The time left is scaled by 41/20, or by 81/32 in TEXT 1 and TEXT 2 (R#1 M1 set and M2 clear), and goes back to 1 in GRAPHIC 4-7. The save state holds the copy and the list of changes. An HMMV started in another mode keeps the rule of that mode.
+Outside GRAPHIC 4-7, each line writes one byte at `((Y >> 1) << 8) | L`, where L is the low address byte of the last write. HMMV writes CLR, HMMM the source byte that the command has reached, and LMMV the dot of its last X through the logical operation. The time is that of the same command started outside GRAPHIC 4-7: the character or text costs above, for NX dots per line. At each change, the engine scales the time left by the ratio of the two line totals, rounded up. The save state holds the copy and the list of changes. A command started in another mode keeps the rule of that mode.
+
+A followed command also takes these changes while it runs:
+
+- A write to NY (R#42 or R#43) sets the lines left from the line that the command has reached. The engine resizes the area and changes the time left by whole lines, as on a real HB-F1XD.
+- A downward command that passes line 1023 continues at line 0, because the Y register has 10 bits. Only an upward command stops at the edge, as openMSX clips it. This is not checked on real hardware.
+- While an HMMM runs, S#8/S#9 give the X of the source byte that it has reached: SX plus the dots of the bytes done on the current line, as on a real HB-F1XD. After it ends, they give SX again.
 
 #### Register write-back, transfers and logical operations
 
-A command writes back the registers that a real HB-F1XD leaves. Each finished line moves SY, DY or both one line in the DIY direction and decrements NY. SX, DX and NX are not written back. A CPU transfer (HMMC, LMMC, LMCM) counts the lines left from the current Y register and NY, so a write during the transfer counts.
+A command writes back the registers that a real HB-F1XD leaves. Each finished line moves SY, DY or both one line in the DIY direction and decrements NY. SX, DX and NX are not written back. A CPU transfer (HMMC, LMMC, LMCM) counts the lines left from the current Y register, NY and DIY, so a write during the transfer counts. It moves X by one dot (one byte for HMMC) in the current DIX direction, so a DIX write turns the dot after the next one. A real HB-F1XD does this for LMMC. HMMC and LMCM follow openMSX.
 
 A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The first pixel or byte of a transfer comes from a pending COL write. The engine does not load it automatically when the command starts. A read of S#7 also sets the latch. During an LMCM, the read fetches the next dot. With no command running, the read also clears TR.
 
@@ -408,8 +426,8 @@ A write to R#44 (COL) sets the HMMC/LMMC transfer latch (`_cmd_transfer`). The f
 
 ### Known limitations
 
-- Command timing is approximate. The engine uses measured costs per unit and per line, and LINE, PSET, POINT and SRCH take no time (see above). It does not model the VRAM access slots inside a line.
-- The engine writes the VRAM results when the command starts, not incrementally. Only the HMMV that follows a mode change (see above) writes its area again. Software that reads VRAM while a command is nominally in progress can see the completed result before CE clears.
+- Command timing is approximate. The engine uses measured costs per unit and per line. PSET and POINT, and LINE and SRCH outside GRAPHIC 4-7, take no time (see above). It does not model the VRAM access slots inside a line.
+- The engine writes the VRAM results when the command starts, not incrementally. Only an HMMV, LMMV or HMMM that follows a mode change (see above) writes its area again. Software that reads VRAM while a command is nominally in progress can see the completed result before CE clears.
 - The emulator renders each frame (V9938 and TMS9918A) in one pass at the start of vertical blanking, after the CPU has run the active lines. It does not reproduce VRAM updates that follow the raster within a frame (beam-raced blits, double-buffered title screens). The banded renderer above recovers mid-frame _register_ changes, but not mid-frame VRAM content.
 
 ---
@@ -426,7 +444,7 @@ Five sources render audio:
 
 Each one renders signed 16-bit mono PCM at 44,100 Hz. A frame has 735 samples on NTSC machines and 882 on PAL machines.
 
-At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. This happens with or without a frontend, so the chips advance the same way in a headless run (a run with no window and no audio output). The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
+At the end of every `Machine.run_frame()`, `AudioMixer` (`msx/audio_mixer.py`) adds the outputs of the chips that the machine has and clamps the result to 16 bits. The sources on the cartridge sound pin (SCC, Majutsushi DAC and OPLL) are weighted by the machine's cartridge sound gain G, in Q8 (256 is unity): each sample is `PSG + click + ((SCC + DAC + OPLL) * G) >> 8`. The machine YAML's `audio.cartridge_gain_db` sets G (see [Machine YAML](#machine-yaml-configmachinesyaml)). Each source has a maximum about 6 dB below full scale (PSG channel 6144, key click 4645, SCC channel 5760, OPLL gain 23/8), so a normal mix does not clip. This happens with or without a frontend, so the chips advance the same way in a headless run (a run with no window and no audio output). The SDL2 frontend gets the buffer in `step_frame`'s `FrameOutput` (see [Frame stepping](#frame-stepping)), passes it through the output low-pass filter, and queues it to SDL. The machine holds only the latest frame, so audio that nobody takes does not accumulate.
 
 ### DAC channels (EventDac)
 
@@ -451,9 +469,9 @@ The emulator therefore integrates the tone of each channel over the output sampl
 
 ### Output low-pass filter
 
-`frontend/audio_filter.py` (`BiquadLowPass`) is a stateful 2-pole Butterworth low-pass filter (8 kHz, RBJ coefficients, Direct Form I). The frontend applies it to each frame's PCM from the machine. It models the analog RC filter on the real MSX audio output. It uses floating point, so it stays out of the core: the core's audio output is the same on every host. The frontend owns a single instance, which carries its `x1/x2/y1/y2` state across frames. The reset hotkey clears it.
+`frontend/audio_filter.py` (`OnePoleLowPass`) is a stateful first-order low-pass filter. It uses the bilinear transform with a prewarped cutoff: `K = tan(pi * fc / 44100)`, `b0 = b1 = K / (1 + K)`, `a1 = (K - 1) / (1 + K)`. The gain at DC is 1, and the response has a zero at the Nyquist frequency. The frontend applies it to each frame's PCM from the machine. It models the analog RC filter on the real MSX audio output. It uses floating point, so it stays out of the core: the core's audio output is the same on every host. The frontend owns a single instance, which carries its state across frames. The reset hotkey clears it.
 
-The filter removes the residual high-frequency imaging and aliasing that point-sampling synthesis leaves near Nyquist. The audible band and the overall level stay almost the same, because the energy of real PSG music is far below the cutoff.
+The cutoff `fc` is the machine's `audio_lowpass_hz()` (from `audio.lowpass_hz` in the machine YAML, 20000 Hz when absent). The values come from a measurement of a PSG square wave from 250 Hz to 16 kHz on a real SONY HB-F1XD and HB-10 (2026-12-11). The PSG synthesis averages the tone over each 44.1 kHz sample, so its output already falls 1.87 dB at 16 kHz. The cutoff is therefore fitted to the PSG output after the filter, not to the filter alone: 19300 Hz gives -2.61 dB at 16 kHz (HB-F1XD measured -2.47 dB). The HB-10 measured only -0.65 dB, so its machines use the maximum, 20000 Hz (-2.29 dB).
 
 ---
 
@@ -668,6 +686,8 @@ vram_kb: 128 # documentation only (see the note above)
 | `rom_base`                  | string        | `roms/cbios` | Directory (relative to the project root) for the `file` of every `rom:` block                                                                                                                                                                                                            |
 | `video_standard`            | string        | `ntsc`       | `ntsc` → 59,736 T-states / 262 lines per frame. `pal` → 71,364 / 313 (used by `cbios_msx1_eu` and `cbios_msx2_eu`). Also selects the real-time pacing target of the SDL2 frontend (60 fps NTSC / 50 fps PAL). The loader lowercases the value. Any other value raises `MachineLoadError` |
 | `cpu.m1_wait_states`        | int           | `0`          | Extra T-states per Z80 M1 cycle, 0-15 (the core rejects other values). See [CPU emulation](#cpu-emulation) above                                                                                                                                                                         |
+| `audio.cartridge_gain_db`   | number        | `0`          | Level of the cartridge sound (SCC, Majutsushi DAC, OPLL) against the PSG, -12 to +12 dB. The loader converts it to the Q8 gain `round(256 * 10^(dB / 20))`. See [Audio](#audio)                                                                                                         |
+| `audio.lowpass_hz`          | int           | `20000`      | Cutoff of the output low-pass filter, 1000-20000 Hz. See [Output low-pass filter](#output-low-pass-filter). Any other key in `audio`, or a value out of range, raises `MachineLoadError`                                                                                                 |
 | `cpu.type`, `cpu.clock_mhz` | string, float | (none)       | Documentation only. The loader never reads them                                                                                                                                                                                                                                          |
 | `slots.primary`             | mapping       | (none)       | Keys `0`-`3`. The loader reads only `0` and `3` (below)                                                                                                                                                                                                                                  |
 | `builtin_devices`           | list          | `[]`         | See below                                                                                                                                                                                                                                                                                |
@@ -1018,7 +1038,7 @@ The machine definition reaches the core in two layers:
 1. **Authored YAML** (`config/machines`, `config/devices`, `config/extensions`). It keeps its comments about the hardware, and only the host reads it (see [Machine and extension YAML schema](#machine-and-extension-yaml-schema)).
 2. **The MachineConfig document**, which `load_machine_config()` makes from the YAML and the command-line choices. It is RFC 8785 (JCS) canonical JSON: UTF-8, sorted keys, no whitespace, integers only. It holds the resolved machine, the cartridges per slot with their mapper (never `auto`), and the extension overlays. `msx/machine_config.py` encodes and parses it. `msx/machine_config.schema.json` (JSON Schema draft 2020-12) describes it. The tests read the schema, and the core never does.
 
-`format_version` is `9`. The encoder writes only 9. The parser also reads formats 1 to 8 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
+`format_version` is `10`. The encoder writes only 10. The parser also reads formats 1 to 9 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
 
 | Key                  | Added in format | Value in an older document                                              |
 | -------------------- | --------------- | ----------------------------------------------------------------------- |
@@ -1030,13 +1050,15 @@ The machine definition reaches the core in two layers:
 | `rtc_read_back`      | 7               | `plain`                                                                 |
 | `psg_pin67_read`     | 8               | `plain`                                                                 |
 | `psg_keyboard_layout` | 9              | `jis`                                                                   |
+| `cartridge_sound_gain` | 10            | `256` (unity)                                                           |
+| `audio_lowpass_hz`   | 10              | `20000`                                                                 |
 
 `tests/vectors/canonical_json.json` lists inputs with their canonical form and its SHA-256, inputs the reader refuses, and base64 blobs, so another implementation of the core can check its own writer and reader.
 
 Every ROM in the document is a reference `{name, size, sha1, pages}`. `name` is a bare file name, used only as a label. `sha1` is the SHA1 of the bytes that the host read. The images travel in `MachineConfig.roms` by that SHA1. The parser is strict. It rejects:
 
 - an unknown or missing key, a wrong type or range, a float, and a duplicate key
-- a `format_version` other than 1 to 9
+- a `format_version` other than 1 to 10
 - a name outside a closed set (mapper, FDC controller, connection style and their pair, flat-extension device, sub-slot device, I/O device)
 - a device that needs a ROM and has none, and a `ram_mapper` without `size_kb`
 - a ROM image that is absent or whose size or SHA1 differs from its reference
@@ -1047,7 +1069,7 @@ A port that has no YAML loader can write the document directly. It can also take
 
 ### Snapshots
 
-`save_state()` returns the whole machine state as canonical JSON (format version 28). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`, `s1985`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
+`save_state()` returns the whole machine state as canonical JSON (format version 29). The layout is `msx/snapshot.schema.json`: one object per component (`cpu`, `memory`, `slots`, `vdp`, `psg`, `ppi`, `scc`, `fdc`, `rtc`, `mouse`, `printer`, `mapper_latch`, `tape`, `s1985`), every key always present, and `null` for a part that the machine does not have. Byte arrays are padded RFC 4648 base64 strings, and every integer is within ±(2^53 − 1).
 
 - `load_state()` accepts any whitespace and key order. It rejects floats, NaN or Infinity, duplicate keys, and another format version.
 - It checks the identity of the machine first: the machine type, the mapper kinds, the slot wiring, the FDC, the mounted disks (by size and SHA1, so the same content from another file is the same disk), and the mounted tape (by the size and SHA1 of its edge list). Then it compares `machine_config_sha256` with the hash of the running machine, which also covers the cartridge ROM bytes, so a snapshot loads only into a core built from the same MachineConfig document.
@@ -1113,7 +1135,7 @@ persist_dirty_media(machine, sram_paths(config), disk_files)  # write SRAM/CMOS/
 release_machine(machine)
 ```
 
-The SDL2 frontend (`frontend/sdl2_frontend.py`) follows the same pattern. Each frame, it passes the frame of its input builder to `step_frame`. It uploads `out.video_pixels` when the core rendered the frame (`out.video_width` is not 0). It passes `out.audio` through `BiquadLowPass` (`frontend/audio_filter.py`) and queues it to SDL. On exit, `__main__.py` calls `persist_dirty_media`. A frontend with no host side of its own can keep the document and the ROM images of one run (see [MachineConfig document](#machineconfig-document)).
+The SDL2 frontend (`frontend/sdl2_frontend.py`) follows the same pattern. Each frame, it passes the frame of its input builder to `step_frame`. It uploads `out.video_pixels` when the core rendered the frame (`out.video_width` is not 0). It passes `out.audio` through `OnePoleLowPass` (`frontend/audio_filter.py`) at the machine's `audio_lowpass_hz()` and queues it to SDL. On exit, `__main__.py` calls `persist_dirty_media`. A frontend with no host side of its own can keep the document and the ROM images of one run (see [MachineConfig document](#machineconfig-document)).
 
 ### Porting the core
 
@@ -1127,7 +1149,7 @@ The host takes the audio rate, the frame height and the media sizes, the cartrid
 
 #### ABI version
 
-The header is ABI version 1.10. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
+The header is ABI version 1.11. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
 - An added function or constant raises the minor version.
 - A changed or removed declaration or macro value raises the major version and resets the minor version to 0.

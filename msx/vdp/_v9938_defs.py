@@ -21,6 +21,16 @@ _S0_C = 0x20
 # for interlace mode.
 _S2_EO = 0x02
 
+# Mode bits: M3-M5 in R#0, M1 and M2 in R#1. The planar test on the CPU and
+# command VRAM paths keeps its literal (is_planar) for speed.
+_R0_M3 = 0x02
+_R0_M4 = 0x04
+_R0_M5 = 0x08
+_R0_MODE = _R0_M5 | _R0_M4 | _R0_M3
+_R1_M1 = 0x10
+_R1_M2 = 0x08
+_R1_MODE = _R1_M1 | _R1_M2
+
 
 # Register-derived geometry, as functions of a register list so the renderer
 # can evaluate them for a band's snapshot as well as the live registers (the
@@ -32,18 +42,33 @@ def display_height_of(regs: list[int]) -> int:
     return 212 if (regs[9] & 0x80) else 192
 
 
+def is_mode_bit_mix(r0: int, r1: int) -> bool:
+    """True for M4 or M5 (R#0) with M1 or M2 (R#1) set, other than TEXT2
+    (M4 and M1 only) and R#0 = 0x0C (M5+M4 without M3, its own rule). The
+    V9938 shows palette colour 15 over 256 dots with no sprite plane (real
+    SONY HB-F1XD MIXED8.BAS, 2026-12-11; openMSX: not a defined base mode)."""
+    if not (r0 & (_R0_M5 | _R0_M4)) or not (r1 & _R1_MODE):
+        return False
+    if (r0 & _R0_MODE) == _R0_M5 | _R0_M4:
+        return False
+    return not is_text2(r0, r1)
+
+
+def is_text2(r0: int, r1: int) -> bool:
+    """TEXT2: M4 (R#0) and M1 (R#1) set, M3, M5 and M2 clear."""
+    return (r0 & _R0_MODE) == _R0_M4 and (r1 & _R1_MODE) == _R1_M1
+
+
 def display_width_of(regs: list[int]) -> int:
     """256 normally; 512 for the wide bitmap modes SCREEN 6 (G5) and
     SCREEN 7 (G6) (M5 set, M4 clear; SCREEN 8/G7, M5+M4, is 256), and for
-    TEXT2 (M1 and M4 set, M3 and M5 clear; M5+M4+M1 without M3 is 256)."""
+    TEXT2 (M1 and M4 set, M3 and M5 clear; M5+M4+M1 without M3 is 256),
+    each only with no other R#1 mode bit (M1 or M2 make G5/G6 a 256-dot mix,
+    M2 makes TEXT2 one; real HB-F1XD MIXED8.BAS)."""
     r0 = regs[0]
     r1 = regs[1]
-    m1 = (r1 >> 4) & 1
-    m3 = (r0 >> 1) & 1
-    m4 = (r0 >> 2) & 1
-    m5 = (r0 >> 3) & 1
-    is_text2 = bool(m4 and m1 and not m3 and not m5)
-    return 512 if ((m5 and not m4) or is_text2) else 256
+    is_wide_bitmap = (r0 & (_R0_M5 | _R0_M4)) == _R0_M5 and not (r1 & _R1_MODE)
+    return 512 if (is_wide_bitmap or is_text2(r0, r1)) else 256
 
 
 def is_planar(r0: int) -> bool:
@@ -51,7 +76,7 @@ def is_planar(r0: int) -> bool:
     byte at CPU-linear address A sits at planar_addr(A). M1, M2 and M4 take no
     part, so R#0 = 0x0C (M5 and M4 without M3) is not planar (openMSX
     DisplayMode::isPlanar; real HB-F1XD R0CMD, 2026-12-08)."""
-    return (r0 & 0x0A) == 0x0A
+    return (r0 & (_R0_M5 | _R0_M3)) == _R0_M5 | _R0_M3
 
 
 def planar_addr(addr: int) -> int:

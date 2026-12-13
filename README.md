@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications. MSX is an 8-bit home computer standard from 1983, and MSX2 (1985) is its successor.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5587%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5802%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -14,7 +14,7 @@ This README is for users who run the emulator and for contributors. It assumes b
 
 Every hardware component is pure Python. A machine-readable specification defines each component before its implementation, and these specs drive the test suite. The specs are not published yet, but a later section describes their layout. The component wiring is explicit: `build_machine()` connects the components by hand, with no reflection or dependency injection. The only platform-specific dependency is pysdl2, for the display and audio frontend. [`docs/technical-implementation.md`](docs/technical-implementation.md) describes the internals.
 
-The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.10, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
+The core (`msx/`) reads no file and no host clock. Code outside it uses the machine only through the core API (`msx/core_api.py`). `include/msx_core.h` is the C form of that API, at ABI (application binary interface) version 1.11, so that a core in another language can replace the Python core. See [Porting the core](docs/technical-implementation.md#porting-the-core).
 
 ### Verified hardware and software
 
@@ -40,12 +40,14 @@ The author verified this emulator only against hardware and software that the au
 - **MSX2:**
   - [Dragon Slayer IV - Drasle Family (ドラゴンスレイヤーIVドラスレファミリー) by Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-iv-drasle-family/979)
   - [Romancia - Dragon Slayer Jr. (ロマンシア) by Falcom](https://generation-msx.nl/software/falcom/romancia-dragon-slayer-jr/881)
+  - [Space Manbow (スペースマンボウ) by KONAMI](https://generation-msx.nl/software/konami/space-manbow/1238)
 - **MSX2 (floppy disk):**
   - [Dragon Slayer VI - The Legend of Heroes (ドラゴンスレイヤー英雄伝説) by Falcom](https://generation-msx.nl/software/falcom/dragon-slayer-vi-the-legend-of-heroes/1387)
   - [Letter Writer: Print Like Handwriting (はがき書右衛門) by Sony](https://generation-msx.nl/software/sony-corporation/letter-writer-print-like-handwriting/1181)
   - [The Print Shop II (プリントショップII) by Broderbund Japan](https://generation-msx.nl/software/broderbund-japan/the-print-shop-ii/1347)
   - [Balance of Power (バランス・オブ・パワー) by Mindscape](https://generation-msx.nl/software/mindscape/balance-of-power/1187)
   - [Urusei Yatsura: Koi no Survival Birthday (うる星やつら 恋のサバイバル・バースディ) by Micro Cabin](https://generation-msx.nl/software/arrow-soft/urusei-yatsura-koi-no-survival-birthday/897)
+  - [Snatcher (スナッチャー) by KONAMI](https://generation-msx.nl/software/konami/snatcher/1144), with its SCC-I sound cartridge
 
 ---
 
@@ -92,7 +94,7 @@ The VDP has 16 KB of VRAM and 8 control registers. It implements Screen modes 0-
 - Implementation: `msx/vdp/vdp.py`, `msx/vdp/renderer.py`
 - Known limitations:
   - The emulator does not emulate mid-frame register-change timing. If a game changes the screen mode, colors, or sprite settings mid-frame, the new state applies to the whole frame. On real hardware, it applies only from the changed scanline onward.
-  - The emulator does not reproduce sprite clones. The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10.
+  - In Graphic 2 with R#4 bits 1-0 not both set, sprites 8-31 show copies in the lower thirds of the screen, as on a real HB-10: each sprite tests its Y against a line whose bits 7-6 R#4 masks. The emulator does not reproduce other sprite clones. The S#0 5th-sprite flag and sprite number follow measurements on a real HB-10.
 
 ### VDP: Yamaha V9938 (MSX2)
 
@@ -100,12 +102,12 @@ The VDP has 128 KB of VRAM, 24 control registers (R#0-R#23), and a programmable 
 
 - Implementation: `msx/vdp/v9938.py`, `msx/vdp/v9938_renderer.py`
 - Known limitations:
-  - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. For each line, a block command takes a cost per byte or dot for each byte or dot of the line, plus a cost per line. In GRAPHIC 4-7, both costs depend on the kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. Outside GRAPHIC 4-7, the command runs every NX dot of a line, with one cost table for the character modes (GRAPHIC 1-3, MULTICOLOR) and one for the text modes (TEXT 1, TEXT 2), and the kind of line has no effect. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost.
-  - The R#13 blink timer advances once per frame. This timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. Thus a mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing.
+  - Command timing is approximate, not cycle-accurate. The emulator does not faithfully reproduce beam-raced blits or double-buffered VRAM updates within a single frame. For each line, a block command takes a cost per byte or dot for each byte or dot of the line, plus a cost per line. In GRAPHIC 4-7, both costs depend on the kind of raster line: blanking (border, vertical blanking, or display off), display with sprites off, and display with sprites on. Outside GRAPHIC 4-7, the command runs every NX dot of a line, with one cost table for the character modes (GRAPHIC 1-3, MULTICOLOR) and one for the text modes (TEXT 1, TEXT 2), and the kind of line has no effect. The costs come from measurements on a real HB-F1XD. The number of sprites does not change the cost. In GRAPHIC 4-7, LINE and SRCH also keep CE set for a measured time: a cost per dot, a cost per minor-axis step (LINE only), and a cost per command, each for the kind of line.
+  - The R#13 blink timer controls the TEXT2 character blink with R#12 colors and the GRAPHIC4-7 automatic page alternation. It advances once per frame, where vertical blanking starts. An R#13 write in the VBlank interrupt therefore gets its full ON time, as on a real HB-F1XD. A mid-frame R#13 write takes effect for the whole frame. The emulator does not implement the undocumented R#1 bit 2 per-line blink timing.
   - The half-scanline CRT field-fusion shift that gives true interlaced output (double vertical resolution) is a deliberate non-goal, to keep the renderer simple and fast. The EO bit of R#9 drives the GRAPHIC 4-7 automatic even/odd page alternation, as on a real V9938.
   - Outside GRAPHIC 4-7, every command uses one VRAM byte per line, as HMMV, PSET, LMMV, LMMM, LINE, HMMM and YMMM do on a real HB-F1XD. Lines Y and Y + 1 share the byte, and X and NX do not change which byte it is. POINT, SRCH, LMCM, LMMC and HMMC also use this byte, as on a real HB-F1XD in SCREEN 1: POINT, SRCH and LMCM read its bits 7-6, LMMC writes each dot as PSET does, and HMMC writes one byte per line.
-  - An HMMV started in GRAPHIC 4 or 5 follows a later change of the screen mode, as on a real HB-F1XD. After a change to a mode outside GRAPHIC 4-7, the remaining bytes go to one byte per pair of lines, and the low byte of the write address stays that of the last byte written. The command then runs about 2.05 times slower, or 2.53 times in TEXT 1 and TEXT 2. Back in GRAPHIC 4-7, it writes full lines again. Other commands, and an HMMV started in another mode, keep the rule of the mode where they started.
-  - The undocumented mode mixes show palette color 15 over the display area, as on a real HB-F1XD: R#0 with M5 and M4 set and M3 clear, and, with M4 and M5 clear, the four mixes of M1, M2 and M3. The four M1/M2/M3 mixes draw no sprites. The border color and the command engine of the M5+M4 mix are not checked.
+  - An HMMV, LMMV or HMMM started in GRAPHIC 4 or 5 follows a later change of the screen mode, as on a real HB-F1XD. After a change to a mode outside GRAPHIC 4-7, the rest of the command writes one byte (one dot for LMMV) per pair of lines, and the low byte of the write address stays that of the last write. The rest of the command then takes the time of the same command started in the new mode. Back in GRAPHIC 4-7, it writes full lines again. Other commands, and commands started in another mode, keep the rule of the mode where they started.
+  - The undocumented mode mixes show palette color 15 over the display area, as on a real HB-F1XD: R#0 with M5 and M4 set and M3 clear, and, with M4 and M5 clear, the four mixes of M1, M2 and M3. The four M1/M2/M3 mixes draw no sprites. M4 or M5 with M1 or M2 set (other than TEXT 2) also shows palette color 15 with no sprites, as on a real HB-F1XD. In the M5+M4 mix, the border is the palette color of R#7 bits 3:0, and PSET, LMMV and HMMV write one byte per line, as on a real HB-F1XD. The other commands in that mix are not checked.
   - An S#5 read takes the scan position into S#3-S#6, as on a real HB-F1XD, except that a read at the start of the vertical blanking gives a Y value 2 more than real hardware. The X value is not measured.
 
 ### PSG (Programmable Sound Generator): AY-3-8910
@@ -166,7 +168,7 @@ An optional overlay cartridge for MSX-MUSIC, the MSX standard for FM sound. Enab
 | OPLL synthesis   | Python port of emu2413 v1.5.9: log-domain synthesis (log-sin + exp tables), hardware envelope-rate tables with key-scaling, AM/PM LFO, the YM2413 instrument ROM, and rhythm mode (register `0x0E`: bass drum, snare, tom, top cymbal, hi-hat) with the real short-noise / LFSR taps |
 
 - Known limitations:
-  - Output rate conversion uses an accumulate-and-average decimator (chip clk/72 → 44100 Hz), not the windowed-sinc resampler of emu2413. The analog-style low-pass removes the residual imaging.
+  - Output rate conversion uses an accumulate-and-average decimator (chip clk/72 → 44100 Hz), not the windowed-sinc resampler of emu2413. The averaging itself reduces the imaging; the output low-pass filter (above 19 kHz) removes only a small part of what remains.
   - The emulator includes only the YM2413 instrument set (no VRC7 or YMF281 banks).
   - No channel masking or stereo pan.
 
@@ -192,9 +194,11 @@ The author physically owns this cartridge and dumped its ROMs. Their SHA1 values
 
 ### Audio output filter
 
-An analog-style output low-pass filter (2-pole Butterworth) models the RC filter on the real MSX audio output. It removes residual imaging and aliasing from the mixed PSG/SCC/DAC/OPLL/key-click signal.
+A first-order low-pass filter models the RC filter on the real MSX audio output. Each machine YAML sets its cutoff (`audio.lowpass_hz`): 19300 Hz on the HB-F1XD and the C-BIOS MSX2 machines, 20000 Hz on the HB-10 and the C-BIOS MSX1 machines. These values make a PSG square wave fall at high frequencies about as it does on a real SONY HB-F1XD and HB-10 (2026-12-11 measurement: -2.47 dB and -0.65 dB at 16 kHz against 1 kHz). On the HB-10 the emulator falls 1.6 dB more at 16 kHz, because the PSG synthesis itself already falls there.
 
-- Implementation: `frontend/audio_filter.py`. The frontend applies it. The core's audio output is the unfiltered mix
+The machine YAML also sets the level of the cartridge sound (SCC, Majutsushi DAC, FM-PAC) against the PSG (`audio.cartridge_gain_db`). On the measured machines, FM at volume 0 is +3.49 dB (HB-F1XD) and +2.73 dB (HB-10) against PSG channel A at volume 15, and the emulator gives the same values within 0.1 dB. The FS-A1F value comes from public documentation (the mixing resistors) and is not verified on real hardware. The SCC level against the PSG is not measured.
+
+- Implementation: `frontend/audio_filter.py` (filter) and `msx/audio_mixer.py` (mix). The frontend applies the filter. The core's audio output is the unfiltered mix
 
 ### PPI (Programmable Peripheral Interface): Intel i8255
 
@@ -417,7 +421,7 @@ The window title shows the fps, `[PAUSED]`/`[FF]`/`[TAPE]`/`[MUTE]` and the driv
 
 A complete hardware snapshot in a stdlib JSON container. It includes the CPU, RAM, VDP, PSG, the PPI latches, SCC, FM-PAC/OPLL, mapper banks, FDC register and phase state, the RTC, the S1985 switched I/O, the mouse, the printer port lines, and the cassette position and motor. The file is canonical JSON (RFC 8785): the same machine state always gives the same bytes, also from another implementation. It holds integers only, and byte blobs such as RAM and VRAM as base64 strings. [`msx/snapshot.schema.json`](msx/snapshot.schema.json) (JSON Schema) defines its layout.
 
-The format version is 28. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
+The format version is 29. Save states from earlier versions do not load. A save state also records the machine configuration that it comes from (see [Machine configuration](#machine-configuration)). It loads only into the same machine, extensions and cartridge ROM. A save records the mounted `.dsk` by path, size, and SHA1. If the current disk does not match at load time, the load fails with an error and does not continue silently. The same applies to the mounted tape.
 
 Each save also writes a PNG screenshot and updates the `saves/states/latest.*` symlinks for quick resume.
 
@@ -475,28 +479,28 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 | Platform                   | Runtime                      | Game                                                                | Avg FPS (`--benchmark`) | vs. 60 fps target |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------- | ----------------------- | ----------------- |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 393.46                  | ~6.6×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 543.00                  | ~9.1×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 118.47                  | ~2.0×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 341.31                  | ~5.7×             |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1096.27                 | ~18.3×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1308.17                 | ~21.8×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 735.71                  | ~12.3×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1030.21                 | ~17.2×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 103.49                  | ~1.7×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 143.81                  | ~2.4×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 31.80                   | ~0.53×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 90.03                   | ~1.5×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 231.57                  | ~3.9×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 280.74                  | ~4.7×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 163.17                  | ~2.7×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 221.83                  | ~3.7×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 390.75                  | ~6.5×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 531.50                  | ~8.9×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 118.32                  | ~2.0×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 342.24                  | ~5.7×             |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1078.06                 | ~18.0×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1273.79                 | ~21.2×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 732.29                  | ~12.2×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1008.23                 | ~16.8×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 103.46                  | ~1.7×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 143.99                  | ~2.4×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 31.77                   | ~0.53×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 90.48                   | ~1.5×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 232.73                  | ~3.9×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 277.22                  | ~4.6×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 161.55                  | ~2.7×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 220.45                  | ~3.7×             |
 
 Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.53×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.7×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.7×, Dragon Slayer IV at ~2.4×, and Salamander on the HB-F1XD at ~1.5×.
 
 Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz.
 
-PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 2.0 to 5.1 times the CPython throughput (see the table above).
+PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 1.9 to 5.1 times the CPython throughput (see the table above).
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
 
@@ -506,7 +510,7 @@ Automatic frame skip (`--frame-skip auto`, the default) suppresses VDP pixel ren
 
 ### Benchmark history
 
-Avg FPS (`--benchmark`) from v0.1.0 through v2.13.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1 and for v2.11.5 and later, the versions that the author measured on that machine.
+Avg FPS (`--benchmark`) from v0.1.0 through v2.14.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1 and for v2.11.5 and later, the versions that the author measured on that machine.
 
 ![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
 
@@ -887,6 +891,7 @@ Key fields:
 | `slots.primary.N.expanded` | Set `true` to expand into 4 secondary slots                                                                                                                                                                                                                                                         |
 | `builtin_devices`          | Devices wired directly (not slot-based): VDP, PSG, PPI, RTC, RAM mapper                                                                                                                                                                                                                             |
 | `overrides`                | Per-machine device settings. The loader reads only `keyboard_type` and `control_read` for `ppi8255`, `form` for `printer_port` and `mapper_io`, `read_back` for `psg_ay8910` and `rtc_rp5c01`, and `pin67_read` and `keyboard_layout` for `psg_ay8910`. It accepts and ignores other keys (e.g. `vram_kb: 128` for V9938) |
+| `audio`                    | Optional audio levels: `cartridge_gain_db`, the cartridge sound level against the PSG (-12 to +12 dB, default 0), and `lowpass_hz`, the cutoff of the output low-pass filter (1000 to 20000 Hz, default 20000). See [Audio output filter](#audio-output-filter) |
 | `sha1`                     | Documentation only: the expected SHA1 of the dump. The loader does not compare it with the file, whether it is `null` or a hash. The core checks the SHA1 that the emulator calculates from the bytes it read                                                                                       |
 
 To use a custom machine definition, add a new YAML file to `config/machines/` and pass its `id` to `--machine`. At load time, the emulator skips device entries with `implemented: false` in their device YAML and shows a warning.
@@ -897,7 +902,7 @@ You edit the YAML files. They keep the comments that record why each machine has
 
 ## Running tests
 
-The test suite has 5587 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 5802 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -938,7 +943,7 @@ py-msx-emulator/
 ├── .github/workflows/     # GitHub CI (see Continuous integration)
 ├── __main__.py            # CLI entry point (python .)
 ├── frontend/
-│   ├── audio_filter.py    # Analog-style output low-pass (BiquadLowPass)
+│   ├── audio_filter.py    # Analog-style output low-pass (OnePoleLowPass)
 │   ├── frame_timer.py     # Frame pacing (60 fps NTSC / 50 fps PAL) + FPS measurement
 │   ├── sdl2_frontend.py   # SDL2 window, audio queueing, event loop
 │   ├── sdl2_joystick.py   # Physical joystick manager (SDL2)
@@ -1011,7 +1016,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (5587 tests)
+├── tests/                 # Test suite (5802 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history

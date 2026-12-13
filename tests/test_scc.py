@@ -543,5 +543,5 @@ def test_volume_scales_by_one_sixteenth_before_scale() -> None:
     for i in range(32):
         scc.write(i, 0x80)  # -128
     samples = _samples_as_int16(scc.generate_samples(50))
-    assert samples == [((-128 * 15) >> 4) * 96] * 50
-    assert samples[0] == -11520
+    assert samples == [((-128 * 15) >> 4) * 48] * 50
+    assert samples[0] == -5760

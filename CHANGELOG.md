@@ -2,6 +2,34 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.14.0** (2026-12-13): V9938, TMS9918A, audio, RP5C01 and WD2793 fixes from runs on a real HB-10 and HB-F1XD, and save-state format 29.
+  - V9938 commands, from runs on a real HB-F1XD:
+    - In GRAPHIC 4-7, LINE and SRCH keep CE set for a measured time: a cost per dot, a cost per minor-axis step (LINE only) and a cost per command, for each kind of line. Before, both ended at once. Outside GRAPHIC 4-7 they still take no time.
+    - An LMMV or HMMM started in GRAPHIC 4 or 5 follows a later change of the screen mode, as HMMV does. After a switch out of GRAPHIC 4-7, the time left is the command's own cost in the new mode.
+    - An NY write (R#42, R#43) during a followed HMMV, LMMV or HMMM (one that follows a mode switch) changes the lines and the time left. While a followed HMMM runs, S#8/S#9 read the X of the source byte that it has reached.
+    - Outside GRAPHIC 4-7, LMMV writes the line byte once for each of its NX dots: an LMMV with XOR on a 0x55 byte gives 0x95, 0x55 and 0x95 for NX 1, 2 and 3. An LMMC started there writes in GRAPHIC 4 geometry while R#0 selects a bitmap mode.
+    - LMMC, HMMC and LMCM read DIX and DIY live, so a DIX write during a transfer turns the dot after the next one.
+    - With R#0 = 0x0C (M5 and M4 set, M3 clear), PSET, LMMV and HMMV write one byte per line in GRAPHIC 4 geometry, at the DX that the previous command left and with bit 0 of the Y where it ended.
+  - V9938 command fixes found in code review:
+    - A followed command that runs down past line 1023 continues at line 0. Before, a mode switch during such a command could grow VRAM past 128 KB and leave a save state that failed to load. The wrap is not checked on real hardware.
+    - A followed HMMV started in GRAPHIC 5 counts 4 dots a byte. Before, its time after a mode switch was half the correct time.
+  - V9938 display and registers, from runs on a real HB-F1XD:
+    - M4 or M5 with R#1 M1 or M2 set (other than TEXT 2 and R#0 = 0x0C) shows palette colour 15 over 256 dots with no sprites, and the border in the R#7 bits 3:0 colour. VDP commands then run as outside GRAPHIC 4-7.
+    - A port 0x9B write replaces the first byte that ports 0x99 and 0x9A share, and an R#16 write drops a half-written palette pair.
+    - The R#13 blink timer steps where vertical blanking starts, so an R#13 write in the VBlank interrupt gets its full ON time.
+  - TMS9918A, from runs on a real HB-10: in Graphic 2 with R#4 bits 1-0 not both set, sprites 8-31 also show copies in the lower thirds of the screen. The copies count for the four-sprites-per-line limit, 5S and C. The rule is fitted to the results, not derived from the chip.
+  - Audio, from measurements on a real HB-F1XD and HB-10:
+    - Every sound source is 6 dB lower, to leave headroom. FM at volume 0 is +3.49 dB (HB-F1XD) and +2.73 dB (HB-10) against PSG channel A at volume 15, within 0.1 dB of the measurements.
+    - The output filter is a first-order low-pass at 19300 Hz (HB-F1XD, C-BIOS MSX2) or 20000 Hz (HB-10, C-BIOS MSX1). Before, it was a second-order filter at 8 kHz.
+    - The machine YAML key `audio` sets the cartridge sound level against the PSG (`cartridge_gain_db`) and the output low-pass cutoff (`lowpass_hz`). The FS-A1F values come from public documentation and are not verified on real hardware.
+  - RP5C01, from runs on a real HB-F1XD: a switch between the 12-hour and 24-hour modes keeps the hour digits. 13 in 24-hour mode stays 13 in 12-hour mode.
+  - WD2793, from runs on a real HB-F1XD: with a drive that is not attached, the status after RESTORE shows NOT READY with no WRITE PROTECT.
+  - Performance: the Graphic 2 sprite copies use a table for each R#4 mask, and the mixer has a fast path for the PSG plus one cartridge source. Against v2.13.0, the Raspberry Pi 5 nightly benchmark is -0.1% to +0.5% with CPython and -1.3% to +0.5% with PyPy. The Apple MacBook Pro (M5 Pro) is -2.1% to +0.3% with CPython and -2.6% to -0.5% with PyPy.
+  - Golden: `msx1-homebrew-scroller`, `msx2-homebrew-card-game`, `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (mix levels). `msx2-disk-breakout` audio also changed with the LINE time.
+  - C ABI 1.11: adds `msx_core_audio_lowpass_hz`.
+  - MachineConfig format 10: adds `machine.cartridge_sound_gain` and `machine.audio_lowpass_hz`. Formats 1 to 9 still load.
+  - **Breaking:** the save-state format version is 29. It adds the DX and end Y of the last command, the minor-axis step count of LINE, and the NY writes of a command that follows a mode switch. The mode-switch state now covers HMMV, LMMV and HMMM. It removes the transfer directions latched at the start. Save states from v2.13.0 and earlier cannot be loaded.
+  - Docs: the README and the technical implementation guide describe these changes. The owned software list adds two titles. The README benchmark results are for v2.14.0.
 - **v2.13.0** (2026-12-09): V9938, TMS9918A, PSG, YM2413 and PPI fixes from runs on a real HB-10 and HB-F1XD, the S1985 switched I/O device, and save-state format 28.
   - V9938 commands, from runs on a real HB-F1XD:
     - A block command (HMMV, HMMM, YMMM, LMMV, LMMM) keeps CE set for a time made of a cost per byte or dot and a cost per line. Every measured run is now within 5.7% (before: up to about 50%).
