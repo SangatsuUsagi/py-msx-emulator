@@ -962,6 +962,7 @@ def _build(machine_config: MachineConfig) -> "Machine":
         layout_bit=(
             PORT_A_LAYOUT_BIT if spec.psg_keyboard_layout is PsgKeyboardLayout.JIS else 0
         ),
+        volume_table=spec.psg_volume_table,
         _input=input_state,
     )
     io = IOBus()

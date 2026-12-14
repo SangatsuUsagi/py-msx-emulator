@@ -2,6 +2,13 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **Unreleased**: per-machine PSG volume tables.
+  - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` and the C-BIOS machines keep the ayumi AY-3-8910 table.
+  - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
+  - Known difference: a real HB-F1XD makes three channels at volume 15 about 3.5 dB quieter each than one channel alone, with intermodulation at about -21 dB. The emulator adds the channels linearly, so PSG chords keep no such distortion.
+  - Golden: `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (PSG volume table).
+  - C ABI 1.12: no new declaration. It goes with MachineConfig format 11.
+  - MachineConfig format 11: adds `machine.psg_volume_table`. Formats 1 to 10 still load, with the ayumi table.
 - **v2.14.0** (2026-12-13): V9938, TMS9918A, audio, RP5C01 and WD2793 fixes from runs on a real HB-10 and HB-F1XD, and save-state format 29.
   - V9938 commands, from runs on a real HB-F1XD:
     - In GRAPHIC 4-7, LINE and SRCH keep CE set for a measured time: a cost per dot, a cost per minor-axis step (LINE only) and a cost per command, for each kind of line. Before, both ended at once. Outside GRAPHIC 4-7 they still take no time.

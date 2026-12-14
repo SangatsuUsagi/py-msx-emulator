@@ -655,12 +655,12 @@ Each field in this section matches an explicit `.get()` call in the loader. A ke
 | `implemented` | bool        | no (default `true`) | `false` skips the device during `builtin_devices` resolution, with a stderr warning and no hard failure, so a device definition can land before its emulation. Every device in `config/devices/` is currently `implemented: true` |
 | `io_ports`    | list of int | no                  | The first and last elements become the `(start, end)` I/O range of the device. If the key is absent, `build_machine` uses `_DEFAULT_IO_PORTS` (`msx/machine_loader.py`), or 0x98-0x9B for `vdp_v9938`                             |
 
-`_DeviceDef.raw` stores every other key (`name`, `chip`, `controls`, `vram_kb`, `segment_size_kb`, `keyboard_type`, ...). From it, the loader reads `io_ports` above, with `dev.raw.get(...)`, and six device options through `_device_option`. It also checks for the retired key `control_readback` (below). Generic code reads no other key. `_device_option` takes the machine's `overrides` value first and the device YAML value second:
+`_DeviceDef.raw` stores every other key (`name`, `chip`, `controls`, `vram_kb`, `segment_size_kb`, `keyboard_type`, ...). From it, the loader reads `io_ports` above, with `dev.raw.get(...)`, and seven device options through `_device_option`. It also checks for the retired key `control_readback` (below). Generic code reads no other key. `_device_option` takes the machine's `overrides` value first and the device YAML value second:
 
 - `keyboard_type` and `control_read` (`ppi8255` only)
 - `form` (`printer_port` and `mapper_io` only)
 - `read_back` (`psg_ay8910` and `rtc_rp5c01` only)
-- `pin67_read` and `keyboard_layout` (`psg_ay8910` only)
+- `pin67_read`, `keyboard_layout` and `volume_db` (`psg_ay8910` only)
 
 Nothing reads `vram_kb: 128` in `vdp_v9938.yaml`. The VRAM size of the V9938 is the hardcoded `_VRAM_SIZE = 131072` constant in `msx/vdp/v9938.py`. That key and its per-machine copy `overrides: {vram_kb: 128}` (below) document intent but have no effect on the running emulator.
 
@@ -801,6 +801,7 @@ The `ref` of each entry must resolve against the device registry (the output of 
 | `psg_ay8910`   | `read_back`     | `ym2149` or `ay8910`                                                             |
 | `psg_ay8910`   | `pin67_read`    | `plain` or `gated`                                                               |
 | `psg_ay8910`   | `keyboard_layout` | `jis` or `50on`: register 14 bit 6 reads 1 or 0                                |
+| `psg_ay8910`   | `volume_db`     | 15 numbers, the level of volumes 1 to 15 in dB to volume 15: each -80 to 0, none below the one before, the last 0. The loader makes the amplitude table `round(6144 * 10^(dB / 20))`, with volume 0 silent. Without it, the ayumi AY-3-8910 table |
 | `rtc_rp5c01`   | `read_back`     | `plain` or `s1985`                                                               |
 | `printer_port` | `form`          | `plain` or `s1985`                                                               |
 | `mapper_io`    | `form`          | `plain` or `s1985`                                                               |
@@ -1038,7 +1039,7 @@ The machine definition reaches the core in two layers:
 1. **Authored YAML** (`config/machines`, `config/devices`, `config/extensions`). It keeps its comments about the hardware, and only the host reads it (see [Machine and extension YAML schema](#machine-and-extension-yaml-schema)).
 2. **The MachineConfig document**, which `load_machine_config()` makes from the YAML and the command-line choices. It is RFC 8785 (JCS) canonical JSON: UTF-8, sorted keys, no whitespace, integers only. It holds the resolved machine, the cartridges per slot with their mapper (never `auto`), and the extension overlays. `msx/machine_config.py` encodes and parses it. `msx/machine_config.schema.json` (JSON Schema draft 2020-12) describes it. The tests read the schema, and the core never does.
 
-`format_version` is `10`. The encoder writes only 10. The parser also reads formats 1 to 9 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
+`format_version` is `11`. The encoder writes only 11. The parser also reads formats 1 to 10 (see the table below). A key that a later format adds has a default for older documents, and it raises the ABI minor version. The ABI is the binary interface between a native core and its host, declared in the C header (see [ABI version](#abi-version)). A core of the same major version keeps reading every older format.
 
 | Key                  | Added in format | Value in an older document                                              |
 | -------------------- | --------------- | ----------------------------------------------------------------------- |
@@ -1052,13 +1053,14 @@ The machine definition reaches the core in two layers:
 | `psg_keyboard_layout` | 9              | `jis`                                                                   |
 | `cartridge_sound_gain` | 10            | `256` (unity)                                                           |
 | `audio_lowpass_hz`   | 10              | `20000`                                                                 |
+| `psg_volume_table`   | 11              | the ayumi AY-3-8910 table                                               |
 
 `tests/vectors/canonical_json.json` lists inputs with their canonical form and its SHA-256, inputs the reader refuses, and base64 blobs, so another implementation of the core can check its own writer and reader.
 
 Every ROM in the document is a reference `{name, size, sha1, pages}`. `name` is a bare file name, used only as a label. `sha1` is the SHA1 of the bytes that the host read. The images travel in `MachineConfig.roms` by that SHA1. The parser is strict. It rejects:
 
 - an unknown or missing key, a wrong type or range, a float, and a duplicate key
-- a `format_version` other than 1 to 10
+- a `format_version` other than 1 to 11
 - a name outside a closed set (mapper, FDC controller, connection style and their pair, flat-extension device, sub-slot device, I/O device)
 - a device that needs a ROM and has none, and a `ram_mapper` without `size_kb`
 - a ROM image that is absent or whose size or SHA1 differs from its reference
@@ -1149,7 +1151,7 @@ The host takes the audio rate, the frame height and the media sizes, the cartrid
 
 #### ABI version
 
-The header is ABI version 1.11. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
+The header is ABI version 1.12. `MSX_CORE_ABI_VERSION_MAJOR` and `MSX_CORE_ABI_VERSION_MINOR` hold the two parts, and `msx_core_abi_version()` returns `(major << 16) | minor`. These rules change the version:
 
 - An added function or constant raises the minor version.
 - A changed or removed declaration or macro value raises the major version and resets the minor version to 0.
