@@ -63,7 +63,7 @@ The emulator rejects these configurations at startup:
 
 The bank register ignores bit 3, so block N mirrors block N+8. This reproduces a documented real-hardware modification (["connect the two 64 KB banks"](http://bifi.msxnet.org/msxnet/tech/soundcartridge.html)). With it, one cartridge works with both factory RAM-population variants. The MSX2 floppy titles that use this cartridge as a sound source expect one variant or the other.
 
-> **Note**: the author does not own a real SCC-I cartridge, or software that uses one. This implementation thus uses publicly available information, and the author has not verified it against real hardware.
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available information. Runs on the real cartridge found differences that are not fixed yet: it has RAM in blocks 0-7 only (blocks 8-15 read 0xFF and have no mirror), a reset keeps the waveforms, periods and volumes, and the deform register is not emulated.
 
 ## Sony HBI-J1
 

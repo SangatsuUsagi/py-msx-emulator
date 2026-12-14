@@ -145,7 +145,7 @@ The cartridge has 64 KB of physical bank-switched RAM, addressed as if it were 1
 
 A mode register selects the Compatible or Plus mode of the SCC chip on the cartridge. The cartridge also has per-window RAM-write control.
 
-> **Note**: the author does not own a real SCC-I (SCC+) cartridge or compatible software. This implementation uses publicly available technical documentation, and the author has not verified it against real hardware.
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available technical documentation. Runs on the real cartridge found differences that are not fixed yet: it has RAM in blocks 0-7 only (blocks 8-15 read 0xFF and have no mirror), a reset keeps the waveforms, periods and volumes, and the deform register is not emulated.
 
 | Item                | Detail                                                                                                                  |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
