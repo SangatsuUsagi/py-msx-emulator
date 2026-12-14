@@ -148,7 +148,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--extension", "--extension2", dest="extension2",
                         choices=[*VALID_EXTENSIONS, "none"], default=None,
                         help="Overlay a slot 2 extension device: 'fmpac' (MSX-MUSIC + 8 KB "
-                             "SRAM), 'scc_plus' (an SCC-I / SCC+ cartridge), 'hbi_j1' "
+                             "SRAM), 'scc_plus' (an SCC-I / SCC+ cartridge), 'scc_plus_lower' (an "
+                             "SCC-I with RAM in blocks 0-7 only, as the real cartridge), 'hbi_j1' "
                              "(Sony HBI-J1: Kanji-ROM + MSX-JE + Kanji driver/BASIC, expands "
                              "slot 2 into two sub-slots), 'memory_512k' (a 512 KB volatile "
                              "RAM-mapper memory-expansion cartridge; requires a machine with "

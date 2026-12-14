@@ -912,6 +912,19 @@ def test_an_scc_i_fragment_rom_block_is_ignored(
     assert build_machine(config).scc is not None
 
 
+def test_an_scc_i_cart_lower_overlay_round_trips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    overlay = ExtensionOverlay(device="scc_i_cart_lower")
+    spec = _spec("hb_f1xd")
+    config = load_machine_config(spec, **_overrides(spec), extension_overlay2=overlay).config
+    assert json.loads(config.document)["extensions"]["slot2"]["device"] == "scc_i_cart_lower"
+    parsed = parse_machine_config(config.document)
+    assert parsed.extension_overlay2 is not None
+    assert parsed.extension_overlay2.device == "scc_i_cart_lower"
+
+
 def test_a_device_without_a_rom_file_to_read_is_a_load_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

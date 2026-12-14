@@ -141,18 +141,18 @@ A 5-channel wavetable synthesizer. The emulator mixes its output into the audio 
 
 A bare sound cartridge with no game ROM. Enable it with `--extension1`/`--extension2 scc_plus`. See [`docs/README_extension.md`](docs/README_extension.md#scc-i-cartridge-scc) for activation and slot mechanics. The cartridge targets FDD (floppy-disk) MSX2 titles that use it only for its audio.
 
-The cartridge has 64 KB of physical bank-switched RAM, addressed as if it were 128 KB. The RAM is blank: the emulator never loads a ROM or data file into it. The bank register ignores bit 3, so block N mirrors block N+8. This reproduces a documented real-hardware modification (["connect the two 64 KB banks"](http://bifi.msxnet.org/msxnet/tech/soundcartridge.html)). With it, one physical SCC-I cartridge works with both factory RAM-population variants. Each of the two target titles of this project expects one of these variants.
+The cartridge has 64 KB of physical bank-switched RAM, addressed as if it were 128 KB. The RAM is blank: the emulator never loads a ROM or data file into it. The bank register ignores bit 3, so block N mirrors block N+8. This reproduces a documented real-hardware modification (["connect the two 64 KB banks"](http://bifi.msxnet.org/msxnet/tech/soundcartridge.html)). With it, one physical SCC-I cartridge works with both factory RAM-population variants. Each of the two target titles of this project expects one of these variants. `--extension1`/`--extension2 scc_plus_lower` selects the layout of the author's real cartridge instead: RAM in blocks 0-7 only, and blocks 8-15 read 0xFF and drop writes. Software that expects RAM in blocks 8-15 does not work with it.
 
 A mode register selects the Compatible or Plus mode of the SCC chip on the cartridge. The cartridge also has per-window RAM-write control.
 
-> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available technical documentation. Runs on the real cartridge found differences that are not fixed yet: it has RAM in blocks 0-7 only (blocks 8-15 read 0xFF and have no mirror), a reset keeps the waveforms, periods and volumes, and the deform register is not emulated.
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available technical documentation. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register is not emulated.
 
-| Item                | Detail                                                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Implementation      | `msx/mapper.py:SCCICart`                                                                                                |
-| Activation          | `--extension1`/`--extension2 scc_plus` (see [`docs/README_extension.md`](docs/README_extension.md#scc-i-cartridge-scc)) |
-| Memory map          | 4 × 8 KB bank-switched RAM windows at `0x4000-0xBFFF`, mode register at `0xBFFE`/`0xBFFF`                               |
-| SCC register window | `0x9800-0x9FFF` (Compatible mode) or `0xB800-0xBFFF` (Plus mode), as the mode register selects                          |
+| Item                | Detail                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Implementation      | `msx/mapper.py:SCCICart`                                                                                                                    |
+| Activation          | `--extension1`/`--extension2 scc_plus` or `scc_plus_lower` (see [`docs/README_extension.md`](docs/README_extension.md#scc-i-cartridge-scc)) |
+| Memory map          | 4 × 8 KB bank-switched RAM windows at `0x4000-0xBFFF`, mode register at `0xBFFE`/`0xBFFF`                                                   |
+| SCC register window | `0x9800-0x9FFF` (Compatible mode) or `0xB800-0xBFFF` (Plus mode), as the mode register selects                                              |
 
 ### FM-PAC: MSX-MUSIC cartridge (YM2413/OPLL)
 
@@ -276,7 +276,7 @@ Slot 1 and slot 2 each select their mapper independently (`--mapper`/`--mapper1`
 `KonamiSCC` in either slot builds a real Konami-SCC chip, because a real Konami-SCC cartridge can occupy either slot (for example, behind a Konami slot-converter cartridge). But slot 1 and slot 2 share the single `SCC` chip of the machine. The emulator raises `MachineLoadError` in these cases:
 
 - Both slots resolve to `KonamiSCC`.
-- One slot resolves to `KonamiSCC` and the other slot selects `--extensionN scc_plus`.
+- One slot resolves to `KonamiSCC` and the other slot selects `--extensionN scc_plus` or `scc_plus_lower`.
 
 ### Floppy disk drive (WD2793)
 

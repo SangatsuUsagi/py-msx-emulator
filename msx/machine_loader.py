@@ -56,6 +56,8 @@ from msx.machine_spec import (
     RtcReadBack,
 )
 from msx.mapper import (
+    SCCI_LAYOUT_LOWER,
+    SCCI_LAYOUT_MIRROR,
     Ascii8Mapper,
     Ascii8Sram2Mapper,
     Ascii8Sram8Mapper,
@@ -570,7 +572,7 @@ def _wire_flat_overlay(
             sram=fmpac_sram,
         )
         return _FlatOverlayWiring(mapper_instance=fmpac_device, scc=scc, fmpac_device=fmpac_device)
-    if extension_overlay.device == "scc_i_cart":
+    if extension_overlay.device in ("scc_i_cart", "scc_i_cart_lower"):
         # is_052539=True: the SCC-I cartridge carries a genuine
         # Konami-052539 chip, not a 051649 (see SCC.is_052539's
         # docstring). This chip becomes machine.scc -- rejected below when
@@ -590,7 +592,11 @@ def _wire_flat_overlay(
                 "Machine has a single scc field"
             )
         scc = SCC(is_052539=True)
-        return _FlatOverlayWiring(mapper_instance=SCCICart(scc=scc), scc=scc, fmpac_device=None)
+        layout = SCCI_LAYOUT_MIRROR
+        if extension_overlay.device == "scc_i_cart_lower":
+            layout = SCCI_LAYOUT_LOWER
+        cart = SCCICart(scc=scc, ram_layout=layout)
+        return _FlatOverlayWiring(mapper_instance=cart, scc=scc, fmpac_device=None)
     raise MachineLoadError(
         f"{spec.machine_id}: internal error -- extension overlay device "
         f"{extension_overlay.device!r} passed load-time validation "

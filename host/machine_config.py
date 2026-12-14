@@ -1198,8 +1198,8 @@ def load_extension_overlay(
     """Load and validate an extension overlay fragment.
 
     Args:
-        extension_id: The --extension value ("fmpac", "scc_plus", "hbi_j1",
-            or "memory_512k"), also the YAML filename stem.
+        extension_id: The --extension value (one of VALID_EXTENSIONS, for
+            example "fmpac" or "scc_plus"), also the YAML filename stem.
         config_dir: Path to the config/ directory.
         project_root: Project root used to resolve rom_base and the SRAM save
             path relative paths.

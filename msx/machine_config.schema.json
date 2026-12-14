@@ -206,7 +206,8 @@
         "device": {
           "enum": [
             "fmpac",
-            "scc_i_cart"
+            "scc_i_cart",
+            "scc_i_cart_lower"
           ]
         },
         "rom": {

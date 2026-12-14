@@ -2,10 +2,12 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
-- **Unreleased**: per-machine PSG volume tables, and the SCC level from a real SCC-I.
+- **Unreleased**: per-machine PSG volume tables, and the SCC level, reset and RAM layout from a real SCC-I.
   - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` uses the HB-F1XD levels, because it has the same S1985 MSX-ENGINE (not verified on a real FS-A1F). The C-BIOS machines keep the ayumi AY-3-8910 table.
   - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
   - SCC, from measurements on a real HB-F1XD with an SCC-I: an SCC channel at volume 15 is 6.40 dB under a PSG channel at volume 15. Before, it was 5.42 dB over, 11.8 dB too loud. The channel scale is 197/16 (before 48), and the emulator gives -6.39 dB. The same scale serves every SCC, also the SCC of an SCC MegaROM, which is not measured.
+  - SCC reset, from runs on a real HB-F1XD with an SCC-I: a reset clears the channel enable and keeps the waveforms, periods and volumes. Before, a reset cleared all of them. At power-on every waveform byte is now 0xFF (before 0x00). This applies to every SCC; the SCC of an SCC MegaROM is not measured.
+  - SCC-I: the new extension `scc_plus_lower` has the RAM layout of the measured cartridge: RAM in blocks 0-7 only, and blocks 8-15 read 0xFF and drop writes. `scc_plus` keeps the mirrored layout (block N+8 is block N), which works with software for either factory variant.
   - Known difference: a real HB-F1XD makes three channels at volume 15 about 3.5 dB quieter each than one channel alone, with intermodulation at about -21 dB. The emulator adds the channels linearly, so PSG chords keep no such distortion.
   - Golden: `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (PSG volume table).
   - C ABI 1.12: no new declaration. It goes with MachineConfig format 11.

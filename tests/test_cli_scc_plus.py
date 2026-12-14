@@ -14,7 +14,7 @@ import pytest
 
 from host.machine_config import build_machine_from_spec
 from msx.machine_spec import ExtensionOverlay, MachineLoadError, MachineSpec, RomEntry
-from msx.mapper import SCCICart
+from msx.mapper import SCCI_LAYOUT_LOWER, SCCI_LAYOUT_MIRROR, SCCICart
 
 _MAIN_PATH = Path(__file__).parent.parent / "__main__.py"
 
@@ -168,6 +168,41 @@ def test_build_machine_installs_scci_cart_in_slot2(tmp_path: Path) -> None:
     assert not isinstance(machine.memory.mapper1, SCCICart)
     assert machine.scc is not None
     assert machine.scc is machine.memory.mapper2.scc
+
+
+def test_scc_plus_overlay_keeps_the_mirror_layout(tmp_path: Path) -> None:
+    machine = build_machine_from_spec(_msx1_spec(tmp_path), extension_overlay2=_scc_plus_overlay())
+    cart = machine.memory.mapper2
+    assert isinstance(cart, SCCICart)
+    assert cart.ram_layout == SCCI_LAYOUT_MIRROR
+
+
+@pytest.mark.parametrize("slot", [1, 2])
+def test_scc_i_cart_lower_overlay_installs_a_lower_layout_cart(tmp_path: Path, slot: int) -> None:
+    overlay = ExtensionOverlay(device="scc_i_cart_lower")
+    if slot == 1:
+        machine = build_machine_from_spec(_msx1_spec(tmp_path), extension_overlay1=overlay)
+        cart = machine.memory.mapper1
+    else:
+        machine = build_machine_from_spec(_msx1_spec(tmp_path), extension_overlay2=overlay)
+        cart = machine.memory.mapper2
+    assert isinstance(cart, SCCICart)
+    assert cart.ram_layout == SCCI_LAYOUT_LOWER
+    assert machine.scc is cart.scc
+
+
+def test_build_machine_rejects_scc_plus_lower_when_slot1_is_konamiscc(tmp_path: Path) -> None:
+    with pytest.raises(MachineLoadError, match="scc"):
+        build_machine_from_spec(
+            _msx1_spec(tmp_path), cartridge1=bytes(65536), mapper1="KonamiSCC",
+            extension_overlay2=ExtensionOverlay(device="scc_i_cart_lower"),
+        )
+
+
+def test_extension_scc_plus_lower_from_the_cli() -> None:
+    code, out, _err = _run_main(["--extension1", "scc_plus_lower", "--count-frame", "1"])
+    assert code == 0
+    assert "scc_i_cart_lower" in out
 
 
 def test_build_machine_rejects_scc_plus_when_slot1_is_konamiscc(tmp_path: Path) -> None:
