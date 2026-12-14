@@ -2,7 +2,7 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
-- **Unreleased**: per-machine PSG volume tables, the SCC level, reset and RAM layout from a real SCC-I, the RP5C01 divider during a timer stop, the HB-F1XD disk drive spin-up, V9938 command fixes and register writes during a block command, and save-state format 30.
+- **Unreleased**: per-machine PSG volume tables, the SCC level, reset and RAM layout from a real SCC-I, the RP5C01 divider during a timer stop, the HB-F1XD disk drive spin-up, V9938 command fixes and register writes during a block command or LINE, and save-state format 30.
   - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` uses the HB-F1XD levels, because it has the same S1985 MSX-ENGINE (not verified on a real FS-A1F). The C-BIOS machines keep the ayumi AY-3-8910 table.
   - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
   - SCC, from measurements on a real HB-F1XD with an SCC-I: an SCC channel at volume 15 is 6.40 dB under a PSG channel at volume 15. Before, it was 5.42 dB over, 11.8 dB too loud. The channel scale is 197/16 (before 48), and the emulator gives -6.39 dB. The same scale serves every SCC, also the SCC of an SCC MegaROM, which is not measured.
@@ -18,6 +18,7 @@
     - In GRAPHIC 4-7, a source in the expansion RAM (ARG MXS), which these machines do not have, reads every byte as 0xD9. POINT, SRCH, LMCM and LMMM take their dot from that byte, and HMMM and YMMM copy it. YMMM now follows MXS. Before, an MXS read gave all ones and YMMM ignored MXS. The real machine reads mostly 0xD9, with some other values at no fixed place.
     - A write to R#32-R#43 while an HMMV, LMMV, HMMM, LMMM or YMMM started in GRAPHIC 4-7 runs changes the rest of the command. NY sets the lines left, from the line in progress. DY and SY move the rest of the line in progress and the later lines. DX, SX and NX apply from the next line. VRAM, the time left and the end registers follow. Before, only an NY write to an HMMV, LMMV or HMMM started in GRAPHIC 4 or 5 had an effect, and other writes changed only the registers. SX and SY writes follow openMSX and are not measured.
     - While an LMMM runs, S#8/S#9 read the source X that it has reached, as for an HMMM, and also in GRAPHIC 6 and 7. During an LMCM they read the X of the next dot to fetch, and a STOP keeps it. Before, they read SX.
+    - An NX or NY write (R#40-R#43) while a LINE started in GRAPHIC 4-7 runs applies from the next dot: the rest of the line takes the new slope, and a new NX moves its end. VRAM, DY and the time left follow. Before, such a write changed only the register.
   - Known difference: a real HB-F1XD makes three channels at volume 15 about 3.5 dB quieter each than one channel alone, with intermodulation at about -21 dB. The emulator adds the channels linearly, so PSG chords keep no such distortion.
   - Golden: `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (PSG volume table).
   - Golden: `msx2-disk-breakout` audio and video changed (disk drive spin-up READY model).

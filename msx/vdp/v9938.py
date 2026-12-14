@@ -488,6 +488,41 @@ def _merge_reg10(live: int, index: int, value: int) -> int:
         return (live & 0xFF) | ((value & 0x03) << 8)
     return (live & 0x300) | value
 
+# A LINE dispatched in GRAPHIC 4-7 is followed too (_LineFollow): an NX or
+# NY write while CE is 1 redraws it from the dot reached (_line_steer).
+# PORT-NOTE: a LINE stops after _LINE_MAX_DOTS dots. Without a write it
+#   draws at most NX + 1 = 1024; after an NX write below the steps done, a
+#   LINE along Y can run on until X leaves the line (openMSX: no bound; not
+#   measured), so the cap keeps the walk and the saved counts bounded.
+_LINE_MAX_DOTS: int = 1024
+_R_LINE_NX_LO: int = 32 + _REG_NX  # R#40, the first register a LINE takes
+_R_LINE_NY_LO: int = 32 + _REG_NY  # R#42
+
+
+@dataclass
+class _LineFollow:
+    """A LINE that takes NX and NY writes while it runs: its start (the
+    registers at dispatch, the colour masked to the dot) and the writes
+    taken, each at the dot index from which it applies (w_dot rising, w_reg
+    R#40-R#43). The path is always walked again from the start
+    (V9938._line_walk), so no per-dot state is kept.
+    PORT-NOTE: the write lists grow on R#40-R#43 writes (at most one per
+      dot in practice); a native core needs growable arrays."""
+
+    dx: int = 0
+    dy: int = 0
+    nx: int = 0
+    ny: int = 0
+    colour: int = 0
+    log: int = 0
+    arg: int = 0
+    sw: int = 256  # dots per line: the X edge test (x & sw)
+    planar: bool = False
+    w_dot: list[int] = field(default_factory=list)
+    w_reg: list[int] = field(default_factory=list)
+    w_value: list[int] = field(default_factory=list)
+
+
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
 # tracked so a mid-frame display-adjust change (per-region dot scroll, e.g. a
@@ -559,6 +594,29 @@ class V9938FollowState(TypedDict):
     seg_low: list[int]
 
 
+class V9938LineFollowState(TypedDict):
+    """Save-state schema of a followed LINE (V9938._line_follow): the
+    _LineFollow fields and the copied VRAM pages (`pages`, rising, and
+    `copy`, 256 bytes each). `active` False with the other fields at their
+    defaults when no LINE is followed."""
+
+    active: bool
+    dx: int
+    dy: int
+    nx: int
+    ny: int
+    colour: int
+    log: int
+    arg: int
+    sw: int
+    planar: bool
+    w_dot: list[int]
+    w_reg: list[int]
+    w_value: list[int]
+    pages: list[int]
+    copy: bytearray
+
+
 class V9938CmdEngineState(TypedDict):
     """The command engine's progress beyond the command registers (R#32-R#46),
     S#2 and the timed-command countdown; part of V9938State."""
@@ -581,6 +639,7 @@ class V9938CmdEngineState(TypedDict):
     bpp: int
     tr_delay: int
     follow: V9938FollowState
+    line: V9938LineFollowState
     line_units: int
     cost_set: int
     minor_steps: int
@@ -630,6 +689,7 @@ _I32_MAX: int = (1 << 31) - 1
 _STATE_KEYS: frozenset[str] = frozenset(V9938State.__annotations__)
 _CMD_ENGINE_KEYS: frozenset[str] = frozenset(V9938CmdEngineState.__annotations__)
 _FOLLOW_KEYS: frozenset[str] = frozenset(V9938FollowState.__annotations__)
+_LINE_FOLLOW_KEYS: frozenset[str] = frozenset(V9938LineFollowState.__annotations__)
 
 
 def _state_int(state: dict[str, object], label: str, key: str, lo: int, hi: int) -> int:
@@ -819,6 +879,65 @@ def _check_follow_segments(follow: V9938FollowState, label: str) -> None:
             raise SchemaError(f"{label}.seg_rule[{k}]: this command does not follow mode switches")
 
 
+def _parse_line_follow(obj: object, label: str) -> V9938LineFollowState:
+    """Validate the followed-LINE state (`cmd_engine.line`) field by field."""
+    line = check_object(obj, label, _LINE_FOLLOW_KEYS)
+    return {
+        "active": _state_bool(line, label, "active"),
+        "dx": _state_int(line, label, "dx", 0, 0x1FF),
+        "dy": _state_int(line, label, "dy", 0, 0x3FF),
+        "nx": _state_int(line, label, "nx", 0, 0x3FF),
+        "ny": _state_int(line, label, "ny", 0, 0x3FF),
+        "colour": _state_int(line, label, "colour", 0, 0xFF),
+        "log": _state_int(line, label, "log", 0, 0x0F),
+        "arg": _state_int(line, label, "arg", 0, 0xFF),
+        "sw": _state_int(line, label, "sw", 256, 512),
+        "planar": _state_bool(line, label, "planar"),
+        "w_dot": _state_var_int_list(line, label, "w_dot", 0, _LINE_MAX_DOTS),
+        "w_reg": _state_var_int_list(line, label, "w_reg", _R_LINE_NX_LO, _R_NY_HI),
+        "w_value": _state_var_int_list(line, label, "w_value", 0, 0xFF),
+        "pages": _state_var_int_list(line, label, "pages", 0, _FOLLOW_PAGES - 1),
+        "copy": check_bytes(line["copy"], f"{label}.copy", max_length=_VRAM_SIZE),
+    }
+
+
+_LINE_FOLLOW_DEFAULTS: V9938LineFollowState = {
+    "active": False, "dx": 0, "dy": 0, "nx": 0, "ny": 0, "colour": 0,
+    "log": 0, "arg": 0, "sw": 256, "planar": False, "w_dot": [], "w_reg": [],
+    "w_value": [], "pages": [], "copy": bytearray(),
+}
+
+
+def _check_line_follow(engine: V9938CmdEngineState, label: str) -> None:
+    """Reject a followed-LINE state that _draw_line and _line_steer cannot
+    make: one that is off but not at its defaults, one with no running
+    GRAPHIC 4-7 LINE, a line width other than 256 or 512 dots, write lists
+    of different lengths or with falling dots, or pages that do not rise or
+    do not match the copy."""
+    line = engine["line"]
+    if not line["active"]:
+        if line != _LINE_FOLLOW_DEFAULTS:
+            raise SchemaError(f"{label}: an inactive LINE follow must hold the defaults")
+        return
+    if (not engine["active"] or engine["code"] != _CMD_LINE or engine["non_bitmap"]
+            or engine["cost_set"] != _COST_SET_BITMAP):
+        raise SchemaError(f"{label}.active: no GRAPHIC 4-7 LINE is running")
+    if line["sw"] not in (256, 512):
+        raise SchemaError(f"{label}.sw must be 256 or 512")
+    dots = line["w_dot"]
+    if len(line["w_reg"]) != len(dots) or len(line["w_value"]) != len(dots):
+        raise SchemaError(f"{label}.w_*: the write lists need one entry per write")
+    for k in range(1, len(dots)):
+        if dots[k] < dots[k - 1]:
+            raise SchemaError(f"{label}.w_dot[{k}] must not fall")
+    pages = line["pages"]
+    for k in range(1, len(pages)):
+        if pages[k] <= pages[k - 1]:
+            raise SchemaError(f"{label}.pages[{k}] must rise")
+    if len(line["copy"]) != len(pages) << 8:
+        raise SchemaError(f"{label}.copy must hold 256 bytes per page")
+
+
 def _check_line_total(engine: V9938CmdEngineState, remaining: int, label: str) -> None:
     """Reject a timed command with time left whose line total (units x U +
     L) is not positive on some line kind: begin_scanline divides by it."""
@@ -863,6 +982,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
         "bpp": _state_int(engine, engine_label, "bpp", 1, 8),
         "tr_delay": _state_int(engine, engine_label, "tr_delay", _I32_MIN, _I32_MAX),
         "follow": _parse_follow(engine["follow"], f"{engine_label}.follow"),
+        "line": _parse_line_follow(engine["line"], f"{engine_label}.line"),
         # A LINE draws up to NX + 1 = 1024 dots along Y.
         "line_units": _state_int(engine, engine_label, "line_units", 0, 1024),
         "cost_set": _state_int(engine, engine_label, "cost_set", 0, 2),
@@ -872,6 +992,7 @@ def parse_v9938_state(obj: object, label: str = "vdp.v9938") -> V9938State:
     }
     cmd_remaining = _state_int(state, label, "cmd_remaining", _I32_MIN, _I32_MAX)
     _check_follow(cmd_engine, f"{engine_label}.follow")
+    _check_line_follow(cmd_engine, f"{engine_label}.line")
     _check_line_total(cmd_engine, cmd_remaining, engine_label)
     return {
         "palette": _state_int_list(state, label, "palette", 16, 0, 0x1FF),
@@ -1028,6 +1149,11 @@ class V9938:
         default_factory=lambda: bytearray(_FOLLOW_PAGES), init=False, repr=False
     )
     _follow_pages: list[int] = field(default_factory=list, init=False, repr=False)
+    # The followed LINE (_LineFollow), when _line_follow_active. It shares
+    # the undo copy (_follow_copy, _follow_saved, _follow_pages) with the
+    # block commands: only one command runs at a time.
+    _line_follow_active: bool = field(default=False, init=False, repr=False)
+    _line_follow: _LineFollow = field(default_factory=_LineFollow, init=False, repr=False)
     _follow_seg_start: list[int] = field(default_factory=list, init=False, repr=False)
     _follow_seg_rule: list[int] = field(default_factory=list, init=False, repr=False)
     _follow_seg_low: list[int] = field(default_factory=list, init=False, repr=False)
@@ -1262,6 +1388,7 @@ class V9938:
             "bpl": self._cmd_bpl, "ppb": self._cmd_ppb, "bpp": self._cmd_bpp,
             "tr_delay": self._tr_delay,
             "follow": self._snapshot_follow(),
+            "line": self._snapshot_line_follow(),
             "line_units": self._cmd_line_units, "cost_set": self._cmd_cost_set,
             "minor_steps": self._cmd_minor_steps,
             "prev_dx": self._prev_dx, "prev_dy": self._prev_dy,
@@ -1329,6 +1456,7 @@ class V9938:
         self._cmd_bpp = engine["bpp"]
         self._tr_delay = engine["tr_delay"]
         self._restore_follow(engine["follow"])
+        self._restore_line_follow(engine["line"])
         self._cmd_line_units = engine["line_units"]
         self._cmd_cost_set = engine["cost_set"]
         self._cmd_minor_steps = engine["minor_steps"]
@@ -1431,6 +1559,7 @@ class V9938:
         self._cmd_active = False
         self._cmd_code = 0
         self._drop_follow()
+        self._drop_line_follow()
         self._cmd_line_units = 0
         self._cmd_cost_set = _COST_SET_BITMAP
         self._cmd_minor_steps = 0
@@ -1629,6 +1758,10 @@ class V9938:
             return
         if index <= _R_NY_HI and self._follow_active and self._cmd_active:
             self._follow_steer(index, value)
+            return
+        if (_R_LINE_NX_LO <= index <= _R_NY_HI and self._line_follow_active
+                and self._cmd_active):
+            self._line_steer(index, value)
             return
         self.cmd_regs[index - 32] = value
         if index == 44:
@@ -2136,6 +2269,7 @@ class V9938:
         lmcm_x = self._cmd_sx if self._cmd_active and self._cmd_code == _CMD_LMCM else -1
         self._cmd_code = cmd
         self._drop_follow()
+        self._drop_line_follow()
 
         self._cmd_bpl, self._cmd_ppb, self._cmd_bpp = self._cmd_geometry()
         self._cmd_non_bitmap = not _is_command_mode(self.regs[0], self.regs[1])
@@ -2618,10 +2752,12 @@ class V9938:
 
     def _snapshot_follow(self) -> V9938FollowState:
         follow = self._follow
-        pages = sorted(self._follow_pages)
+        pages: list[int] = []
         copy = bytearray()
-        for page in pages:
-            copy += self._follow_copy[page << 8:(page + 1) << 8]
+        if self._follow_active:  # else the pages are a followed LINE's
+            pages = sorted(self._follow_pages)
+            for page in pages:
+                copy += self._follow_copy[page << 8:(page + 1) << 8]
         return {
             "active": self._follow_active, "cmd": follow.cmd,
             "ppb": follow.ppb, "bpl": follow.bpl, "planar": follow.planar,
@@ -3439,74 +3575,237 @@ class V9938:
             self._status2 |= _S2_TR
 
     def _draw_line(self, ops: _CmdOperands, non_bitmap: bool) -> int:
-        """Bresenham line from (dx, dy), following openMSX executeLine.
-
-        NX is always the major (long) side and NY the minor; MAJ (ARG bit 0)
-        only chooses which screen axis the major side runs along. The line
-        covers NX + 1 dots and terminates early when X crosses the line width
-        or an upward DIY walks Y above the top border. Returns the Y of the
-        last step, which the caller writes back to DY. With non_bitmap
-        (outside GRAPHIC 4-7) each step writes _non_bitmap_dot_write at its Y.
-        The dots drawn and the minor-axis steps go to _cmd_line_units and
+        """Draw a LINE from (DX, DY) along the path of _line_walk and return
+        the Y of its last step, which the caller writes back to DY. With
+        non_bitmap (outside GRAPHIC 4-7) each step writes
+        _non_bitmap_dot_write at its Y. In GRAPHIC 4-7 the LINE is followed
+        (_LineFollow): the VRAM pages of its dots are copied before it
+        writes them, so an NX or NY write can redraw it (_line_steer). The
+        dots drawn and the minor-axis steps go to _cmd_line_units and
         _cmd_minor_steps (the CE time in GRAPHIC 4-7).
         """
-        dx = ops.dx
-        dy = ops.dy
-        nx = ops.nx
-        ny = ops.ny & 0x3FF
-        colour = ops.clr & ops.px_mask
-        log = ops.log
-        arg = ops.arg
-        xs = ops.xs
-        ys = ops.ys
-        sw = ops.sw
-        maj_y = bool(arg & _ARG_MAJ)
-        dst_ext = bool(arg & _ARG_MXD)
+        line = _LineFollow(
+            dx=ops.dx, dy=ops.dy, nx=ops.nx & 0x3FF, ny=ops.ny & 0x3FF,
+            colour=ops.clr & ops.px_mask, log=ops.log, arg=ops.arg, sw=ops.sw,
+            planar=is_planar(self.regs[0]))
+        path_x, path_y, minors, end_y = self._line_walk(line)
+        self._cmd_line_units = len(path_x)
+        self._cmd_minor_steps = sum(minors)
+        if non_bitmap:
+            if not ops.dst_ext:
+                for y in path_y:
+                    self._non_bitmap_dot_write(y, line.colour, line.log)
+            return end_y
+        self._line_follow = line
+        self._line_follow_active = True
+        if not ops.dst_ext:
+            saved = self._follow_saved
+            for i in range(len(path_x)):
+                addr = self._line_dot_addr(path_x[i], path_y[i])
+                if not saved[addr >> 8]:
+                    self._follow_save_pages(addr >> 8, addr >> 8)
+                self._line_put(addr, path_x[i])
+        return end_y
+
+    def _line_walk(self, line: _LineFollow) -> tuple[list[int], list[int], list[int], int]:
+        """The path of a LINE: the X and Y of each dot, 1 for each dot whose
+        step moved the minor axis (else 0), and the Y of the last step.
+        Rule as openMSX executeLine: NX is the major side and NY the minor
+        one, MAJ (ARG bit 0) picks the screen axis of the major side, the
+        10-bit error term starts at (NX - 1) / 2, and the line ends when its
+        step count equals NX, when X crosses the line width (an AND with the
+        width, after the first dot) or when an upward DIY passes the top. A
+        write in w_dot/w_reg/w_value changes NX or NY from its dot on
+        (real HB-F1XD CMDREG3L).
+        PORT-NOTE: x and y are signed (DIX/DIY -1 steps below 0 before the
+          edge and top tests); compute them in a signed type."""
+        nx = line.nx
+        ny = line.ny
         err = (nx - 1) // 2 if nx else 0  # openMSX ASX
-        x = dx
-        y = dy
+        x = line.dx
+        y = line.dy
+        xs = -1 if line.arg & _ARG_DIX else 1
+        ys = -1 if line.arg & _ARG_DIY else 1
+        sw = line.sw
+        maj_y = bool(line.arg & _ARG_MAJ)
         steps = 0  # openMSX ANX
-        dots = 0
-        minor = 0
-        while True:
-            dots += 1
-            if not dst_ext:
-                if non_bitmap:
-                    self._non_bitmap_dot_write(y, colour, log)
+        writes = len(line.w_dot)
+        w = 0
+        path_x: list[int] = []
+        path_y: list[int] = []
+        minors: list[int] = []
+        while len(path_x) < _LINE_MAX_DOTS:
+            dot = len(path_x)
+            while w < writes and line.w_dot[w] <= dot:
+                reg = line.w_reg[w]
+                if reg >= _R_LINE_NY_LO:
+                    ny = _merge_reg10(ny, reg, line.w_value[w])
                 else:
-                    self._vram_pixel_write(x, y, colour, log)
+                    nx = _merge_reg10(nx, reg, line.w_value[w])
+                w += 1
+            path_x.append(x)
+            path_y.append(y)
+            minor = 0
+            done = False
             if not maj_y:
-                # X is the major axis: the end test happens before Y advances,
-                # and the X-edge test uses an AND against the line width.
+                # X is the major axis: the end test happens before Y advances.
                 x += xs
                 done = steps == nx or bool(x & sw)
                 steps += 1
-                if done:
-                    break
-                if err < ny:
-                    err += nx
-                    y += ys
-                    minor += 1
-                    if ys < 0 and y < 0:  # above the top border: stop
-                        break
-                err = (err - ny) & 0x3FF
+                if not done:
+                    if err < ny:
+                        err += nx
+                        y += ys
+                        minor = 1
+                        done = ys < 0 and y < 0  # above the top border: stop
+                    if not done:
+                        err = (err - ny) & 0x3FF
             else:
                 # Y is the major axis: Y advances before the end test.
                 y += ys
                 if ys < 0 and y < 0:
-                    break
-                if err < ny:
-                    err += nx
-                    x += xs
-                    minor += 1
-                err = (err - ny) & 0x3FF
-                done = steps == nx or bool(x & sw)
-                steps += 1
-                if done:
-                    break
-        self._cmd_line_units = dots
-        self._cmd_minor_steps = minor
-        return y
+                    done = True
+                else:
+                    if err < ny:
+                        err += nx
+                        x += xs
+                        minor = 1
+                    err = (err - ny) & 0x3FF
+                    done = steps == nx or bool(x & sw)
+                    steps += 1
+            minors.append(minor)
+            if done:
+                break
+        return path_x, path_y, minors, y
+
+    def _line_dot_addr(self, x: int, y: int) -> int:
+        """The VRAM address of the dot (x, y) of the followed LINE, in the
+        geometry of its dispatch (_vram_byte_addr)."""
+        addr = (y * self._cmd_bpl + (x // self._cmd_ppb) % self._cmd_bpl) & 0x1FFFF
+        if self._line_follow.planar:
+            return (addr >> 1) | ((addr & 1) << 16)  # planar_addr
+        return addr
+
+    def _line_put(self, addr: int, x: int) -> None:
+        """Write the followed LINE's colour as the dot of X `x` into the
+        byte at `addr`, through its LOG."""
+        ppb = self._cmd_ppb
+        bpp = self._cmd_bpp
+        shift = (ppb - 1 - x % ppb) * bpp
+        line = self._line_follow
+        self._log_dot_write(addr, shift, (1 << bpp) - 1, line.colour, line.log)
+
+    def _line_dots_done(self, minors: list[int]) -> int:
+        """The dots of the followed LINE done, from its time left: the
+        command's base time first, then each dot's time, with the minor-step
+        time for a dot whose step moved the minor axis (_LINE_COST16)."""
+        unit16, minor16, base16 = _LINE_COST16[self._line_kind]
+        used16 = self._dot_cmd_total(self._line_kind) - self._cmd_remaining * 16
+        elapsed = base16
+        done = 0
+        for minor in minors:
+            elapsed += unit16 + minor * minor16
+            if elapsed > used16:
+                break
+            done += 1
+        return done
+
+    def _line_steer(self, index: int, value: int) -> None:
+        """Take an R#40-R#43 write while the followed LINE runs (real
+        HB-F1XD CMDREG3L): the register holds the value written, and the
+        dots after the dots done use the new NX or NY. The dots after them
+        get their copied bytes back, the LINE is walked again from the start
+        with the writes taken, and the new dots are drawn; DY and the CE
+        time follow."""
+        self.cmd_regs[index - 32] = value
+        line = self._line_follow
+        old_x, old_y, old_minors, _ = self._line_walk(line)
+        done = self._line_dots_done(old_minors)
+        if line.w_dot:  # a rescale can round the dots done down by one
+            done = max(done, line.w_dot[len(line.w_dot) - 1])
+        if done >= len(old_x):
+            return  # all dots done: the LINE only waits for CE to clear
+        old_total = self._dot_cmd_total(self._line_kind)
+        line.w_dot.append(done)
+        line.w_reg.append(index)
+        line.w_value.append(value)
+        new_x, new_y, new_minors, end_y = self._line_walk(line)
+        if not line.arg & _ARG_MXD:
+            self._line_redraw(old_x, old_y, new_x, new_y, done)
+        self._set_cmd_reg10(_REG_DY, end_y)
+        self._cmd_line_units = len(new_x)
+        self._cmd_minor_steps = sum(new_minors)
+        delta = self._dot_cmd_total(self._line_kind) - old_total
+        # Rounded up when time is added (CE must still clear).
+        if delta >= 0:
+            remaining = self._cmd_remaining + (delta + 15) // 16
+        else:
+            remaining = self._cmd_remaining - (-delta) // 16
+        self._cmd_remaining = max(1, remaining)
+
+    def _line_redraw(self, old_x: list[int], old_y: list[int], new_x: list[int],
+                     new_y: list[int], done: int) -> None:
+        """Give the bytes of the old dots from `done` on their copied values
+        back, write the dots before `done` that share those bytes again (in
+        order, for LOG), and draw the new dots from `done` on, copying their
+        pages first. CPU writes elsewhere stay."""
+        restored: set[int] = set()
+        for i in range(done, len(old_x)):
+            restored.add(self._line_dot_addr(old_x[i], old_y[i]))
+        copy = self._follow_copy
+        for addr in restored:
+            self.vram[addr] = copy[addr]
+        for i in range(done):
+            addr = self._line_dot_addr(new_x[i], new_y[i])
+            if addr in restored:
+                self._line_put(addr, new_x[i])
+        saved = self._follow_saved
+        for i in range(done, len(new_x)):
+            addr = self._line_dot_addr(new_x[i], new_y[i])
+            if not saved[addr >> 8]:
+                self._follow_save_pages(addr >> 8, addr >> 8)
+            self._line_put(addr, new_x[i])
+
+    def _drop_line_follow(self) -> None:
+        if not self._line_follow_active:
+            return
+        self._line_follow_active = False
+        self._line_follow = _LineFollow()
+        self._follow_clear_pages()
+
+    def _snapshot_line_follow(self) -> V9938LineFollowState:
+        line = self._line_follow
+        pages: list[int] = []
+        copy = bytearray()
+        if self._line_follow_active:
+            pages = sorted(self._follow_pages)
+            for page in pages:
+                copy += self._follow_copy[page << 8:(page + 1) << 8]
+        return {
+            "active": self._line_follow_active, "dx": line.dx, "dy": line.dy,
+            "nx": line.nx, "ny": line.ny, "colour": line.colour, "log": line.log,
+            "arg": line.arg, "sw": line.sw, "planar": line.planar,
+            "w_dot": list(line.w_dot), "w_reg": list(line.w_reg),
+            "w_value": list(line.w_value), "pages": pages, "copy": copy,
+        }
+
+    def _restore_line_follow(self, saved: V9938LineFollowState) -> None:
+        self._line_follow_active = saved["active"]
+        self._line_follow = _LineFollow(
+            dx=saved["dx"], dy=saved["dy"], nx=saved["nx"], ny=saved["ny"],
+            colour=saved["colour"], log=saved["log"], arg=saved["arg"],
+            sw=saved["sw"], planar=saved["planar"], w_dot=list(saved["w_dot"]),
+            w_reg=list(saved["w_reg"]), w_value=list(saved["w_value"]))
+        if not saved["active"]:
+            return  # the block follow restores the shared pages
+        self._follow_clear_pages()
+        copy = saved["copy"]
+        pages = saved["pages"]
+        for k in range(len(pages)):
+            page = pages[k]
+            self._follow_copy[page << 8:(page + 1) << 8] = copy[k << 8:(k + 1) << 8]
+            self._follow_saved[page] = 1
+            self._follow_pages.append(page)
 
     def _cmd_data_write(self, value: int) -> None:
         """Consume one CPU transfer byte (an R#44 write) for an active HMMC/LMMC."""
@@ -3623,3 +3922,4 @@ class V9938:
         self._cmd_code = _CMD_ABRT
         self._status2 &= ~_S2_CE
         self._drop_follow()
+        self._drop_line_follow()
