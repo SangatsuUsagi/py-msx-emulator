@@ -158,7 +158,10 @@ if TYPE_CHECKING:
 #   line by line"). The same version also adds s1985, the S1985 switched
 #   I/O device, None when the machine has none (io-s1985). One version per
 #   release: these changes go out together.
-CURRENT_FORMAT_VERSION: int = 29
+# Version 30: rtc.carry_held added -- the one seconds carry the RP5C01
+#   holds while Timer EN is clear, added when the timer starts again (io-rtc
+#   "The divider runs while the timer is stopped").
+CURRENT_FORMAT_VERSION: int = 30
 
 _SHA256_HEX_LEN = 64
 _SHA1_HEX_LEN = 40

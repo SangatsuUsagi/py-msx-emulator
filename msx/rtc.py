@@ -33,6 +33,7 @@ from msx.boundary import RTC_CMOS_SIZE, RTC_DEFAULT_START, RtcTime
 from msx.clock import CPU_CLOCK_HZ, CoreClock
 from msx.snapshot_schema import (
     SchemaError,
+    check_bool,
     check_int,
     check_int_list,
     check_object,
@@ -126,6 +127,7 @@ class RtcState(TypedDict):
     cycle counter itself is not part of a snapshot."""
 
     fraction: int
+    carry_held: bool          # one seconds carry held while Timer EN is clear
     seconds: int
     minutes: int
     hours: int
@@ -176,6 +178,11 @@ class RTC:
     _tick_rem: int = field(default=0, repr=False)
     # Time counters. _days and _months are 0-based and can be -1.
     _fraction: int = field(default=0, repr=False)
+    # One seconds carry held while Timer EN is clear: the divider keeps
+    # running during a stop and the chip keeps one 1 Hz carry, which it adds
+    # when the timer starts again (real SONY HB-F1XD RTCSTOP.BAS,
+    # 2026-12-14; openMSX freezes the divider instead).
+    _carry_held: bool = field(default=False, repr=False)
     _seconds: int = field(default=0, repr=False)
     _minutes: int = field(default=0, repr=False)
     _hours: int = field(default=0, repr=False)
@@ -216,17 +223,19 @@ class RTC:
 
     def reset(self) -> None:
         """Machine reset: MODE to Timer-EN with block 0, TEST to 0, the
-        register-select latch to 0. The time and the stored registers stay.
+        register-select latch to 0. The stored registers stay, and so does
+        the time, except that setting Timer EN adds a carry held from a stop.
         RESET is write-only and acts at once, so it holds nothing to reset."""
         self._count_time()
         self._addr = 0
-        self._mode = MODE_TIMER_ENABLE
+        self._set_mode(MODE_TIMER_ENABLE)
         self._test = 0
 
     def snapshot(self) -> RtcState:
         """Capture the RTC for save-state (paired with apply_state)."""
         return {
             "fraction": self._fraction,
+            "carry_held": self._carry_held,
             "seconds": self._seconds,
             "minutes": self._minutes,
             "hours": self._hours,
@@ -250,6 +259,7 @@ class RTC:
         state = check_object(obj, label, _RTC_STATE_KEYS)
         return {
             "fraction": check_int(state["fraction"], f"{label}.fraction", 0, TICK_HZ - 1),
+            "carry_held": check_bool(state["carry_held"], f"{label}.carry_held"),
             "seconds": check_int(state["seconds"], f"{label}.seconds", 0, 0xFF),
             "minutes": check_int(state["minutes"], f"{label}.minutes", 0, 0xFF),
             "hours": check_int(state["hours"], f"{label}.hours", 0, 0xFF),
@@ -274,6 +284,7 @@ class RTC:
     def apply_state(self, state: RtcState) -> None:
         """Assign an already-parsed RtcState (see parse_state)."""
         self._fraction = state["fraction"]
+        self._carry_held = state["carry_held"]
         self._seconds = state["seconds"]
         self._minutes = state["minutes"]
         self._hours = state["hours"]
@@ -325,7 +336,7 @@ class RTC:
     def _write_reg(self, reg: int, value: int) -> None:
         if reg == MODE_REG:
             self._count_time()
-            self._mode = value
+            self._set_mode(value)
             return
         if reg == TEST_REG:
             self._count_time()
@@ -339,7 +350,7 @@ class RTC:
                 for alarm_reg in range(_ALARM_FIRST_REG, _ALARM_LAST_REG + 1):
                     self.cmos.write(REGS_PER_BLOCK + alarm_reg, 0)
             if value & RESET_FRACTION:
-                self._fraction = 0
+                self._fraction = 0  # a held carry stays (not measured)
             return
         block = self._mode & MODE_BLOCK_SELECT
         if _is_clock_block(block):
@@ -347,6 +358,19 @@ class RTC:
         self.cmos.write(block * REGS_PER_BLOCK + reg, value & _MASK[block][reg])
         if _is_clock_block(block):
             self._read_time_regs()
+
+    def _set_mode(self, value: int) -> None:
+        """Store MODE. When Timer EN goes from clear to set, add the carry
+        held from the stop as one second through the normal carry chain.
+        Call after counting under the old MODE."""
+        starts = (value & MODE_TIMER_ENABLE) != 0 and (self._mode & MODE_TIMER_ENABLE) == 0
+        self._mode = value
+        if starts and self._carry_held:
+            self._carry_held = False
+            self._fraction += TICK_HZ
+            self._carry(0)
+            self._wrap_counters()
+            self._write_time_regs()
 
     # -- time counting ------------------------------------------------------
 
@@ -371,13 +395,16 @@ class RTC:
 
     def _carry(self, ticks: int) -> None:
         """Add the ticks and carry each counter into the next. A TEST bit
-        makes its counter advance once per tick instead of by carry."""
-        if self._mode & MODE_TIMER_ENABLE:
-            self._fraction += ticks
+        makes its counter advance once per tick instead of by carry. The
+        divider runs while Timer EN is clear too: a pass of one second then
+        holds one carry (at most one) instead of advancing the seconds."""
+        self._fraction += ticks
         if self._test & TEST_SECONDS:
             self._seconds += ticks
-        else:
+        elif self._mode & MODE_TIMER_ENABLE:
             self._seconds += self._fraction // TICK_HZ
+        elif self._fraction >= TICK_HZ:
+            self._carry_held = True
         if self._test & TEST_MINUTES:
             self._minutes += ticks
         else:
