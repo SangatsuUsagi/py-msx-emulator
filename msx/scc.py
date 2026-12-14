@@ -7,13 +7,19 @@ from msx.boundary import AUDIO_SAMPLE_RATE
 from msx.clock import CPU_CLOCK_HZ
 from msx.snapshot_schema import check_int, check_int_list, check_list, check_object
 
-SCC_SCALE: int = 48         # per-channel amplitude scale, applied after the >> 4
-# A channel's level is ((wave * volume) >> 4) * SCC_SCALE, so the peak stays
-# (128 * 15) >> 4 = 120, and 120 * 48 = 5760. The scale is half openMSX SCC.cc's
-# `adjust` 96: every source is 6 dB below full scale, to leave the mix
-# headroom (audio-mixer).
-# PORT-NOTE: `>> 4` of a negative product must be an arithmetic (flooring)
-#   shift, as Python's is: -1920 >> 4 == -120 and -15 >> 4 == -1. Rust `>>` on
+SCC_SCALE: int = 197        # per-channel amplitude scale in 1/16 units,
+SCC_SCALE_SHIFT: int = 4    # applied after the volume's >> 4
+# A channel's level is (((wave * volume) >> 4) * SCC_SCALE) >> SCC_SCALE_SHIFT,
+# a scale of 12.3125: wave -128 at volume 15 gives -1478, wave 127 gives 1465.
+# The scale comes from SCCLVL.BAS on a real SONY HB-F1XD with an SCC-I in slot
+# 1 (2026-12-14): SCC channel 1 at volume 15 is 6.40 dB under PSG channel A at
+# volume 15 (440 Hz squares, the fundamental); this scale gives -6.39 dB. The
+# same scale serves every SCC (051649 and 052539); only the SCC-I was measured
+# (openspec audio-scc). Before, the scale was 48 (openMSX SCC.cc's `adjust`
+# 96 less 6 dB), with no hardware basis.
+# PORT-NOTE: both `>> 4` shifts of a negative product must be arithmetic
+#   (flooring), as Python's are: -1920 >> 4 == -120, -15 >> 4 == -1 and
+#   -23640 >> 4 == -1478. Rust `>>` on
 #   i32, Zig `>>` on i32 (arithmetic for signed integers) and C/C++ `>>` on
 #   int32_t (arithmetic on every target compiler) match.
 # A channel holds its index (no step) while its frequency register is at most
@@ -337,13 +343,14 @@ class SCC:
 
 
 def _amp_table(wave: list[int], volume: int, enabled: int) -> list[int]:
-    """The scaled level ((signed * volume) >> 4) * SCC_SCALE for each of the
-    WAVE_LEN waveform bytes, or all 0 when the channel is disabled."""
+    """The scaled level (((signed * volume) >> 4) * SCC_SCALE) >>
+    SCC_SCALE_SHIFT for each of the WAVE_LEN waveform bytes, or all 0 when the
+    channel is disabled."""
     table = [0] * WAVE_LEN
     if not enabled:
         return table
     for i in range(WAVE_LEN):
         raw = wave[i]
         signed = raw if raw < 128 else raw - 256  # unsigned byte -> signed 8-bit
-        table[i] = ((signed * volume) >> 4) * SCC_SCALE
+        table[i] = (((signed * volume) >> 4) * SCC_SCALE) >> SCC_SCALE_SHIFT
     return table

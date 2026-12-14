@@ -1,10 +1,12 @@
 """Tests for Konami SCC wavetable synthesizer."""
+import math
 import struct
 
 import pytest
 
 from msx.boundary import AUDIO_SAMPLE_RATE
 from msx.clock import CPU_CLOCK_HZ
+from msx.psg import PSG
 from msx.scc import SCC
 from tests.factories import restore_state
 
@@ -543,5 +545,64 @@ def test_volume_scales_by_one_sixteenth_before_scale() -> None:
     for i in range(32):
         scc.write(i, 0x80)  # -128
     samples = _samples_as_int16(scc.generate_samples(50))
-    assert samples == [((-128 * 15) >> 4) * 48] * 50
-    assert samples[0] == -5760
+    assert samples == [(((-128 * 15) >> 4) * 197) >> 4] * 50
+    assert samples[0] == -1478
+
+
+# ---------------------------------------------------------------------------
+# The SCC level against the PSG (audio-scc "The SCC level against the PSG")
+# ---------------------------------------------------------------------------
+
+def _fundamental(samples: list[int], freq_hz: float) -> float:
+    """The amplitude of the freq_hz component of samples (one DFT bin)."""
+    re = 0.0
+    im = 0.0
+    step = 2.0 * math.pi * freq_hz / AUDIO_SAMPLE_RATE
+    for i, x in enumerate(samples):
+        re += x * math.cos(step * i)
+        im -= x * math.sin(step * i)
+    return 2.0 * math.hypot(re, im) / len(samples)
+
+
+def _scclvl_square(vol: int) -> SCC:
+    """SCCLVL.BAS's SCC square: channel 1, period 253, bytes 0-15 0x7F and
+    16-31 0x80."""
+    scc = SCC()
+    for i in range(32):
+        scc.write(i, 0x7F if i < 16 else 0x80)
+    scc.write(0x80, 253)
+    scc.write(0x81, 0)
+    scc.write(0x8A, vol)
+    scc.write(0x8F, 1)
+    return scc
+
+
+_SCCLVL_HZ = CPU_CLOCK_HZ / (32 * 254)  # 440.4 Hz, the PSG and SCC period
+
+
+def test_scc_15_against_psg_15() -> None:
+    # audio-scc "SCC 15 against PSG 15": -6.40 dB (SCCLVL.BAS, real HB-F1XD
+    # with an SCC-I, 2026-12-14), within 0.1 dB.
+    n = AUDIO_SAMPLE_RATE
+    scc = _scclvl_square(15)
+    scc_samples = _samples_as_int16(scc.generate_samples(n))
+    assert set(scc_samples) == {1465, -1478}
+    psg = PSG()
+    psg.regs[0] = 254
+    psg.regs[1] = 0
+    psg.regs[7] = 0x3E
+    psg.regs[8] = 0x0F
+    psg_samples = _samples_as_int16(psg.generate_samples(n))
+    ratio_db = 20.0 * math.log10(
+        _fundamental(scc_samples, _SCCLVL_HZ) / _fundamental(psg_samples, _SCCLVL_HZ)
+    )
+    assert abs(ratio_db - -6.40) <= 0.1
+
+
+def test_scc_volume_steps_stay_linear() -> None:
+    # audio-scc "The volume steps stay linear": real C5 is 9.95 dB under C15.
+    n = AUDIO_SAMPLE_RATE
+    c15 = _fundamental(_samples_as_int16(_scclvl_square(15).generate_samples(n)), _SCCLVL_HZ)
+    c5 = _fundamental(_samples_as_int16(_scclvl_square(5).generate_samples(n)), _SCCLVL_HZ)
+    assert abs(20.0 * math.log10(c15 / c5) - 9.95) <= 0.5
+
