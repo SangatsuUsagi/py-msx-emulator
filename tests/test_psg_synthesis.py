@@ -601,3 +601,54 @@ def test_three_channels_at_max_do_not_clip() -> None:
         psg.regs[8 + ch] = 15
     s = struct.unpack("<2940h", bytes(psg.generate_samples(2940)))
     assert max(s) == 18432
+
+
+# ---------------------------------------------------------------------------
+# The machine's volume table (audio-psg "Volume and amplitude table", "The
+# three-channel sum is linear")
+# ---------------------------------------------------------------------------
+
+_HB_10_TABLE = (0, 11, 36, 59, 107, 154, 248, 340, 528, 711, 1088, 1454, 2218, 2968, 4549, 6144)
+_HB_F1XD_TABLE = (0, 8, 26, 42, 77, 110, 180, 247, 385, 521, 809, 1093, 1696, 2325, 3940, 6144)
+
+
+def test_a_fixed_volume_uses_the_machines_table() -> None:
+    # audio-psg "A fixed volume uses the machine's table".
+    psg = PSG(volume_table=_HB_F1XD_TABLE)
+    psg.regs[7] = 0x3E          # channel A tone only
+    _set_tone_period(psg, 0, 254)
+    psg.regs[8] = 9
+    s = struct.unpack("<735h", bytes(psg.generate_samples(735)))
+    assert max(s) == 521
+
+
+def test_the_envelope_uses_the_machines_table() -> None:
+    # audio-psg "The envelope uses the machine's table".
+    psg = PSG(volume_table=_HB_10_TABLE)
+    psg.regs[7] = 0x3E
+    _set_tone_period(psg, 0, 254)
+    psg.regs[8] = 0x10          # envelope mode
+    psg._env_step = 27          # output level 27 >> 1 = 13
+    psg._env_attack = 0
+    psg._env_holding = True
+    s = struct.unpack("<735h", bytes(psg.generate_samples(735)))
+    assert max(s) == 2968
+
+
+def test_the_default_table_is_the_ayumi_table() -> None:
+    # audio-psg "The default table is the ayumi table".
+    assert PSG().volume_table == (
+        0, 61, 89, 129, 189, 280, 396, 660, 778, 1259, 1795, 2291, 3026, 3903, 4950, 6144,
+    )
+
+
+def test_three_channels_at_max_sum_on_the_hb_f1xd_table() -> None:
+    # audio-psg "Three channels at max sum on the HB-F1XD table": no
+    # compression (a real HB-F1XD compresses this sum, not modelled).
+    psg = PSG(volume_table=_HB_F1XD_TABLE)
+    psg.regs[7] = 0x38
+    for ch, period in ((0, 254), (1, 190), (2, 151)):
+        _set_tone_period(psg, ch, period)
+        psg.regs[8 + ch] = 15
+    s = struct.unpack("<2940h", bytes(psg.generate_samples(2940)))
+    assert max(s) == 18432

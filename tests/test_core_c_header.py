@@ -203,18 +203,27 @@ def test_the_s1985_media_id_is_the_tenth_minor_increase() -> None:
 
 def test_the_audio_lowpass_is_the_eleventh_minor_increase() -> None:
     # machine-c-abi "The audio output levels are the eleventh minor
-    # increase", with MachineConfig format version 10.
-    version, items = _read_baseline()
-    assert version == "version 1.11"
-    assert _version_macros() == (1, 11)
+    # increase", with MachineConfig format version 10. Later increases keep
+    # it.
+    _version, items = _read_baseline()
+    assert _version_macros()[0] == 1
+    assert _version_macros()[1] >= 11
     assert "int32_t msx_core_audio_lowpass_hz(msx_core *core);" in items
+
+
+def test_the_psg_volume_table_is_the_twelfth_minor_increase() -> None:
+    # machine-c-abi "The PSG volume table is the twelfth minor increase":
+    # MachineConfig format 11 adds a document key and no declaration.
+    version, _items = _read_baseline()
+    assert version == "version 1.12"
+    assert _version_macros() == (1, 12)
 
 
 def test_the_cassette_additions_are_a_minor_change() -> None:
     # machine-c-abi "The additions are a minor change": the 1.1 items are the
-    # 1.2 baseline (still held in 1.3 to 1.11) without the cassette items.
+    # 1.2 baseline (still held in 1.3 to 1.12) without the cassette items.
     version, items = _read_baseline()
-    assert version == "version 1.11"
+    assert version == "version 1.12"
     assert _TAPE_ITEMS <= items
     assert _classify(items - _TAPE_ITEMS, _abi_items(_text())) == "minor"
 

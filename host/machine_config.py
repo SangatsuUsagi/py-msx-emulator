@@ -96,6 +96,8 @@ from msx.machine_spec import (
     AUDIO_LOWPASS_HZ_MIN,
     CARTRIDGE_GAIN_DB_RANGE,
     CARTRIDGE_GAIN_UNITY,
+    PSG_VOLUME_MAX,
+    PSG_VOLUME_TABLE_AY8910,
     AnyExtensionOverlay,
     ExpandedExtensionOverlay,
     ExpandedSubslotDevice,
@@ -725,6 +727,7 @@ class _BuiltinDevices(NamedTuple):
     rtc_read_back: RtcReadBack
     has_s1985_switched_io: bool
     io_ports: dict[str, tuple[int, int]]
+    psg_volume_table: tuple[int, ...]
 
 
 def _device_option(dev: _DeviceDef, overrides: object, key: str, default: object) -> object:
@@ -780,6 +783,42 @@ def _parse_form_option(
     return form_type(str(form))
 
 
+# The psg_ay8910 volume_db option (machine-loader "A machine declares its PSG
+# volume table"): the level of volumes 1 to 15 in dB to volume 15.
+_PSG_VOLUME_DB_MIN = -80
+
+
+def _parse_psg_volume_db(
+    dev: _DeviceDef, entry: BuiltinDeviceEntryYaml, machine_path: Path
+) -> tuple[int, ...]:
+    """The PSG amplitude table from the volume_db option: level 0 is 0,
+    level n is round(PSG_VOLUME_MAX * 10^(dB / 20)). Without the option, the
+    AY-3-8910 table."""
+    raw = _device_option(dev, entry.get("overrides"), "volume_db", None)
+    if raw is None:
+        return PSG_VOLUME_TABLE_AY8910
+    where = f"{machine_path}: psg_ay8910 volume_db"
+    if not isinstance(raw, list) or len(raw) != 15:
+        raise MachineLoadError(f"{where}: expected a list of 15 numbers (volumes 1 to 15)")
+    table = [0]
+    previous = float(_PSG_VOLUME_DB_MIN)
+    for level, value in enumerate(raw, start=1):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (
+            _PSG_VOLUME_DB_MIN <= value <= 0
+        ):
+            raise MachineLoadError(
+                f"{where}: volume {level} {value!r}: expected a number from "
+                f"{_PSG_VOLUME_DB_MIN} to 0"
+            )
+        if value < previous:
+            raise MachineLoadError(f"{where}: volume {level} is below volume {level - 1}")
+        previous = float(value)
+        table.append(round(PSG_VOLUME_MAX * 10 ** (value / 20)))
+    if raw[14] != 0:
+        raise MachineLoadError(f"{where}: volume 15 must be 0 dB, got {raw[14]!r}")
+    return tuple(table)
+
+
 # Range of the machine YAML's audio block (machine-loader "A machine
 # declares its audio output levels").
 _AUDIO_KEYS = frozenset({"cartridge_gain_db", "lowpass_hz"})
@@ -833,6 +872,7 @@ def _parse_builtin_devices(
     rtc_read_back = RtcReadBack.PLAIN
     has_s1985_switched_io = False
     device_io_ports: dict[str, tuple[int, int]] = {}
+    psg_volume_table = PSG_VOLUME_TABLE_AY8910
 
     for entry in raw.get("builtin_devices", []):
         if not _is_builtin_device_entry_shape(entry):
@@ -889,6 +929,7 @@ def _parse_builtin_devices(
                 dev, entry, machine_path, "psg_ay8910", "keyboard_layout",
                 PsgKeyboardLayout, PsgKeyboardLayout.JIS, PsgKeyboardLayout.FIFTY_ON,
             )
+            psg_volume_table = _parse_psg_volume_db(dev, entry, machine_path)
         ports_raw: Any = dev.raw.get("io_ports")
         if isinstance(ports_raw, list) and len(ports_raw) >= 1:
             device_io_ports[ref_str] = (int(ports_raw[0]), int(ports_raw[-1]))
@@ -896,7 +937,7 @@ def _parse_builtin_devices(
     return _BuiltinDevices(
         has_v9938, has_rtc, keyboard_type, ppi_control_read, printer_port, cassette_port,
         mapper_io, psg_read_back, psg_pin67_read, psg_keyboard_layout, rtc_read_back,
-        has_s1985_switched_io, device_io_ports,
+        has_s1985_switched_io, device_io_ports, psg_volume_table,
     )
 
 
@@ -1041,6 +1082,7 @@ def load_machine_spec(
         has_s1985_switched_io=devices.has_s1985_switched_io,
         cartridge_sound_gain=cartridge_sound_gain,
         audio_lowpass_hz=audio_lowpass_hz,
+        psg_volume_table=devices.psg_volume_table,
         device_io_ports=devices.io_ports,
         video_standard=video_standard,
         m1_wait_states=m1_wait_states,
