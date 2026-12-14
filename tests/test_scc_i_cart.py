@@ -1,7 +1,7 @@
 """Tests for the SCC-I cartridge mapper (msx/mapper.py:SCCICart)."""
 import pytest
 
-from msx.mapper import SCCICart
+from msx.mapper import SCCI_LAYOUT_LOWER, SCCI_LAYOUT_MIRROR, SCCICart
 from msx.scc import SCC
 from tests.factories import restore_state
 
@@ -59,6 +59,57 @@ def test_bank_n_and_n_plus_8_alias_the_same_ram() -> None:
     cart.write(0xBFFE, 0x00)
     cart.write(0x7000, 11)  # window 1 -> block 11 (3 + 8)
     assert cart.read(0x6010) == 0xCD  # same physical block as block 3
+
+
+# ---------------------------------------------------------------------------
+# RAM layout (openspec cart-scc-i "SCC-I RAM layout")
+# ---------------------------------------------------------------------------
+
+def _lower_cart() -> SCCICart:
+    return SCCICart(scc=SCC(is_052539=True), ram_layout=SCCI_LAYOUT_LOWER)
+
+
+def test_lower_layout_has_no_mirror() -> None:
+    cart = _lower_cart()
+    cart.write(0x5000, 3)
+    cart.write(0xBFFE, 0x01)  # window 0 a RAM-write region
+    cart.write(0x4010, 0xCD)
+    cart.write(0xBFFE, 0x00)
+    cart.write(0x7000, 11)  # window 1 -> block 11
+    assert cart.read(0x6010) == 0xFF
+
+
+def test_lower_layout_drops_writes_to_blocks_8_to_15() -> None:
+    cart = _lower_cart()
+    cart.write(0x5000, 8)
+    cart.write(0xBFFE, 0x10)  # every window a RAM-write region
+    cart.write(0x4000, 0x12)
+    assert cart.read(0x4000) == 0xFF
+    assert all(b == 0 for b in cart.ram)
+
+
+def test_lower_layout_ignores_bank_bits_7_to_4() -> None:
+    cart = _lower_cart()
+    cart.write(0xBFFE, 0x01)  # window 0 (block 0) a RAM-write region
+    cart.write(0x4000, 0x5A)
+    cart.write(0xBFFE, 0x00)
+    cart.write(0x7000, 0x10)  # window 1 -> block 0x10 & 0x0F = 0
+    assert cart.read(0x6000) == 0x5A
+
+
+def test_mirror_is_the_default_layout() -> None:
+    cart = _cart()
+    assert cart.ram_layout == SCCI_LAYOUT_MIRROR
+    cart.write(0xBFFE, 0x01)
+    cart.write(0x4000, 0x77)  # block 0
+    cart.write(0xBFFE, 0x00)
+    cart.write(0x7000, 8)  # window 1 -> block 8, the same RAM as block 0
+    assert cart.read(0x6000) == 0x77
+
+
+def test_unknown_layout_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        SCCICart(scc=SCC(is_052539=True), ram_layout="upper")
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +222,7 @@ def test_ram_write_region_intercepts_writes_to_an_active_scc_window() -> None:
     cart.write(0xB000, 0x80)  # window 3 bank register -> SCC+ enable bit set
     cart.write(0xBFFE, 0x30)  # Plus mode (0x20) + all-windows RAM-write (0x10)
     cart.write(0xB810, 0x7F)  # would be a waveform byte if forwarded to the chip
-    assert cart.scc.read(0x10) == 0x00  # write did NOT reach the chip
+    assert cart.scc.read(0x10) == 0xFF  # write did NOT reach the chip (power-on 0xFF)
     # cart.read() would itself forward to the still-active SCC+ window (reads
     # are never ram_segment-gated -- see ForwardReadFromScc), so disable the
     # window (mode register back to 0) before reading to inspect the RAM cell

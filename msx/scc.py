@@ -74,8 +74,11 @@ class SCC:
     # write to bank 3 (channel 4) is mirrored into bank 4 as well, since
     # channel 5 has no independent waveform of its own on real Compatible-mode
     # hardware; Plus mode writes bank 4 directly, no mirroring. See write().
+    # Every byte is 0xFF at power-on: a real SCC-I gives random-looking bytes
+    # (SCCPWR.BAS on a real HB-F1XD, 2026-12-14), and 0xFF matches openMSX's
+    # power-up fill. The enable is 0, so the chip is silent all the same.
     _waves: list[list[int]] = field(
-        default_factory=lambda: [[0] * WAVE_LEN for _ in range(WAVE_BANKS)],
+        default_factory=lambda: [[0xFF] * WAVE_LEN for _ in range(WAVE_BANKS)],
         init=False, repr=False
     )
     # Frequency registers: 12-bit per channel (0–4095).
@@ -185,17 +188,18 @@ class SCC:
     # --------------------------------------------------------------- reset
 
     def reset(self) -> None:
-        """Restore power-on register and synthesis state (matches field
-        defaults). Also forces Compatible mode, matching openMSX SCC::reset()
-        (a cartridge mapper re-selects Plus mode afterward if its own mode
-        register calls for it)."""
-        self._waves = [[0] * WAVE_LEN for _ in range(WAVE_BANKS)]
-        self._freq = [0] * NUM_CHANNELS
-        self._vol = [0] * NUM_CHANNELS
+        """Clear the channel enable and force Compatible mode. The waveforms,
+        frequency and volume registers and the synthesis phase are kept.
+
+        SCCRST.BAS on a real HB-F1XD with an SCC-I (2026-12-14): the tone stops
+        at the reset, and after it an enable write alone sounds the old
+        waveform at the old period and volume. openMSX SCC::reset() likewise
+        clears only the deform register (not emulated here) and the enable.
+        Only the 052539 was measured; the 051649 takes the same rule
+        (openspec audio-scc "SCC reset keeps the sound registers"). A
+        cartridge mapper re-selects Plus mode afterward if its own mode
+        register calls for it."""
         self._enable = 0
-        self._phase_cnt = [0] * NUM_CHANNELS
-        self._phase_idx = [0] * NUM_CHANNELS
-        self._clk_frac = 0
         self._plus_mode = False
 
     # ------------------------------------------------------------ save-state

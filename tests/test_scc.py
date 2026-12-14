@@ -152,25 +152,32 @@ def test_mirror_reads_return_ff() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Power-on state
+# Power-on state (openspec audio-scc "SCC power-on state")
 # ---------------------------------------------------------------------------
 
-def test_waveform_initialises_to_zero() -> None:
+def test_waveform_is_ff_at_power_on() -> None:
     scc = SCC()
-    assert all(scc.read(i) == 0 for i in range(0x80))
+    assert all(scc.read(i) == 0xFF for i in range(0x80))
+
+
+def test_silence_at_power_on() -> None:
+    scc = SCC()
+    buf = scc.generate_samples(100)
+    assert all(b == 0 for b in buf)
 
 
 # ---------------------------------------------------------------------------
-# Reset (scc.allium: rule Reset — not previously exercised via an
-# explicit scc.reset() call, only via fresh-construction defaults)
+# Reset (openspec audio-scc "SCC reset keeps the sound registers")
 # ---------------------------------------------------------------------------
 
-def test_reset_restores_power_on_state() -> None:
+def test_reset_keeps_waveform_frequency_and_volume() -> None:
     scc = _make_scc_tone(freq=0x123, vol=15, ch=0)
+    scc.write(0x8F, 0x1F)
     scc.reset()
-    assert all(scc.read(i) == 0 for i in range(0x80))  # waveform back to zero
-    assert scc._freq == [0, 0, 0, 0, 0]
-    assert scc._vol == [0, 0, 0, 0, 0]
+    assert scc.read(0x00) == 0x40
+    assert scc.read(0x10) == 0xC0
+    assert scc._freq == [0x123, 0, 0, 0, 0]
+    assert scc._vol == [15, 0, 0, 0, 0]
     assert scc._enable == 0
 
 
@@ -181,10 +188,31 @@ def test_reset_silences_output() -> None:
     assert all(b == 0 for b in buf)
 
 
-def test_silence_at_power_on() -> None:
-    scc = SCC()
-    buf = scc.generate_samples(100)
-    assert all(b == 0 for b in buf)
+def _sign_changes(samples: list[int]) -> int:
+    count = 0
+    for i in range(1, len(samples)):
+        if (samples[i - 1] < 0) != (samples[i] < 0):
+            count += 1
+    return count
+
+
+def test_enable_write_after_reset_sounds_the_kept_tone() -> None:
+    n = AUDIO_SAMPLE_RATE // 10
+    before = _samples_as_int16(_make_scc_tone(freq=253, vol=15, ch=0).generate_samples(n))
+    scc = _make_scc_tone(freq=253, vol=15, ch=0)
+    scc.reset()
+    scc.write(0x8F, 0x01)
+    after = _samples_as_int16(scc.generate_samples(n))
+    assert any(v != 0 for v in after)
+    assert abs(_sign_changes(after) - _sign_changes(before)) <= 2
+
+
+def test_reset_selects_compatible_mode_and_keeps_chip_identity() -> None:
+    scc = SCC(is_052539=True)
+    scc.set_mode(True)
+    scc.reset()
+    assert scc._plus_mode is False
+    assert scc.is_052539 is True
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +522,7 @@ def test_register_writes_do_not_cross_contaminate() -> None:
 
     # Each write above must not have leaked into the other three registers.
     assert scc._waves[0][0x10] != 0  # sanity: still holds its own write
-    assert all(b == 0 for i, b in enumerate(scc._waves[0]) if i != 0x10)
+    assert all(b == 0xFF for i, b in enumerate(scc._waves[0]) if i != 0x10)  # power-on 0xFF
     assert scc._freq[1:] == [0, 0, 0, 0]
     assert scc._vol[1:] == [0, 0, 0, 0]
 
