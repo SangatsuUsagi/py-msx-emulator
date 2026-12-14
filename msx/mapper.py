@@ -1781,20 +1781,25 @@ class KonamiSCCMapper(BankTracingMapper):
 
 _SCCI_RAM_BLOCKS = 8
 # Real SCC-I cartridges (Konami 052539) have a 128 KB (16 x 8 KB block)
-# address space but only 64 KB of physical RAM: bit 3 of a bank register's
-# selected block is not connected to a real memory chip on either factory
-# cartridge variant -- one variant has real RAM at blocks 0-7 and reads
-# 0xFF at 8-15, the other the reverse (see references/docs/Konami's Sound
-# Cartridge (SCC+) for the MSX.md, "Hardware Properties"/"Programming"
-# sections). Rather than modelling that per-variant asymmetry (which would
-# need a way to pick a variant this project has no CLI surface for), this
-# mask reproduces the "connect the two 64 KB banks so they mirror" hardware
-# modification the same reference documents as making a single physical
-# cartridge fully compatible with either variant's software: block N and
-# block N+8 always alias the same 8 KB, so no software-visible "which
-# variant" asymmetry (including the unpopulated-half open-bus behaviour
-# some cartridge-detection code may rely on) can trip either title up.
-_SCCI_BANK_MASK = 0x07
+# address space but only 64 KB of physical RAM. One factory variant has the
+# RAM at blocks 0-7 and reads 0xFF at 8-15, the other the reverse (see
+# references/docs/Konami's Sound Cartridge (SCC+) for the MSX.md,
+# "Hardware Properties"/"Programming" sections). SCCRAM.BAS on a real
+# HB-F1XD with the author's cartridge (2026-12-14) confirmed the first
+# variant: blocks 0-7 hold RAM, blocks 8-15 read 0xFF and drop writes, and
+# bank bits 7-4 are ignored.
+#
+# Two layouts (openspec cart-scc-i "SCC-I RAM layout"):
+# - "mirror" (the default, extension scc_plus): block = bank & 0x07, so block
+#   N and N+8 alias the same 8 KB. This is the "connect the two 64 KB banks"
+#   modification the same reference documents; software written for either
+#   factory variant works.
+# - "lower" (extension scc_plus_lower): block = bank & 0x0F, blocks 8-15 are
+#   unmapped, as on the measured cartridge.
+SCCI_LAYOUT_MIRROR = "mirror"
+SCCI_LAYOUT_LOWER = "lower"
+_SCCI_BANK_MASK = 0x07        # mirror layout
+_SCCI_LOWER_BANK_MASK = 0x0F  # lower layout; blocks >= _SCCI_RAM_BLOCKS are unmapped
 _SCCI_RAM_SIZE = _SCCI_RAM_BLOCKS * _PAGE_8K  # 64 KB
 _SCCI_SCC_WINDOW_LEN = 0x800  # 0x9800-0x9FFF or 0xB800-0xBFFF
 _SCCI_NO_WINDOW = 0x10000  # above every CPU address, so no access matches
@@ -1812,8 +1817,9 @@ _SCCI_KEYS: frozenset[str] = frozenset(SCCICartState.__annotations__)
 @dataclass
 class SCCICart(BankTracingMapper):
     """SCC-I cartridge (community/openMSX docs: "SCC+"): 64 KB of physical
-    bank-switched RAM, addressed as if it were 128 KB (block N mirrors
-    block N+8 -- see `_SCCI_BANK_MASK`) in four 8 KB windows at
+    bank-switched RAM, addressed as if it were 128 KB (in the default
+    "mirror" layout block N mirrors block N+8; in the "lower" layout blocks
+    8-15 read 0xFF -- see `SCCI_LAYOUT_MIRROR`) in four 8 KB windows at
     0x4000-0xBFFF -- no ROM is ever loaded, RAM starts blank -- plus an
     `SCC` chip reachable at 0x9800-0x9FFF (classic/Compatible mode) or
     0xB800-0xBFFF (Plus mode), selected by a mode register at 0xBFFE/
@@ -1823,14 +1829,17 @@ class SCCICart(BankTracingMapper):
 
     Same four bank-register zones as `KonamiSCCMapper` (0x5000-0x57FF,
     0x7000-0x77FF, 0x9000-0x97FF, 0xB000-0xB7FF), but each window's register
-    is masked to 3 bits (8 always-valid, mirrored RAM blocks, no "unmapped"
-    case) and a RAM-write-region bit (from the mode register) can turn a
+    selects a block by the layout's mask (see `ram_layout`) and a
+    RAM-write-region bit (from the mode register) can turn a
     whole window into a plain RAM window, overriding both the bank-register
     zone and the SCC register window for that window -- see write().
     """
 
     kind: ClassVar[MapperKind] = MapperKind.SCC_I_CART
     scc: "SCC"
+    # SCCI_LAYOUT_MIRROR (default) or SCCI_LAYOUT_LOWER; fixed for the
+    # cartridge's lifetime, taken from the extension (not saved in a state).
+    ram_layout: str = SCCI_LAYOUT_MIRROR
     ram: bytearray = field(
         default_factory=lambda: bytearray(_SCCI_RAM_SIZE), init=False, repr=False
     )
@@ -1847,7 +1856,12 @@ class SCCICart(BankTracingMapper):
     _is_ram_segment: list[bool] = field(
         default_factory=lambda: [False, False, False, False], init=False, repr=False
     )
-    # Cached `(bank & _SCCI_BANK_MASK) * _PAGE_8K` per window -- recomputed
+    # True for a window on an unmapped block (lower layout, blocks 8-15):
+    # reads give 0xFF and RAM writes are dropped. Always False in mirror.
+    _window_unmapped: list[bool] = field(
+        default_factory=lambda: [False, False, False, False], init=False, repr=False
+    )
+    # Cached `block * _PAGE_8K` per window (block from `_block`) -- recomputed
     # only on bank switch (_sync_window_base), not on every read/write, the
     # same hot-path trade-off KonamiSCCMapper's own _flat mirror documents
     # ("reads are hot (millions/frame) and switches are rare").
@@ -1859,12 +1873,23 @@ class SCCICart(BankTracingMapper):
     _scc_window_base: int = field(default=_SCCI_NO_WINDOW, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if self.ram_layout not in (SCCI_LAYOUT_MIRROR, SCCI_LAYOUT_LOWER):
+            raise ValueError(f"SCCICart: unknown ram_layout {self.ram_layout!r}")
         for window in range(4):
             self._sync_window_base(window)
         self._set_mode_register(0)
 
+    def _block(self, bank: int) -> int:
+        """The 8 KB block a bank register value selects in this layout."""
+        if self.ram_layout == SCCI_LAYOUT_LOWER:
+            return bank & _SCCI_LOWER_BANK_MASK
+        return bank & _SCCI_BANK_MASK
+
     def _sync_window_base(self, window: int) -> None:
-        self._window_base[window] = (self._banks[window] & _SCCI_BANK_MASK) * _PAGE_8K
+        block = self._block(self._banks[window])
+        unmapped = block >= _SCCI_RAM_BLOCKS
+        self._window_unmapped[window] = unmapped
+        self._window_base[window] = 0 if unmapped else block * _PAGE_8K
 
     def read(self, addr: int) -> int:
         base = self._scc_window_base
@@ -1872,6 +1897,8 @@ class SCCICart(BankTracingMapper):
             return self.scc.read(addr - base)
         if 0x4000 <= addr < 0xC000:
             window = (addr >> 13) - 2
+            if self._window_unmapped[window]:
+                return 0xFF
             return self.ram[self._window_base[window] + (addr & 0x1FFF)]
         return 0xFF
 
@@ -1887,8 +1914,10 @@ class SCCICart(BankTracingMapper):
         if self._is_ram_segment[window]:
             # A RAM-write region takes priority over both the bank-register
             # zone and the SCC register window for this window (matches
-            # openMSX MSXSCCPlusCart::writeMem's check order).
-            self.ram[self._window_base[window] + (addr & 0x1FFF)] = value
+            # openMSX MSXSCCPlusCart::writeMem's check order). A window on an
+            # unmapped block (lower layout) drops the write.
+            if not self._window_unmapped[window]:
+                self.ram[self._window_base[window] + (addr & 0x1FFF)] = value
             return
         if (addr & 0x1800) == 0x1000:
             old = self._banks[window]
@@ -1968,11 +1997,12 @@ class SCCICart(BankTracingMapper):
         self._set_mode_register(st["mode_register"])
 
     def debug_bank(self, page: int) -> BankView:
-        # RAM, not ROM: each window maps block `register & _SCCI_BANK_MASK`
-        # (_sync_window_base), so the page is a RAM block.
+        # RAM, not ROM: each window maps the block `_block` gives
+        # (_sync_window_base), so the page is a RAM block (8-15 in the lower
+        # layout are unmapped and read 0xFF).
         windows: list[Window] = []
         for bank in self._banks:
-            windows.append((WINDOW_PAGE, bank & _SCCI_BANK_MASK))
+            windows.append((WINDOW_PAGE, self._block(bank)))
         return _bank_view(windows, page)
 
 

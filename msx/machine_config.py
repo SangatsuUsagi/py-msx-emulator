@@ -114,8 +114,9 @@ FDC_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {("wd2793", "sony"), ("tc8566af", "tc8566af")}
 )
 
-# Flat extension devices; fmpac needs its ROM, scc_i_cart's RAM starts blank.
-EXTENSION_DEVICES: frozenset[str] = frozenset({"fmpac", "scc_i_cart"})
+# Flat extension devices; fmpac needs its ROM, the SCC-I's RAM starts blank
+# (scc_i_cart: mirrored RAM layout, scc_i_cart_lower: the lower layout).
+EXTENSION_DEVICES: frozenset[str] = frozenset({"fmpac", "scc_i_cart", "scc_i_cart_lower"})
 EXTENSION_DEVICES_REQUIRING_ROM: frozenset[str] = frozenset({"fmpac"})
 
 # Devices an expanded overlay's sub-slot may hold -- a separate namespace from

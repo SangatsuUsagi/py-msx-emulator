@@ -1,0 +1,12 @@
+schema_version: 1
+id: scc_plus_lower
+name: "SCC-I (SCC+) cartridge, RAM in blocks 0-7"
+device: scc_i_cart_lower
+
+# Overlay fragment, not a standalone machine, the same as scc_plus. The RAM
+# layout is the one measured on a real cartridge: RAM in blocks 0-7 only,
+# blocks 8-15 read 0xFF and drop writes (no N/N+8 mirror). scc_plus keeps the
+# mirrored layout, which runs software written for either factory variant.
+# No ROM and no SRAM, so neither a `rom:` nor an `sram:` block.
+overlay: true
+slot: 2
