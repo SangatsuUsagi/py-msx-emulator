@@ -41,9 +41,9 @@ def _tick_to(vdp: V9938, lines: int, units: int) -> None:
     """Tick until the followed command has done `lines` lines and `units`
     units of the next one (the line kind does not change)."""
     follow = vdp._follow
-    done = lines * follow.cols + units
-    total = follow.cols * follow.rows
-    target = (total - done) * vdp._cmd_line_total() // (16 * follow.cols)
+    done = lines * follow.p_cols[0] + units
+    total = follow.p_cols[0] * follow.rows
+    target = (total - done) * vdp._cmd_line_total() // (16 * follow.p_cols[0])
     vdp.tick(vdp._cmd_remaining - target)
     assert vdp._follow_units_done() == done
 
@@ -162,19 +162,27 @@ def test_a_command_dispatched_next_keeps_the_registers_written() -> None:
     for y in range(50, 58):
         assert vdp.vram[y * 128] == 0xFF and vdp.vram[y * 128 + 1] == 0xFF
     assert vdp.vram[58 * 128] == 0x00
-    # The HMMV took NY 8 (the R#42 write) from its line in progress: lines
-    # 0-10 (3 done, then 8 from line 3), nothing below.
-    assert _filled_lines(vdp, 0, 10) == list(range(11))
-    assert vdp.vram[11 * 128 + 100] == 0x00 and vdp.vram[49 * 128 + 100] == 0x00
+    # The R#38-R#42 writes steered the HMMV from its line in progress (as
+    # openMSX; real HB-F1XD CMDREG3 for DY, NX and NY): the rest of line 3
+    # went to line 50 (DY 50), lines 51-57 got 2 bytes (NX 4), and NY 8
+    # ended it at line 57.
+    assert _filled_lines(vdp, 0, 2) == [0, 1, 2]
+    assert all(vdp.vram[3 * 128 + c] == 0xFF for c in range(10))
+    assert not any(vdp.vram[3 * 128 + c] for c in range(10, 128))
+    assert all(vdp.vram[50 * 128 + c] == 0xFF for c in range(10, 128))
+    assert not any(vdp.vram[50 * 128 + c] for c in range(2, 10))
+    for y in range(51, 58):
+        assert not any(vdp.vram[y * 128 + c] for c in range(2, 128))
+    assert _blank_lines(vdp, 4, 49) == list(range(4, 50))
 
 
-def test_the_ny_mark_survives_a_save_state() -> None:
+def test_the_live_ny_survives_a_save_state() -> None:
     vdp = _make_vdp()
     _command(vdp, _HMMV, dy=100, nx=256, ny=100, clr=0xFF)
     _tick_to(vdp, 33, 98)
     _write_reg(vdp, 42, 10)
     saved = vdp.snapshot_state()
-    assert saved["cmd_engine"]["follow"]["ny_mark"] == 33
+    assert saved["cmd_engine"]["follow"]["steered"]
     other = _make_vdp()
     other.vram[:] = vdp.vram
     other.restore_state(saved)
