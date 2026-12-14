@@ -23,7 +23,7 @@ from msx.clock import CPU_CLOCK_HZ, CoreClock
 from msx.fdc.disk_drive import DiskDrive, DiskDriveState
 from msx.fdc.disk_image import DskDiskImage
 from msx.fdc.tc8566af import TC8566AF, TC8566AFState
-from msx.fdc.wd2793 import WD2793, WD2793State
+from msx.fdc.wd2793 import INDEX_NEVER, INDEX_PERIOD_CYCLES, WD2793, WD2793State
 from msx.snapshot_schema import (
     SchemaError,
     SnapshotMismatchError,
@@ -94,6 +94,9 @@ class SonyPhilipsConnectionState(TypedDict):
     # CPU cycles left until the drive is up to speed (0: up to speed, or the
     # drive is stopped).
     spin_ready_cycles_left: int
+    # The disk angle in CPU cycles past the index (0 to one turn - 1): at
+    # the save, or where a stopped drive stopped.
+    index_angle_cycles: int
 
 
 class TC8566AFConnectionState(TypedDict):
@@ -502,6 +505,14 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # read-back); it is up to speed while it turns, from _spin_ready_at
         # on.
         self._spin_ready_at = 0
+        # Rotation (index pulses): the disk is _index_angle cycles past the
+        # index at cycle _index_base and turns until _index_end (INDEX_NEVER
+        # while the motor bit is 1). A stopped drive keeps its angle. The
+        # WD2793 gets the same window; instant timing gives it none.
+        self._index_base = 0
+        self._index_angle = 0
+        self._index_end = 0
+        controller.index_input = not instant
 
     def attach_clock(self, clock: CoreClock) -> None:
         super().attach_clock(clock)
@@ -527,6 +538,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             "stop_flag": flag,
             "stop_flag_pending": pending,
             "spin_ready_cycles_left": self._spin_ready_left(),
+            "index_angle_cycles": self._index_angle_at_stop_or_now(),
         }
 
     def _parse_connection_style(self, obj: object, label: str) -> SonyPhilipsConnectionState:
@@ -550,6 +562,12 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
                 0,
                 SONY_SPIN_UP_CYCLES,
             ),
+            "index_angle_cycles": check_int(
+                fields["index_angle_cycles"],
+                f"{label}.index_angle_cycles",
+                0,
+                INDEX_PERIOD_CYCLES - 1,
+            ),
         }
 
     def _apply_connection_style(self, state: SonyPhilipsConnectionState) -> None:
@@ -562,7 +580,16 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._stop_flag_pending = state["stop_flag_pending"] and left > 0
         self._stop_flag = state["stop_flag"]
         self._spin_ready_at = self._clock.cycle + state["spin_ready_cycles_left"]
+        self._index_base = self._clock.cycle
+        self._index_angle = state["index_angle_cycles"]
+        if self.drive_reg & SONY_MOTOR_BIT:
+            self._index_end = INDEX_NEVER
+        elif self._motor_stopping:
+            self._index_end = self._motor_off_until
+        else:
+            self._index_end = self._clock.cycle  # stopped
         self._select_drive(self.drive_reg)
+        self._set_index_window()
 
     @property
     def controller(self) -> WD2793:
@@ -580,6 +607,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._motor_stopping = False  # also stops the drive (spin model)
         self._stop_flag_pending = False
         self._stop_flag = False
+        self._stop_index()
 
     def read_mem(self, addr: int) -> int:
         reg = addr & 0x3FFF
@@ -703,6 +731,43 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         if (value & SONY_MOTOR_BIT) and not self._spin_turning():
             self._spin_ready_at = self._clock.cycle + SONY_SPIN_UP_CYCLES
 
+    def _index_angle_at_stop_or_now(self) -> int:
+        """The disk angle now, or where the drive stopped."""
+        cycle = self._clock.cycle
+        if cycle > self._index_end:
+            cycle = self._index_end
+        return (self._index_angle + cycle - self._index_base) % INDEX_PERIOD_CYCLES
+
+    def _rebase_index(self) -> None:
+        """Move the window base to now, keeping the angle (held if stopped)."""
+        self._index_angle = self._index_angle_at_stop_or_now()
+        self._index_base = self._clock.cycle
+
+    def _write_index(self, value: int) -> None:
+        # Called before _write_drive_latch, like _write_spin: a motor-on
+        # write keeps a turning drive's angle, or restarts a stopped one at
+        # the angle where it stopped; a motor-off write with the motor bit
+        # set stops the drive when the motor-off delay ends.
+        turning = self._spin_turning()
+        self._rebase_index()
+        if value & SONY_MOTOR_BIT:
+            self._index_end = INDEX_NEVER
+        elif turning and (self.drive_reg & SONY_MOTOR_BIT):
+            self._index_end = self._clock.cycle + SONY_MOTOR_OFF_DELAY_CYCLES
+
+    def _stop_index(self) -> None:
+        """Stop the rotation now (reset), keeping the angle."""
+        if self._instant:
+            return
+        self._wd.catch_up()
+        self._rebase_index()
+        self._index_end = self._clock.cycle
+        self._set_index_window()
+
+    def _set_index_window(self) -> None:
+        if not self._instant:
+            self._wd.set_index_window(self._index_base, self._index_angle, self._index_end)
+
     def _write_reg(self, reg: int, value: int) -> None:
         if not self._instant:
             self._wd.motor_ready = self._spin_up_to_speed()
@@ -725,9 +790,11 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             self._wd.catch_up()  # due steps go to the old drive
             if not self._instant:
                 self._write_spin(value)  # reads the delay before the latch ends it
+                self._write_index(value)
             self._write_drive_latch(value)
             self.drive_reg = value
             self._select_drive(value)
+            self._set_index_window()
         # REG_UNCONNECTED / REG_CONTROL_STATUS: no writable control bits.
 
     def _select_drive(self, value: int) -> None:

@@ -571,7 +571,7 @@ A `.bad` file is a sidecar file beside the image (`<image>.bad`) that lists the 
 
 ### Controllers
 
-`WD2793` has Type I-IV command decode, a status register, the data/track/sector registers and `abort()`. Only the Type I commands take time: the step rate (6/12/20/30 ms), the 30 ms head settle, and a verify that fails after 5 revolutions run on the machine clock, and the head-load output drops after 15 index pulses. The Type II and III commands have no timing model. The DRQ (data request signal) of each byte paces the transfer.
+`WD2793` has Type I-IV command decode, a status register, the data/track/sector registers and `abort()`. Only the Type I commands take time: the step rate (6/12/20/30 ms), the 30 ms head settle, and a verify that fails after 5 revolutions run on the machine clock, and the head-load output drops after 15 index pulses. With an index input from the connection style (`set_index_window`), INDEX shows the pulse, the head unload and the verify miss are counted in index pulses (the 16th and the 6th, fitted to a real HB-F1XD), and FORCE INTERRUPT 0xD4 raises INTRQ at the next pulse. With no index input they take fixed times (3 s and 1 s), and INDEX reads 0. The Type II and III commands have no timing model. The DRQ (data request signal) of each byte paces the transfer.
 
 `TC8566AF` (uPD765 family) has a Command/Execution/Result phase model, a Main Status Register and non-DMA transfers, and no directly addressable track/sector register. It counts a present cylinder number (PCN) per drive apart from the head, as openMSX does, and its drives report Track 0 and Write Protected only while the motor is on.
 
@@ -593,6 +593,8 @@ On `SonyPhilipsInterface`, bit 2 of 0x7FFD does not show a disk swap. The DISK R
 After a write turns the motor off, the stop flag sets after 1.96 s. Bit 7 stays 1 for 2.08 s more, 4.04 s in all. The stop flag sets only if the write that turned the motor off selected a drive. A write clears the stop flag, unless no drive was selected before it. A read of 0x7FFC gives bits 5-1 of 0x7FFD. These rules come from a real HB-F1XD.
 
 The motor bit (bit 7) also drives the WD2793 READY input. A motor-on write to a stopped drive gives READY 479 ms later. After a motor-off write, the drive stays ready until bit 7 falls, 4.04 s after the write, and then stops. A motor-on write in that time keeps READY. These times also come from a real HB-F1XD. `SonyPhilipsInterface` keeps the spin-up time on the machine clock, uses the motor-off delay for the stop, and sets the controller's `motor_ready` before each register access. With the MachineConfig key `fdc_motor_timing` set to `instant` (the CLI flag `--fdc-instant-ready`), it keeps no spin-up time and READY follows the disk alone.
+
+The interface also models the disk rotation for the WD2793 index input. While the drive turns and a disk is in it, an index pulse comes every 200 ms and lasts 1 ms (real HB-F1XD). The disk angle holds while the drive is stopped and continues at the next start. At each 0x7FFD write the interface gives the controller a window: the angle at a base cycle and the cycle at which the drive stops. The save state keeps the angle. With `fdc_motor_timing` set to `instant` it gives no index input.
 
 ### Drives and disk swap
 
