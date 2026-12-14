@@ -674,8 +674,10 @@ def test_lmcm_after_a_block_command_is_not_aborted_by_the_stale_ce_countdown() -
     vdp = _make_vdp()
     _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=2, ny=1)  # LMMV: leaves a nonzero CE countdown
     assert vdp._cmd_remaining > 0
-    vdp.vram[0] = 0xAB
-    _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=8, ny=8)  # LMCM
+    # The LMCM's register writes steer the running LMMV (NY 8: lines 0-7),
+    # so the LMCM reads from line 8.
+    vdp.vram[8 * 128] = 0xAB
+    _dispatch(vdp, cmd_code=0xA, sx=0, sy=8, nx=8, ny=8)  # LMCM
     vdp.tick(20)  # more than enough T-states to exhaust the stale countdown
     assert vdp._cmd_active is True
     assert vdp._status2 & _CE

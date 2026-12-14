@@ -8,7 +8,7 @@ the block more coarsely mirrors these four).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, TypedDict
 
 from msx.boundary import (
@@ -185,9 +185,8 @@ _REG_DX = 4  # R#36/R#37
 _REG_DY = 6  # R#38/R#39
 _REG_NX = 8  # R#40/R#41
 _REG_NY = 10  # R#42/R#43
-# Register numbers of NY low and high, for writes that steer a running
-# followed command (_follow_set_ny).
-_R_NY_LO = 32 + _REG_NY  # R#42
+# The last register a running followed command takes (R#32-R#43,
+# _follow_steer).
 _R_NY_HI = 33 + _REG_NY  # R#43
 
 
@@ -401,45 +400,93 @@ def _non_bitmap_line_addr(y: int) -> int:
     """
     return ((y * _NON_BITMAP_LINE_BYTES) | _NON_BITMAP_LINE_OFFSET) & 0x1FFFF
 
-# An HMMV, LMMV or HMMM dispatched in GRAPHIC 4 or 5 (128-byte lines)
-# follows later mode switches (real SONY HB-F1XD, CMDG1B-CMDG1F 2026-12-07 to
-# 2026-12-11): outside GRAPHIC 4-7 each line's writes go to
-# ((Y >> 1) << 8) | L, L the low address byte of the last write before the
-# switch, and the time is that of the command dispatched there (the
-# character or text costs for NX dots per line). Back in a bitmap mode it
-# writes bitmap units again at the bitmap costs.
+# An HMMV, LMMV, HMMM, LMMM or YMMM dispatched in GRAPHIC 4-7 is a
+# followed command (V9938._follow_*): it writes its VRAM at dispatch, keeps
+# a copy of the VRAM pages it reaches, and is redrawn from that copy when a
+# register write or a mode switch changes what it has not reached yet.
+#
+# Register writes (real SONY HB-F1XD CMDREG2 case N and CMDREG3,
+# 2026-12-11 and 2026-12-14; openMSX reads these registers as it runs):
+# from the unit reached, NY sets the lines left from the line in progress,
+# DY and SY move the rest of that line and the later lines, and DX, SX and
+# NX shape the lines after it (V9938._follow_steer).
+#
+# Mode switches, only for an HMMV, LMMV or HMMM dispatched in GRAPHIC 4 or 5
+# (128-byte lines; real HB-F1XD CMDG1B-CMDG1F, 2026-12-07 to 2026-12-11):
+# outside GRAPHIC 4-7 each line's writes go to ((Y >> 1) << 8) | L, L the
+# low address byte of the last write before the switch, and the time is
+# that of the command dispatched there (the character or text costs for NX
+# dots per line). Back in a bitmap mode it writes bitmap units again at the
+# bitmap costs.
 _FOLLOW_LINE_BYTES: int = 128
 # Rules of a followed command's segments (V9938._follow_seg_rule).
-_SEG_BITMAP: int = 0  # GRAPHIC 4/5 bitmap units
+_SEG_BITMAP: int = 0  # bitmap units
 _SEG_LINE_PAIR: int = 1  # ((Y >> 1) << 8) | L
-# Lines a followed command can reach: lines done before an NY write plus
-# a 10-bit NY (_follow_set_ny).
-_FOLLOW_MAX_ROWS: int = 0x7FF
+# Lines a followed command can reach. Each NY write can add up to 1024
+# lines from the line in progress; past this bound the lines are cut
+# (_follow_replan), so unit counts stay within 32 bits.
+_FOLLOW_MAX_ROWS: int = 0xFFFF
+# The undo copy keeps 256-byte VRAM pages (V9938._follow_save_pages).
+_FOLLOW_PAGES: int = _VRAM_SIZE >> 8
 
 
 @dataclass(kw_only=True)
 class _BlockFollow:
-    """The geometry of an HMMV, LMMV or HMMM dispatched in GRAPHIC 4 or 5
-    that follows mode switches. Its unit is a byte (HMMV, HMMM) or a dot
-    (LMMV)."""
+    """A followed block command (see _FOLLOW_LINE_BYTES): its fixed
+    operands and its pieces. Its unit is a byte (HMMV, HMMM, YMMM) or a dot
+    (LMMV, LMMM).
 
-    cmd: int = 0  # _CMD_HMMV, _CMD_LMMV or _CMD_HMMM; 0 when none
-    col: int = 0  # first unit column: byte 0-127, or dot X 0-511 (LMMV)
+    A piece is a run of units with one geometry, in parallel lists. It
+    starts at unit p_start, at column p_skip of line p_line (lines count
+    from 0 at dispatch). Each of its lines has p_cols units from X p_col
+    (dot X, or byte column for the byte commands) in the DIX direction.
+    p_dy, p_sy and p_ny are the live DY, SY and NY of its first line, and
+    p_sx the source X (dots) of its lines (HMMM, LMMM). A piece ends where
+    the next one starts. A piece that starts mid-line (p_skip > 0) has the
+    width of the one before. Starts rise strictly from 0.
+    PORT-NOTE: the piece lists grow on register writes (at most two pieces
+    a write); a native core needs growable arrays.
+    """
+
+    cmd: int = 0  # _CMD_HMMV/LMMV/HMMM/LMMM/YMMM; 0 when none
+    ppb: int = 2  # dots per byte at dispatch: 1, 2 or 4
+    bpl: int = _FOLLOW_LINE_BYTES  # bytes per line at dispatch: 128 or 256
+    planar: bool = False  # GRAPHIC 6/7 planar addresses (is_planar at dispatch)
+    mode: bool = False  # follows mode switches (dispatched in GRAPHIC 4 or 5)
     xs: int = 1  # column step: 1, or -1 with DIX
-    cols: int = 0  # units per line, 1-512
-    dy: int = 0  # first line, 0-1023
     ys: int = 1  # line step: 1, or -1 with DIY
-    rows: int = 0  # lines, 1-1024
     clr: int = 0  # HMMV fill byte, or LMMV colour (masked to the dot width)
-    log: int = 0  # LMMV logical operation (R#46 bits 3-0)
-    scol: int = 0  # HMMM first source byte column, 0-127
-    sy: int = 0  # HMMM first source line, 0-1023
-    ppb: int = 2  # dots per byte: 2 (GRAPHIC 4) or 4 (GRAPHIC 5)
-    # Lines done at the last R#42/R#43 write (_follow_set_ny), -1 before
-    # any (signed; a port may use an optional): the NY register then holds
-    # the live NY of that moment instead of the value written back at
-    # dispatch.
-    ny_mark: int = -1
+    log: int = 0  # LMMV and LMMM logical operation (R#46 bits 3-0)
+    rows: int = 0  # lines in all, 1 to _FOLLOW_MAX_ROWS
+    # True after a register write: the written registers hold their live
+    # values until the command ends (_follow_end_write_back).
+    steered: bool = False
+    p_start: list[int] = field(default_factory=list)
+    p_skip: list[int] = field(default_factory=list)
+    p_line: list[int] = field(default_factory=list)
+    p_col: list[int] = field(default_factory=list)
+    p_cols: list[int] = field(default_factory=list)
+    p_sx: list[int] = field(default_factory=list)
+    p_dy: list[int] = field(default_factory=list)
+    p_sy: list[int] = field(default_factory=list)
+    p_ny: list[int] = field(default_factory=list)
+
+
+def _clone_follow(follow: _BlockFollow) -> _BlockFollow:
+    """A copy of `follow` with its own piece lists."""
+    return replace(
+        follow, p_start=list(follow.p_start), p_skip=list(follow.p_skip),
+        p_line=list(follow.p_line), p_col=list(follow.p_col),
+        p_cols=list(follow.p_cols), p_sx=list(follow.p_sx),
+        p_dy=list(follow.p_dy), p_sy=list(follow.p_sy), p_ny=list(follow.p_ny))
+
+
+def _merge_reg10(live: int, index: int, value: int) -> int:
+    """A 10-bit register pair after a write of `value` to R#`index`: an
+    even register replaces bits 7-0, an odd one bits 9-8."""
+    if index & 1:
+        return (live & 0xFF) | ((value & 0x03) << 8)
+    return (live & 0x300) | value
 
 # Display-relevant registers tracked in _reg_write_log for banded rendering.
 # Command-engine registers (R#32-R#46) and SAT registers are excluded. R#18 is
@@ -479,29 +526,37 @@ _SCAN_Y_BIAS: int = 8
 
 
 class V9938FollowState(TypedDict):
-    """Save-state schema of a followed HMMV, LMMV or HMMM (V9938._follow_*):
-    `active` False with the other fields at their defaults when no command
-    is followed."""
+    """Save-state schema of a followed block command (V9938._follow_*):
+    the _BlockFollow fields, the copied VRAM pages (`pages`, rising, and
+    `copy`, 256 bytes each) and the mode-switch segments. `active` False
+    with the other fields at their defaults when no command is followed."""
 
     active: bool
     cmd: int
-    col: int
+    ppb: int
+    bpl: int
+    planar: bool
+    mode: bool
     xs: int
-    cols: int
-    dy: int
     ys: int
-    rows: int
     clr: int
     log: int
-    scol: int
-    sy: int
-    ppb: int
-    base: int
+    rows: int
+    steered: bool
+    p_start: list[int]
+    p_skip: list[int]
+    p_line: list[int]
+    p_col: list[int]
+    p_cols: list[int]
+    p_sx: list[int]
+    p_dy: list[int]
+    p_sy: list[int]
+    p_ny: list[int]
+    pages: list[int]
     copy: bytearray
     seg_start: list[int]
     seg_rule: list[int]
     seg_low: list[int]
-    ny_mark: int
 
 
 class V9938CmdEngineState(TypedDict):
@@ -605,42 +660,35 @@ def _parse_follow(obj: object, label: str) -> V9938FollowState:
     """Validate the followed-command state (`cmd_engine.follow`) field by
     field."""
     follow = check_object(obj, label, _FOLLOW_KEYS)
+    max_units = 0x200 * _FOLLOW_MAX_ROWS
     return {
         "active": _state_bool(follow, label, "active"),
         "cmd": _state_int(follow, label, "cmd", 0, 0x0F),
-        "col": _state_int(follow, label, "col", 0, 0x1FF),
+        "ppb": _state_int(follow, label, "ppb", 1, 4),
+        "bpl": _state_int(follow, label, "bpl", 1, 256),
+        "planar": _state_bool(follow, label, "planar"),
+        "mode": _state_bool(follow, label, "mode"),
         "xs": _state_int(follow, label, "xs", -1, 1),
-        "cols": _state_int(follow, label, "cols", 0, 0x200),
-        "dy": _state_int(follow, label, "dy", 0, 0x3FF),
         "ys": _state_int(follow, label, "ys", -1, 1),
-        "rows": _state_int(follow, label, "rows", 0, _FOLLOW_MAX_ROWS),
         "clr": _state_int(follow, label, "clr", 0, 0xFF),
         "log": _state_int(follow, label, "log", 0, 0x0F),
-        "scol": _state_int(follow, label, "scol", 0, 0x7F),
-        "sy": _state_int(follow, label, "sy", 0, 0x3FF),
-        "ppb": _state_int(follow, label, "ppb", 2, 4),
-        "base": _state_int(follow, label, "base", 0, 0x1FFFF),
+        "rows": _state_int(follow, label, "rows", 0, _FOLLOW_MAX_ROWS),
+        "steered": _state_bool(follow, label, "steered"),
+        "p_start": _state_var_int_list(follow, label, "p_start", 0, max_units),
+        "p_skip": _state_var_int_list(follow, label, "p_skip", 0, 0x1FF),
+        "p_line": _state_var_int_list(follow, label, "p_line", 0, _FOLLOW_MAX_ROWS),
+        "p_col": _state_var_int_list(follow, label, "p_col", 0, 0x1FF),
+        "p_cols": _state_var_int_list(follow, label, "p_cols", 0, 0x200),
+        "p_sx": _state_var_int_list(follow, label, "p_sx", 0, 0x1FF),
+        "p_dy": _state_var_int_list(follow, label, "p_dy", 0, 0x3FF),
+        "p_sy": _state_var_int_list(follow, label, "p_sy", 0, 0x3FF),
+        "p_ny": _state_var_int_list(follow, label, "p_ny", 0, 0x3FF),
+        "pages": _state_var_int_list(follow, label, "pages", 0, _FOLLOW_PAGES - 1),
         "copy": check_bytes(follow["copy"], f"{label}.copy", max_length=_VRAM_SIZE),
-        "seg_start": _state_var_int_list(
-            follow, label, "seg_start", 0, 0x200 * _FOLLOW_MAX_ROWS),
+        "seg_start": _state_var_int_list(follow, label, "seg_start", 0, max_units),
         "seg_rule": _state_var_int_list(follow, label, "seg_rule", 0, 1),
         "seg_low": _state_var_int_list(follow, label, "seg_low", 0, 0xFF),
-        "ny_mark": _state_int(follow, label, "ny_mark", -1, 0x400),
     }
-
-
-def _follow_copy_span(dy: int, ys: int, rows: int) -> tuple[int, int]:
-    """The VRAM a followed command copies at dispatch: whole line pairs from
-    the first to the last line it fills, as (base, end) byte addresses.
-    A command that runs down past line 1023 wraps to line 0 (NY is clipped
-    only upward, _clip_ny), so it gets all of VRAM."""
-    first = dy
-    last = dy + (rows - 1) * ys
-    if last < first:
-        first, last = last, first
-    if last > 0x3FF:
-        return 0, _VRAM_SIZE
-    return (first & ~1) * _FOLLOW_LINE_BYTES, ((last | 1) + 1) * _FOLLOW_LINE_BYTES
 
 
 def _follow_line_units(cmd: int, cols: int, ppb: int, cost_set: int) -> int:
@@ -653,50 +701,105 @@ def _follow_line_units(cmd: int, cols: int, ppb: int, cost_set: int) -> int:
     return cols * ppb
 
 
+def _follow_total_units(follow: V9938FollowState) -> int:
+    """The units of a saved followed command (V9938._follow_total)."""
+    last = len(follow["p_start"]) - 1
+    return (follow["p_start"][last] - follow["p_skip"][last]
+            + (follow["rows"] - follow["p_line"][last]) * follow["p_cols"][last])
+
+
+_FOLLOW_DEFAULTS: V9938FollowState = {
+    "active": False, "cmd": 0, "ppb": 2, "bpl": _FOLLOW_LINE_BYTES,
+    "planar": False, "mode": False, "xs": 1, "ys": 1, "clr": 0, "log": 0,
+    "rows": 0, "steered": False, "p_start": [], "p_skip": [], "p_line": [],
+    "p_col": [], "p_cols": [], "p_sx": [], "p_dy": [], "p_sy": [], "p_ny": [],
+    "pages": [], "copy": bytearray(), "seg_start": [], "seg_rule": [],
+    "seg_low": [],
+}
+
+
 def _check_follow(engine: V9938CmdEngineState, label: str) -> None:
     """Reject a followed-command state the engine cannot make: one that is
-    off but not at its defaults, or one whose command, copy, segments or
-    time units do not fit its geometry (_start_follow, _add_follow_seg)."""
+    off but not at its defaults, or one whose command, geometry, pieces,
+    pages, segments or time units do not fit (_start_follow,
+    _follow_replan, _add_follow_seg)."""
     follow = engine["follow"]
     if not follow["active"]:
-        defaults: V9938FollowState = {
-            "active": False, "cmd": 0, "col": 0, "xs": 1, "cols": 0, "dy": 0,
-            "ys": 1, "rows": 0, "clr": 0, "log": 0, "scol": 0, "sy": 0,
-            "ppb": 2, "base": 0, "copy": bytearray(),
-            "seg_start": [], "seg_rule": [], "seg_low": [], "ny_mark": -1,
-        }
-        if follow != defaults:
+        if follow != _FOLLOW_DEFAULTS:
             raise SchemaError(f"{label}: an inactive follow must hold the defaults")
         return
     cmd = follow["cmd"]
-    if cmd not in (_CMD_HMMV, _CMD_LMMV, _CMD_HMMM):
-        raise SchemaError(f"{label}.cmd: {cmd} is not HMMV, LMMV or HMMM")
+    if cmd not in (_CMD_HMMV, _CMD_LMMV, _CMD_HMMM, _CMD_LMMM, _CMD_YMMM):
+        raise SchemaError(f"{label}.cmd: {cmd} is not HMMV, LMMV, HMMM, LMMM or YMMM")
     if not engine["active"] or engine["code"] != cmd:
         raise SchemaError(f"{label}.active: the followed command is not running")
     if follow["xs"] not in (-1, 1) or follow["ys"] not in (-1, 1):
         raise SchemaError(f"{label}.xs/ys must be 1 or -1")
-    if follow["ppb"] not in (2, 4):
-        raise SchemaError(f"{label}.ppb must be 2 or 4")
-    cols = follow["cols"]
-    rows = follow["rows"]
-    if cols < 1 or rows < 1:
-        raise SchemaError(f"{label}.cols/rows must be at least 1")
-    last = follow["dy"] + (rows - 1) * follow["ys"]
-    if last < 0:  # downward lines wrap past 1023 (_follow_copy_span)
-        raise SchemaError(f"{label}.rows: the last line {last} is above line 0")
-    base, end = _follow_copy_span(follow["dy"], follow["ys"], rows)
-    if follow["base"] != base or len(follow["copy"]) != end - base:
-        raise SchemaError(f"{label}.copy must cover lines {base >> 7}-{(end >> 7) - 1}")
+    bpl = follow["bpl"]
+    ppb = follow["ppb"]
+    if (bpl, ppb) not in ((128, 2), (128, 4), (256, 1), (256, 2)):
+        raise SchemaError(f"{label}.bpl/ppb: {bpl}/{ppb} is not a GRAPHIC 4-7 geometry")
+    if follow["planar"] and bpl != 256:
+        raise SchemaError(f"{label}.planar needs 256-byte lines")
+    if follow["mode"] and (bpl != _FOLLOW_LINE_BYTES or cmd in (_CMD_LMMM, _CMD_YMMM)):
+        raise SchemaError(f"{label}.mode: only HMMV, LMMV and HMMM in GRAPHIC 4 or 5")
+    _check_follow_pieces(follow, label)
+    pages = follow["pages"]
+    for k in range(1, len(pages)):
+        if pages[k] <= pages[k - 1]:
+            raise SchemaError(f"{label}.pages[{k}] must rise")
+    if len(follow["copy"]) != len(pages) << 8:
+        raise SchemaError(f"{label}.copy must hold 256 bytes per page")
     _check_follow_segments(follow, label)
-    units = _follow_line_units(follow["cmd"], follow["cols"], follow["ppb"], engine["cost_set"])
+    if not follow["mode"] and engine["cost_set"] != _COST_SET_BITMAP:
+        raise SchemaError(f"{label}: a command without mode switches keeps bitmap costs")
+    last = len(follow["p_cols"]) - 1
+    units = _follow_line_units(cmd, follow["p_cols"][last], ppb, engine["cost_set"])
     if engine["line_units"] != units:
         raise SchemaError(f"{label}: cmd_engine.line_units does not fit the cost set")
 
 
+def _check_follow_pieces(follow: V9938FollowState, label: str) -> None:
+    """Reject piece lists that _start_follow and _follow_replan cannot
+    make: one entry per piece in each list, the first piece at unit 0 of
+    line 0, starts that rise and match the lines and widths before them, a
+    mid-line piece as wide as the one before, and lines in the last one."""
+    starts = follow["p_start"]
+    count = len(starts)
+    for values in (follow["p_skip"], follow["p_line"], follow["p_col"], follow["p_cols"],
+                   follow["p_sx"], follow["p_dy"], follow["p_sy"], follow["p_ny"]):
+        if len(values) != count:
+            raise SchemaError(f"{label}.p_*: the piece lists need one entry per piece")
+    if count == 0:
+        raise SchemaError(f"{label}.p_start: a followed command has a piece")
+    skips = follow["p_skip"]
+    lines = follow["p_line"]
+    widths = follow["p_cols"]
+    max_cols = follow["bpl"]
+    if follow["cmd"] in (_CMD_LMMV, _CMD_LMMM):
+        max_cols *= follow["ppb"]
+    if starts[0] != 0 or skips[0] != 0 or lines[0] != 0:
+        raise SchemaError(f"{label}.p_start: the first piece starts at unit 0 of line 0")
+    for k in range(count):
+        if not 1 <= widths[k] <= max_cols or skips[k] >= widths[k]:
+            raise SchemaError(f"{label}.p_cols[{k}]/p_skip[{k}] do not fit a line")
+        if k == 0:
+            continue
+        expected = (starts[k - 1] - skips[k - 1]
+                    + (lines[k] - lines[k - 1]) * widths[k - 1] + skips[k])
+        if lines[k] < lines[k - 1] or starts[k] <= starts[k - 1] or starts[k] != expected:
+            raise SchemaError(f"{label}.p_start[{k}] does not follow the pieces before")
+        if skips[k] and widths[k] != widths[k - 1]:
+            raise SchemaError(f"{label}.p_cols[{k}]: a mid-line piece keeps the width")
+    if follow["rows"] <= lines[count - 1]:
+        raise SchemaError(f"{label}.rows: the last piece has no line")
+
+
 def _check_follow_segments(follow: V9938FollowState, label: str) -> None:
     """Reject segment lists that _add_follow_seg cannot make: one entry per
-    segment in each list, starts rising from unit 0 within the units, and a
-    low byte of 0 for a bitmap segment."""
+    segment in each list, starts rising from unit 0 within the units, a
+    low byte of 0 for a bitmap segment, and no line-pair segment for a
+    command that does not follow mode switches."""
     starts = follow["seg_start"]
     rules = follow["seg_rule"]
     lows = follow["seg_low"]
@@ -705,13 +808,15 @@ def _check_follow_segments(follow: V9938FollowState, label: str) -> None:
         raise SchemaError(f"{label}.seg_*: the three lists need one entry per segment")
     if starts[0] != 0:
         raise SchemaError(f"{label}.seg_start must start at unit 0")
-    units = follow["cols"] * follow["rows"]
+    units = _follow_total_units(follow)
     for k in range(1, count):
         if starts[k] <= starts[k - 1] or starts[k] > units:
             raise SchemaError(f"{label}.seg_start[{k}] must rise and stay within the units")
     for k in range(count):
         if rules[k] == _SEG_BITMAP and lows[k] != 0:
             raise SchemaError(f"{label}.seg_low[{k}] must be 0 for a bitmap segment")
+        if rules[k] != _SEG_BITMAP and not follow["mode"]:
+            raise SchemaError(f"{label}.seg_rule[{k}]: this command does not follow mode switches")
 
 
 def _check_line_total(engine: V9938CmdEngineState, remaining: int, label: str) -> None:
@@ -904,23 +1009,25 @@ class V9938:
     # True when the command was dispatched outside GRAPHIC 4-7: it then works
     # on line bytes (_non_bitmap_line_addr) until it ends, whatever R#0 does.
     _cmd_non_bitmap: bool = field(default=False, init=False, repr=False)
-    # An HMMV, LMMV or HMMM dispatched in GRAPHIC 4 or 5 that follows mode
-    # switches (_follow_mode), when _follow_active: its geometry, the VRAM
-    # it can touch as it was at dispatch (the first _follow_copy_len bytes
-    # of _follow_copy, whole line pairs from _follow_base; one buffer for
-    # the machine's life), and its segments in three parallel lists: first
-    # unit, rule (_SEG_*) and low byte L. Starts rise strictly from 0, so
-    # there are at most cols x rows + 1 segments. Its time is that of the
-    # cost set of the mode in force (_cmd_cost_set, _cmd_line_units).
-    # PORT-NOTE: the segment lists grow on R#0/R#1 writes; a native core
-    # needs a growable array (or that bound).
+    # The followed block command (_BlockFollow, see _FOLLOW_LINE_BYTES),
+    # when _follow_active: its operands and pieces, the undo copy of VRAM
+    # (_follow_copy holds page p at p << 8 when _follow_saved[p] is set;
+    # _follow_pages lists those pages; one buffer for the machine's life),
+    # and its mode-switch segments in three parallel lists: first unit,
+    # rule (_SEG_*) and low byte L. Starts rise strictly from 0. Its time is
+    # that of the cost set of the mode in force (_cmd_cost_set,
+    # _cmd_line_units).
+    # PORT-NOTE: the segment and page lists grow on R#0/R#1 and register
+    # writes; a native core needs growable arrays (pages: at most 512).
     _follow_active: bool = field(default=False, init=False, repr=False)
     _follow: _BlockFollow = field(default_factory=_BlockFollow, init=False, repr=False)
     _follow_copy: bytearray = field(
         default_factory=lambda: bytearray(_VRAM_SIZE), init=False, repr=False
     )
-    _follow_copy_len: int = field(default=0, init=False, repr=False)
-    _follow_base: int = field(default=0, init=False, repr=False)
+    _follow_saved: bytearray = field(
+        default_factory=lambda: bytearray(_FOLLOW_PAGES), init=False, repr=False
+    )
+    _follow_pages: list[int] = field(default_factory=list, init=False, repr=False)
     _follow_seg_start: list[int] = field(default_factory=list, init=False, repr=False)
     _follow_seg_rule: list[int] = field(default_factory=list, init=False, repr=False)
     _follow_seg_low: list[int] = field(default_factory=list, init=False, repr=False)
@@ -1389,7 +1496,9 @@ class V9938:
         self._hscan_done = False
         kind = self._kind_of_line(line)
         if kind != self._line_kind:
-            if self._cmd_remaining > 0:
+            if self._cmd_remaining > 0 and self._follow_active and len(self._follow.p_start) > 1:
+                self._follow_retime(kind)
+            elif self._cmd_remaining > 0:
                 # Rescale the remaining T-states to the new line kind's cost,
                 # rounded up: a truncated 1 would become 0, and tick() then
                 # never clears CE (the command never ends).
@@ -1492,7 +1601,7 @@ class V9938:
         if self._cmd_remaining > 0:
             self._cmd_remaining -= cycles
             if self._cmd_remaining <= 0:
-                if self._follow_active and self._follow.ny_mark >= 0:
+                if self._follow_active and self._follow.steered:
                     self._follow_end_write_back()
                 self._complete_command()
         if self._tr_delay > 0:
@@ -1518,8 +1627,8 @@ class V9938:
             self.cmd_regs[14] = value
             self._dispatch_command()
             return
-        if (index == _R_NY_LO or index == _R_NY_HI) and self._follow_active and self._cmd_active:
-            self._follow_set_ny(index, value)
+        if index <= _R_NY_HI and self._follow_active and self._cmd_active:
+            self._follow_steer(index, value)
             return
         self.cmd_regs[index - 32] = value
         if index == 44:
@@ -2022,6 +2131,9 @@ class V9938:
         # synchronous command (LMMV/LMMM/HMMV/HMMM/YMMM/LINE/SRCH) must overwrite
         # any stale HMMC/LMMC code, otherwise a later R#44 write is misrouted
         # into the transfer path and corrupts the just-drawn region.
+        # A STOP keeps the X a running LMCM shows in S#8/S#9 (real HB-F1XD
+        # CMDSCAN13: 69 FE after the STOP).
+        lmcm_x = self._cmd_sx if self._cmd_active and self._cmd_code == _CMD_LMCM else -1
         self._cmd_code = cmd
         self._drop_follow()
 
@@ -2065,6 +2177,9 @@ class V9938:
         if cmd == _CMD_ABRT or cmd < _CMD_POINT:
             self._cmd_code = _CMD_ABRT
             self._cmd_remaining = 0
+            if lmcm_x >= 0:
+                self._status8 = lmcm_x & 0xFF
+                self._status9 = 0xFE | ((lmcm_x >> 8) & 0x01)
             return
         # Every other command loads SX into what S#8/S#9 read, in every mode
         # and with bit 0 kept for the byte commands; SRCH then overwrites it
@@ -2381,10 +2496,8 @@ class V9938:
         actual_nx = _clip_nx_dot(dx, nx, dix, sw)
         actual_ny = _clip_ny(dy, ny, diy)
         clr_px = clr & px_mask
-        if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and actual_nx and actual_ny:
-            self._start_follow(_BlockFollow(
-                cmd=_CMD_LMMV, col=dx, xs=xs, cols=actual_nx, dy=dy, ys=ys,
-                rows=actual_ny, clr=clr_px, log=log, ppb=self._cmd_ppb))
+        if not dst_ext:
+            self._start_follow(_CMD_LMMV, ops, dx, actual_nx, actual_ny, clr_px)
         if not dst_ext:
             for row in range(actual_ny):
                 yy = dy + row * ys
@@ -2412,6 +2525,8 @@ class V9938:
         dst_ext = ops.dst_ext
         actual_nx = _clip_nx_dot_pair(sx, dx, nx, dix, sw)
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
+        if not dst_ext and not src_ext:
+            self._start_follow(_CMD_LMMM, ops, dx, actual_nx, actual_ny, 0)
         if not dst_ext:
             for row in range(actual_ny):
                 syy = sy + row * ys
@@ -2442,10 +2557,8 @@ class V9938:
         byte_cols = _clip_nx_byte(dx, nx, dix, self._cmd_ppb, self._cmd_bpl)
         actual_ny = _clip_ny(dy, ny, diy)
         start_col = dx // self._cmd_ppb
-        if not dst_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES and byte_cols and actual_ny:
-            self._start_follow(_BlockFollow(
-                cmd=_CMD_HMMV, col=start_col, xs=xs, cols=byte_cols, dy=dy,
-                ys=ys, rows=actual_ny, clr=clr, ppb=self._cmd_ppb))
+        if not dst_ext:
+            self._start_follow(_CMD_HMMV, ops, start_col, byte_cols, actual_ny, clr)
         if not dst_ext:
             # _vram_byte_addr_col inlined (hot path): R#0 cannot change
             # while this loop runs, so the planar test is made once.
@@ -2465,19 +2578,24 @@ class V9938:
         self._cmd_remaining = self._cmd_cycles(byte_cols, actual_ny, _COST_SET_BITMAP)
 
     # ------------------------------------------------------------------
-    # HMMV, LMMV and HMMM across a mode switch
+    # Followed block commands: register writes and mode switches
     # ------------------------------------------------------------------
 
-    def _start_follow(self, follow: _BlockFollow) -> None:
-        """Copy the VRAM a command dispatched in GRAPHIC 4 or 5 can write,
-        as whole line pairs (the pair rule reaches the partner line), before
-        it runs; the command then follows R#0 and R#1 (_follow_mode)."""
-        self._follow = follow
-        base, end = _follow_copy_span(follow.dy, follow.ys, follow.rows)  # <= 128 KB
-        size = end - base
-        self._follow_copy[0:size] = memoryview(self.vram)[base:end]
-        self._follow_copy_len = size
-        self._follow_base = base
+    def _start_follow(self, cmd: int, ops: _CmdOperands, col: int, cols: int,
+                      rows: int, clr: int) -> None:
+        """Make the dispatched block command a followed command, before it
+        writes VRAM: one piece from the dispatch registers (`col`, `cols`
+        and `rows` clipped by the caller) and a copy of the VRAM pages of
+        its lines. Only a command dispatched in GRAPHIC 4 or 5 (128-byte
+        lines) follows R#0 and R#1 (_follow_mode)."""
+        bpl = self._cmd_bpl
+        self._follow = _BlockFollow(
+            cmd=cmd, ppb=self._cmd_ppb, bpl=bpl, planar=is_planar(self.regs[0]),
+            mode=bpl == _FOLLOW_LINE_BYTES and cmd != _CMD_LMMM and cmd != _CMD_YMMM,
+            xs=ops.xs, ys=ops.ys, clr=clr, log=ops.log, rows=rows,
+            p_start=[0], p_skip=[0], p_line=[0], p_col=[col], p_cols=[cols],
+            p_sx=[ops.sx], p_dy=[ops.dy], p_sy=[ops.sy], p_ny=[ops.ny & 0x3FF])
+        self._follow_save_lines(ops.dy, rows)
         # The segment lists are reused for the machine's life (see the
         # field PORT-NOTE): cleared, not rebound.
         self._follow_seg_start.clear()
@@ -2493,51 +2611,338 @@ class V9938:
             return
         self._follow_active = False
         self._follow = _BlockFollow()
-        self._follow_copy_len = 0
-        self._follow_base = 0
+        self._follow_clear_pages()
         self._follow_seg_start.clear()
         self._follow_seg_rule.clear()
         self._follow_seg_low.clear()
 
     def _snapshot_follow(self) -> V9938FollowState:
         follow = self._follow
+        pages = sorted(self._follow_pages)
+        copy = bytearray()
+        for page in pages:
+            copy += self._follow_copy[page << 8:(page + 1) << 8]
         return {
             "active": self._follow_active, "cmd": follow.cmd,
-            "col": follow.col, "xs": follow.xs, "cols": follow.cols,
-            "dy": follow.dy, "ys": follow.ys, "rows": follow.rows,
-            "clr": follow.clr, "log": follow.log, "scol": follow.scol,
-            "sy": follow.sy, "ppb": follow.ppb,
-            "base": self._follow_base,
-            "copy": self._follow_copy[0:self._follow_copy_len],  # a slice is a copy
+            "ppb": follow.ppb, "bpl": follow.bpl, "planar": follow.planar,
+            "mode": follow.mode, "xs": follow.xs, "ys": follow.ys,
+            "clr": follow.clr, "log": follow.log, "rows": follow.rows,
+            "steered": follow.steered,
+            "p_start": list(follow.p_start), "p_skip": list(follow.p_skip),
+            "p_line": list(follow.p_line), "p_col": list(follow.p_col),
+            "p_cols": list(follow.p_cols), "p_sx": list(follow.p_sx),
+            "p_dy": list(follow.p_dy), "p_sy": list(follow.p_sy),
+            "p_ny": list(follow.p_ny),
+            "pages": pages, "copy": copy,
             "seg_start": list(self._follow_seg_start),
             "seg_rule": list(self._follow_seg_rule),
             "seg_low": list(self._follow_seg_low),
-            "ny_mark": follow.ny_mark,
         }
 
     def _restore_follow(self, saved: V9938FollowState) -> None:
         self._follow_active = saved["active"]
         self._follow = _BlockFollow(
-            cmd=saved["cmd"], col=saved["col"], xs=saved["xs"],
-            cols=saved["cols"], dy=saved["dy"], ys=saved["ys"],
-            rows=saved["rows"], clr=saved["clr"], log=saved["log"],
-            scol=saved["scol"], sy=saved["sy"], ppb=saved["ppb"],
-            ny_mark=saved["ny_mark"],
+            cmd=saved["cmd"], ppb=saved["ppb"], bpl=saved["bpl"],
+            planar=saved["planar"], mode=saved["mode"], xs=saved["xs"],
+            ys=saved["ys"], clr=saved["clr"], log=saved["log"],
+            rows=saved["rows"], steered=saved["steered"],
+            p_start=list(saved["p_start"]), p_skip=list(saved["p_skip"]),
+            p_line=list(saved["p_line"]), p_col=list(saved["p_col"]),
+            p_cols=list(saved["p_cols"]), p_sx=list(saved["p_sx"]),
+            p_dy=list(saved["p_dy"]), p_sy=list(saved["p_sy"]),
+            p_ny=list(saved["p_ny"]),
         )
+        self._follow_clear_pages()
         copy = saved["copy"]
-        self._follow_copy[0:len(copy)] = copy
-        self._follow_copy_len = len(copy)
-        self._follow_base = saved["base"]
+        pages = saved["pages"]
+        for k in range(len(pages)):
+            page = pages[k]
+            self._follow_copy[page << 8:(page + 1) << 8] = copy[k << 8:(k + 1) << 8]
+            self._follow_saved[page] = 1
+            self._follow_pages.append(page)
         self._follow_seg_start = list(saved["seg_start"])
         self._follow_seg_rule = list(saved["seg_rule"])
         self._follow_seg_low = list(saved["seg_low"])
 
+    # --- The undo copy --------------------------------------------------
+
+    def _follow_clear_pages(self) -> None:
+        saved = self._follow_saved
+        for page in self._follow_pages:
+            saved[page] = 0
+        self._follow_pages.clear()
+
+    def _follow_save_pages(self, first: int, last: int) -> None:
+        """Copy VRAM pages first..last that are not copied yet."""
+        saved = self._follow_saved
+        copy = self._follow_copy
+        vram = memoryview(self.vram)
+        for page in range(first, last + 1):
+            if not saved[page]:
+                base = page << 8
+                copy[base:base + 256] = vram[base:base + 256]
+                saved[page] = 1
+                self._follow_pages.append(page)
+
+    def _follow_save_line_span(self, first: int, last: int) -> None:
+        """Copy the pages of lines first..last (no wrap between them)."""
+        follow = self._follow
+        if follow.planar:  # a 256-byte line is 128 bytes in each bank
+            self._follow_save_pages(first >> 1, last >> 1)
+            half = _FOLLOW_PAGES >> 1
+            self._follow_save_pages(half + (first >> 1), half + (last >> 1))
+            return
+        bpl = follow.bpl
+        self._follow_save_pages((first * bpl) >> 8, ((last + 1) * bpl - 1) >> 8)
+
+    def _follow_save_lines(self, y: int, count: int) -> None:
+        """Copy the pages of `count` lines from line y in the DIY
+        direction: the VRAM as it is before the command writes them. A
+        line number wraps where its address passes 128 KB."""
+        follow = self._follow
+        lines = _VRAM_SIZE // follow.bpl  # 1024 or 512
+        if count >= lines:
+            self._follow_save_pages(0, _FOLLOW_PAGES - 1)
+            return
+        last = y + (count - 1) * follow.ys
+        low = (y if y < last else last) % lines
+        high = (last if y < last else y) % lines
+        if low <= high:
+            self._follow_save_line_span(low, high)
+        else:
+            self._follow_save_line_span(low, lines - 1)
+            self._follow_save_line_span(0, high)
+
+    def _follow_save_from(self, k: int) -> None:
+        """Copy the pages of the lines of pieces k and later."""
+        follow = self._follow
+        count = len(follow.p_start)
+        for j in range(k, count):
+            if j + 1 < count:
+                end = follow.p_line[j + 1] + (1 if follow.p_skip[j + 1] else 0)
+            else:
+                end = follow.rows
+            self._follow_save_lines(follow.p_dy[j], end - follow.p_line[j])
+
+    def _follow_restore_pages(self) -> None:
+        copy = memoryview(self._follow_copy)
+        for page in self._follow_pages:
+            base = page << 8
+            self.vram[base:base + 256] = copy[base:base + 256]
+
+    # --- Units and pieces -----------------------------------------------
+
+    def _follow_total(self) -> int:
+        """The units of the followed command."""
+        follow = self._follow
+        last = len(follow.p_start) - 1
+        return (follow.p_start[last] - follow.p_skip[last]
+                + (follow.rows - follow.p_line[last]) * follow.p_cols[last])
+
+    def _follow_piece(self, index: int) -> int:
+        """The piece that holds unit `index`."""
+        starts = self._follow.p_start
+        k = len(starts) - 1
+        while k > 0 and starts[k] > index:
+            k -= 1
+        return k
+
+    def _follow_row_col(self, k: int, index: int) -> tuple[int, int]:
+        """The line in piece k (0 = its first line) and the column in that
+        line of unit `index`."""
+        follow = self._follow
+        pos = follow.p_skip[k] + index - follow.p_start[k]
+        cols = follow.p_cols[k]
+        return pos // cols, pos % cols
+
+    def _follow_spans(self, lo: int, hi: int) -> list[tuple[int, int, int]]:
+        """Units lo..hi-1 as runs on one line of one piece: (piece, first
+        unit, end unit)."""
+        follow = self._follow
+        starts = follow.p_start
+        count = len(starts)
+        spans: list[tuple[int, int, int]] = []
+        k = self._follow_piece(lo)
+        index = lo
+        while index < hi:
+            while k + 1 < count and starts[k + 1] <= index:
+                k += 1
+            cols = follow.p_cols[k]
+            end = index + cols - (follow.p_skip[k] + index - starts[k]) % cols
+            if k + 1 < count and starts[k + 1] < end:
+                end = starts[k + 1]
+            if end > hi:
+                end = hi
+            spans.append((k, index, end))
+            index = end
+        return spans
+
+    def _follow_addr(self, col: int, y: int) -> int:
+        """The VRAM address of byte column `col` on line y in the dispatch
+        geometry (planar in GRAPHIC 6 and 7)."""
+        follow = self._follow
+        addr = (y * follow.bpl + col % follow.bpl) & 0x1FFFF
+        if follow.planar:
+            return (addr >> 1) | ((addr & 1) << 16)
+        return addr
+
+    def _follow_dots(self) -> bool:
+        """True when the followed command works in dots (LMMV, LMMM)."""
+        cmd = self._follow.cmd
+        return cmd == _CMD_LMMV or cmd == _CMD_LMMM
+
+    def _follow_unit_addr(self, x: int, y: int) -> int:
+        """The VRAM address of the unit at X x (dot or byte column) on line y."""
+        if self._follow_dots():
+            return self._follow_addr(x // self._follow.ppb, y)
+        return self._follow_addr(x, y)
+
+    def _follow_index_xy(self, index: int) -> tuple[int, int]:
+        """The X (dot or byte column) and line Y of unit `index`."""
+        follow = self._follow
+        k = self._follow_piece(index)
+        row, col = self._follow_row_col(k, index)
+        return follow.p_col[k] + col * follow.xs, follow.p_dy[k] + row * follow.ys
+
+    def _follow_dot_read(self, x: int, y: int) -> int:
+        """The dot at (x, y) in the dispatch geometry."""
+        ppb = self._follow.ppb
+        bpp = 8 // ppb
+        shift = (ppb - 1 - x % ppb) * bpp
+        return (self.vram[self._follow_addr(x // ppb, y)] >> shift) & ((1 << bpp) - 1)
+
+    def _follow_dot_write(self, addr: int, x: int, color: int, log: int) -> None:
+        """Write a dot of X `x` into the byte at `addr`, with the LOG rules
+        of _vram_pixel_write in the dispatch geometry."""
+        ppb = self._follow.ppb
+        bpp = 8 // ppb
+        shift = (ppb - 1 - x % ppb) * bpp
+        self._log_dot_write(addr, shift, (1 << bpp) - 1, color, log)
+
+    def _follow_put(self, k: int, row: int, col: int, addr: int, x: int) -> None:
+        """Write the unit at line `row`, column `col` of piece k at `addr`:
+        HMMV CLR, HMMM and YMMM its source byte, LMMV CLR and LMMM its source
+        dot as the dot of X `x` through LOG."""
+        follow = self._follow
+        cmd = follow.cmd
+        if cmd == _CMD_HMMV:
+            self.vram[addr] = follow.clr
+            return
+        if cmd == _CMD_LMMV:
+            self._follow_dot_write(addr, x, follow.clr, follow.log)
+            return
+        sy = follow.p_sy[k] + row * follow.ys
+        if cmd == _CMD_LMMM:
+            dot = self._follow_dot_read(follow.p_sx[k] + col * follow.xs, sy)
+            self._follow_dot_write(addr, x, dot, follow.log)
+            return
+        if cmd == _CMD_HMMM:
+            source = follow.p_sx[k] // follow.ppb + col * follow.xs
+        else:  # YMMM: the source byte is in the destination's column
+            source = follow.p_col[k] + col * follow.xs
+        self.vram[addr] = self.vram[self._follow_addr(source, sy)]
+
+    def _follow_write_span(self, k: int, lo: int, hi: int) -> None:
+        """Write units lo..hi-1, all on one line of piece k, by the bitmap
+        rule."""
+        follow = self._follow
+        row, col = self._follow_row_col(k, lo)
+        y = follow.p_dy[k] + row * follow.ys
+        for i in range(hi - lo):
+            x = follow.p_col[k] + (col + i) * follow.xs
+            self._follow_put(k, row, col + i, self._follow_unit_addr(x, y), x)
+
+    def _follow_write_units(self, lo: int, hi: int) -> None:
+        for k, first, end in self._follow_spans(lo, hi):
+            self._follow_write_span(k, first, end)
+
+    # --- Time -----------------------------------------------------------
+
+    def _follow_line_time(self, cols: int) -> int:
+        """The time of a followed line of `cols` units on the current line
+        kind and cost set, in 1/16 T-state."""
+        follow = self._follow
+        unit16, line16 = _cost16_of(follow.cmd, self._cmd_cost_set)[self._line_kind]
+        units = _follow_line_units(follow.cmd, cols, follow.ppb, self._cmd_cost_set)
+        return units * unit16 + line16
+
+    def _follow_time_after(self, line: int) -> int:
+        """The time of the lines after `line`, in 1/16 T-state. A line that
+        two pieces share counts in the later one (both have its width)."""
+        follow = self._follow
+        count = len(follow.p_start)
+        total = 0
+        for k in range(count):
+            end = follow.p_line[k + 1] if k + 1 < count else follow.rows
+            first = follow.p_line[k]
+            if first <= line:
+                first = line + 1
+            if end > first:
+                total += (end - first) * self._follow_line_time(follow.p_cols[k])
+        return total
+
+    def _follow_units_done(self) -> int:
+        """The units the followed command has reached, from its time left:
+        a line's time is spread evenly over its units."""
+        follow = self._follow
+        total = self._follow_total()
+        if self._cmd_remaining <= 0:
+            return total
+        count = len(follow.p_start)
+        # PORT-NOTE: the products need 64 bits.
+        if count == 1:
+            cols = follow.p_cols[0]
+            line_total = self._cmd_line_total()
+            left = (self._cmd_remaining * 16 * cols + line_total - 1) // line_total
+            return 0 if left >= total else total - left
+        # Pieces of several widths: walk back from the last line.
+        time16 = self._cmd_remaining * 16
+        left = 0
+        end = follow.rows
+        for k in range(count - 1, -1, -1):
+            cols = follow.p_cols[k]
+            line_time = self._follow_line_time(cols)
+            lines = end - follow.p_line[k]
+            if time16 > lines * line_time:
+                time16 -= lines * line_time
+                left += lines * cols
+                end = follow.p_line[k]
+                continue
+            left += (time16 * cols + line_time - 1) // line_time
+            break
+        return 0 if left >= total else total - left
+
+    def _follow_remaining_from(self, done: int) -> int:
+        """The T-states of units done.. on the current line kind and cost
+        set (rounded up, at least 1: CE must still clear)."""
+        follow = self._follow
+        k = self._follow_piece(done)
+        row, col = self._follow_row_col(k, done)
+        cols = follow.p_cols[k]
+        line_time = self._follow_line_time(cols)
+        part = ((cols - col) * line_time + cols - 1) // cols
+        time16 = part + self._follow_time_after(follow.p_line[k] + row)
+        return max(1, (time16 + 15) // 16)
+
+    def _follow_retime(self, kind: int) -> None:
+        """Move the time left of a followed command whose pieces differ in
+        width to line kind `kind`, from the units reached (begin_scanline;
+        one width keeps the ratio of the line totals)."""
+        done = self._follow_units_done()
+        self._line_kind = kind
+        self._cmd_remaining = self._follow_remaining_from(done)
+
+    # --- Mode switches --------------------------------------------------
+
     def _follow_mode(self) -> None:
-        """Apply an R#0 or R#1 write to the followed command: a move between
-        the bitmap and the other modes starts a new segment at the unit
-        reached, and a new cost set rescales the time left by the ratio of
-        the line totals (real HB-F1XD CMDG1F: the time outside GRAPHIC 4-7
-        is the command's character or text cost for NX dots per line)."""
+        """Apply an R#0 or R#1 write to a command that follows mode
+        switches: a move between the bitmap and the other modes starts a
+        new segment at the unit reached, and a new cost set rescales the
+        time left (real HB-F1XD CMDG1F: the time outside GRAPHIC 4-7 is
+        the command's character or text cost for NX dots per line)."""
+        follow = self._follow
+        if not follow.mode:
+            return
         bitmap = _is_command_mode(self.regs[0], self.regs[1])
         if bitmap:
             cost_set = _COST_SET_BITMAP
@@ -2553,10 +2958,17 @@ class V9938:
             self._rebuild_follow()
         if cost_set == self._cmd_cost_set:
             return
+        cols = follow.p_cols[len(follow.p_cols) - 1]
+        if len(follow.p_start) > 1:
+            done = self._follow_units_done()
+            self._cmd_cost_set = cost_set
+            self._cmd_line_units = _follow_line_units(follow.cmd, cols, follow.ppb, cost_set)
+            if self._cmd_remaining > 0:
+                self._cmd_remaining = self._follow_remaining_from(done)
+            return
         old_total = self._cmd_line_total()
         self._cmd_cost_set = cost_set
-        follow = self._follow
-        self._cmd_line_units = _follow_line_units(follow.cmd, follow.cols, follow.ppb, cost_set)
+        self._cmd_line_units = _follow_line_units(follow.cmd, cols, follow.ppb, cost_set)
         new_total = self._cmd_line_total()
         if self._cmd_remaining > 0:
             # Rounded up, as the line-kind rescale (CE must still clear).
@@ -2599,34 +3011,6 @@ class V9938:
         rules.append(rule)
         lows.append(low)
 
-    def _follow_units_done(self) -> int:
-        """The units the followed command has reached, from its time left:
-        a line's time is spread evenly over its units."""
-        cols = self._follow.cols
-        total = cols * self._follow.rows
-        if self._cmd_remaining <= 0:
-            return total
-        # PORT-NOTE: the products need 64 bits.
-        line_total = self._cmd_line_total()
-        left = (self._cmd_remaining * 16 * cols + line_total - 1) // line_total
-        if left >= total:
-            return 0
-        return total - left
-
-    def _follow_x(self, index: int) -> int:
-        """The column (byte, or dot for LMMV) of the followed unit `index`."""
-        follow = self._follow
-        return follow.col + (index % follow.cols) * follow.xs
-
-    def _follow_bitmap_addr(self, index: int) -> int:
-        """The GRAPHIC 4/5 address of the followed unit `index`."""
-        follow = self._follow
-        y = follow.dy + (index // follow.cols) * follow.ys
-        col = self._follow_x(index)
-        if follow.cmd == _CMD_LMMV:
-            col //= follow.ppb
-        return (y * _FOLLOW_LINE_BYTES + col % _FOLLOW_LINE_BYTES) & 0x1FFFF
-
     def _follow_last_bitmap_index(self, done: int) -> int:
         """The last unit before `done` written by the bitmap rule, or -1
         when none was."""
@@ -2648,200 +3032,261 @@ class V9938:
         index = self._follow_last_bitmap_index(done)
         if index < 0:
             return 0xFF
-        return self._follow_bitmap_addr(index) & 0xFF
-
-    def _follow_dot_write(self, addr: int, x: int, color: int, log: int) -> None:
-        """Write a followed LMMV dot of X `x` into the byte at `addr`, with
-        the LOG rules of _vram_pixel_write in GRAPHIC 4/5 geometry."""
-        ppb = self._follow.ppb
-        bpp = 8 // ppb
-        shift = (ppb - 1 - x % ppb) * bpp
-        self._log_dot_write(addr, shift, (1 << bpp) - 1, color, log)
-
-    def _follow_source(self, index: int) -> int:
-        """The source byte a followed HMMM reads for unit `index`."""
-        follow = self._follow
-        y = follow.sy + (index // follow.cols) * follow.ys
-        col = follow.scol + (index % follow.cols) * follow.xs
-        return self.vram[(y * _FOLLOW_LINE_BYTES + col % _FOLLOW_LINE_BYTES) & 0x1FFFF]
-
-    def _follow_write(self, addr: int, index: int, x: int) -> None:
-        """Write the followed command's unit `index` at `addr`: HMMV CLR,
-        HMMM its source byte, LMMV the dot of X `x`."""
-        follow = self._follow
-        if follow.cmd == _CMD_LMMV:
-            self._follow_dot_write(addr, x, follow.clr, follow.log)
-        elif follow.cmd == _CMD_HMMM:
-            self.vram[addr] = self._follow_source(index)
-        else:
-            self.vram[addr] = follow.clr
+        x, y = self._follow_index_xy(index)
+        return self._follow_unit_addr(x, y) & 0xFF
 
     def _rebuild_follow(self) -> None:
-        """Restore the followed command's VRAM from the dispatch copy, then
+        """Restore the followed command's VRAM from the undo copy, then
         write each segment's units by its rule. A line-pair segment writes
-        once per line, with the line's last unit in the segment (an LMMV
-        applies LOG once per line; several dots with XOR are not
-        measured)."""
+        once per line run, with the run's last unit (an LMMV applies LOG
+        once per line; several dots with XOR are not measured)."""
+        self._follow_restore_pages()
         follow = self._follow
-        cols = follow.cols
-        total = cols * follow.rows
-        base = self._follow_base
-        size = self._follow_copy_len
-        self.vram[base:base + size] = memoryview(self._follow_copy)[0:size]
+        total = self._follow_total()
         starts = self._follow_seg_start
         count = len(starts)
-        for k in range(count):
-            start = starts[k]
-            end = starts[k + 1] if k + 1 < count else total
+        for s in range(count):
+            start = starts[s]
+            end = starts[s + 1] if s + 1 < count else total
             if start >= end:
                 continue
-            if self._follow_seg_rule[k] == _SEG_BITMAP:
-                for index in range(start, end):
-                    self._follow_write(
-                        self._follow_bitmap_addr(index), index, self._follow_x(index))
+            if self._follow_seg_rule[s] == _SEG_BITMAP:
+                self._follow_write_units(start, end)
                 continue
-            low = self._follow_seg_low[k]
+            low = self._follow_seg_low[s]
             last = self._follow_last_bitmap_index(start)
             if last >= 0:
-                x = self._follow_x(last)
+                x = self._follow_index_xy(last)[0]
             else:
                 x = _FOLLOW_LINE_BYTES * follow.ppb - 1  # L 0xFF: the last dot
-            for row in range(start // cols, (end - 1) // cols + 1):
-                y = follow.dy + row * follow.ys
-                index = min(end - 1, row * cols + cols - 1)
-                self._follow_write((((y >> 1) << 8) | low) & 0x1FFFF, index, x)
+            for k, _first, span_end in self._follow_spans(start, end):
+                row, col = self._follow_row_col(k, span_end - 1)
+                y = follow.p_dy[k] + row * follow.ys
+                self._follow_put(k, row, col, (((y >> 1) << 8) | low) & 0x1FFFF, x)
 
-    def _follow_set_ny(self, index: int, value: int) -> None:
-        """Take an R#42 or R#43 write to a followed command as the lines
-        left, the line in progress included (real HB-F1XD CMDREG2 case N:
-        NY = 10 after 33 lines and 98 bytes gave 43 lines; openMSX also
-        counts the live NY down per line).
+    # --- Register writes ------------------------------------------------
 
-        Before any such write the NY register holds the value written back
-        at dispatch (NY minus the rows), so the live NY is the register
-        plus the rows minus the lines done; after one it holds the live NY
-        of that write (ny_mark lines done). The written byte replaces bits
-        7-0 (R#42) or 9-8 (R#43) of the live NY, and the register keeps
-        that live NY, so a command dispatched next starts from the value
-        written. DY, SY and NY get the end values when the command runs out
-        (_follow_end_write_back).
+    def _follow_steer(self, index: int, value: int) -> None:
+        """Take a write to R#`index` (R#32-R#43) while the followed command
+        runs (real HB-F1XD CMDREG2 case N, CMDREG3; SX and SY as openMSX,
+        not measured). A register the command does not use is only stored.
+
+        NY, DY and SY are live values: the write replaces bits 7-0 or 9-8 of
+        the value at the line in progress (_merge_reg10), and the register
+        holds that value until the command ends (_follow_end_write_back).
+        From the unit reached, the command then takes the new values
+        (_follow_replan), VRAM is redrawn (_follow_redraw), and the time of
+        the lines after the line in progress changes with their widths.
         """
         follow = self._follow
-        lines_done = self._follow_units_done() // follow.cols
-        live = self._follow_live_ny(lines_done)
-        if index == _R_NY_LO:
-            live = (live & 0x300) | value
+        cmd = follow.cmd
+        reg = (index - 32) & 0x0E  # the pair: _REG_SX .. _REG_NY
+        copies = cmd == _CMD_HMMM or cmd == _CMD_LMMM or cmd == _CMD_YMMM
+        if ((reg == _REG_SX and cmd != _CMD_HMMM and cmd != _CMD_LMMM)
+                or (reg == _REG_SY and not copies)
+                or (reg == _REG_NX and cmd == _CMD_YMMM)):
+            self.cmd_regs[index - 32] = value
+            return
+        done = self._follow_units_done()
+        k = self._follow_piece(done)
+        row, col = self._follow_row_col(k, done)
+        line = follow.p_line[k] + row
+        dy = (follow.p_dy[k] + row * follow.ys) & 0x3FF
+        sy = (follow.p_sy[k] + row * follow.ys) & 0x3FF
+        ny = (follow.p_ny[k] - row) & 0x3FF
+        if reg == _REG_DY:
+            dy = _merge_reg10(dy, index, value)
+            self._set_cmd_reg10(_REG_DY, dy)
+        elif reg == _REG_SY:
+            sy = _merge_reg10(sy, index, value)
+            self._set_cmd_reg10(_REG_SY, sy)
+        elif reg == _REG_NY:
+            ny = _merge_reg10(ny, index, value)
+            self._set_cmd_reg10(_REG_NY, ny)
         else:
-            live = (live & 0xFF) | ((value & 0x03) << 8)
-        rows = self._follow_rows_for_ny(live, lines_done)
-        old_rows = follow.rows
-        self._follow_resize(rows)
-        # The time left changes by whole lines, rounded up when lines are
-        # added (CE must still clear). Both divisions take non-negative
-        # operands, so a truncating divide gives the same result.
+            self.cmd_regs[index - 32] = value
+        follow.steered = True
+        old = _clone_follow(follow)
+        old_after = self._follow_time_after(line)
+        self._follow_replan(k, done, col, line, dy, sy, ny)
+        if (follow.rows == old.rows and follow.p_start == old.p_start
+                and follow.p_col == old.p_col and follow.p_cols == old.p_cols
+                and follow.p_sx == old.p_sx and follow.p_dy == old.p_dy
+                and follow.p_sy == old.p_sy):
+            return  # the same units in the same places (p_ny alone may differ)
+        self._follow_save_from(k)
+        self._follow_redraw(old, done)
+        delta = self._follow_time_after(line) - old_after
+        # The line in progress keeps its width, so its time does not
+        # change; rounded up when time is added (CE must still clear).
         # PORT-NOTE: the products need 64 bits.
-        line_total = self._cmd_line_total()
-        if rows >= old_rows:
-            added = ((rows - old_rows) * line_total + 15) // 16
-            remaining = self._cmd_remaining + added
+        if delta >= 0:
+            remaining = self._cmd_remaining + (delta + 15) // 16
         else:
-            removed = ((old_rows - rows) * line_total) // 16
-            remaining = self._cmd_remaining - removed
+            remaining = self._cmd_remaining - (-delta) // 16
         self._cmd_remaining = max(1, remaining)
-        self._set_cmd_reg10(_REG_NY, live)  # sets R#42 and R#43
-        follow.ny_mark = lines_done
+        last = len(follow.p_cols) - 1
+        self._cmd_line_units = _follow_line_units(
+            cmd, follow.p_cols[last], follow.ppb, self._cmd_cost_set)
 
-    def _follow_live_ny(self, lines_done: int) -> int:
-        """The live NY of a followed command after `lines_done` lines: the
-        register plus the rows not yet done before any NY write, else the
-        register counted down from the last write (ny_mark)."""
-        follow = self._follow
-        reg = self._cmd_reg10(_REG_NY)
-        if follow.ny_mark < 0:
-            return (reg + follow.rows - lines_done) & 0x3FF
-        # 10-bit count down; the 0x400 keeps the operand non-negative.
-        since = (lines_done - follow.ny_mark) & 0x3FF
-        return (reg + 0x400 - since) & 0x3FF
-
-    def _follow_rows_for_ny(self, live: int, lines_done: int) -> int:
-        """The lines a followed command gets when NY `live` is written after
-        `lines_done` lines: those done plus `live` from the line in
-        progress, clipped at line 0 when it moves up."""
+    def _follow_replan(self, k: int, done: int, col: int, line: int,
+                       dy: int, sy: int, ny: int) -> None:
+        """Make the pieces after unit `done` (column `col` of line `line`,
+        in piece k) run from live DY, SY and NY at that line: the rest of
+        the line keeps piece k's X and width, and the lines after it take
+        the X and width of the registers (_follow_register_x)."""
         follow = self._follow
         ys = follow.ys
         diy = ys < 0
-        dy = (follow.dy + lines_done * ys) & 0x3FF
-        if follow.cmd == _CMD_HMMM:
-            sy = (follow.sy + lines_done * ys) & 0x3FF
-            return lines_done + _clip_ny_pair(sy, dy, live, diy)
-        return lines_done + _clip_ny(dy, live, diy)
+        if follow.cmd == _CMD_HMMM or follow.cmd == _CMD_LMMM or follow.cmd == _CMD_YMMM:
+            left = _clip_ny_pair(sy, dy, ny, diy)
+        else:
+            left = _clip_ny(dy, ny, diy)
+        if left > _FOLLOW_MAX_ROWS - line:
+            left = _FOLLOW_MAX_ROWS - line
+        self._follow_cut_after(k)
+        row = line - follow.p_line[k]
+        same_y = (dy == (follow.p_dy[k] + row * ys) & 0x3FF
+                  and sy == (follow.p_sy[k] + row * ys) & 0x3FF)
+        if same_y:
+            follow.p_ny[k] = (ny + row) & 0x3FF
+        elif done == follow.p_start[k]:  # row is 0
+            follow.p_dy[k] = dy
+            follow.p_sy[k] = sy
+            follow.p_ny[k] = ny
+        else:
+            self._follow_add_piece(done, col, line, follow.p_col[k], follow.p_cols[k],
+                                   follow.p_sx[k], dy, sy, ny)
+        follow.rows = line + left
+        if left == 1:
+            return
+        x, cols, sx = self._follow_register_x()
+        j = len(follow.p_start) - 1
+        if x == follow.p_col[j] and cols == follow.p_cols[j] and sx == follow.p_sx[j]:
+            return
+        self._follow_add_piece(done + follow.p_cols[j] - col, 0, line + 1, x, cols, sx,
+                               (dy + ys) & 0x3FF, (sy + ys) & 0x3FF, (ny - 1) & 0x3FF)
 
-    def _follow_resize(self, rows: int) -> None:
-        """Give the followed command `rows` lines. With one bitmap segment
-        only the units added are written, or the units dropped restored
-        from the dispatch copy, so CPU writes elsewhere stay; after a mode
-        switch the whole area is rebuilt."""
+    def _follow_cut_after(self, k: int) -> None:
+        """Drop the pieces after piece k."""
         follow = self._follow
-        old_total = follow.cols * follow.rows
-        new_total = follow.cols * rows
-        self._follow_grow_copy(rows)
-        follow.rows = rows
+        while len(follow.p_start) > k + 1:
+            follow.p_start.pop()
+            follow.p_skip.pop()
+            follow.p_line.pop()
+            follow.p_col.pop()
+            follow.p_cols.pop()
+            follow.p_sx.pop()
+            follow.p_dy.pop()
+            follow.p_sy.pop()
+            follow.p_ny.pop()
+
+    def _follow_add_piece(self, start: int, skip: int, line: int, col: int, cols: int,
+                          sx: int, dy: int, sy: int, ny: int) -> None:
+        follow = self._follow
+        follow.p_start.append(start)
+        follow.p_skip.append(skip)
+        follow.p_line.append(line)
+        follow.p_col.append(col)
+        follow.p_cols.append(cols)
+        follow.p_sx.append(sx)
+        follow.p_dy.append(dy)
+        follow.p_sy.append(sy)
+        follow.p_ny.append(ny)
+
+    def _follow_register_x(self) -> tuple[int, int, int]:
+        """The first X (dot or byte column), the units and the source X of
+        a line that starts now, from DX, SX and NX, clipped as at dispatch.
+        A command without a source keeps the source X of its last piece."""
+        follow = self._follow
+        regs = self.cmd_regs
+        dix = follow.xs < 0
+        dx = regs[4] | ((regs[5] & 0x01) << 8)
+        nx = regs[8] | ((regs[9] & 0x03) << 8)
+        ppb = follow.ppb
+        bpl = follow.bpl
+        cmd = follow.cmd
+        if cmd == _CMD_HMMM or cmd == _CMD_LMMM:
+            sx = regs[0] | ((regs[1] & 0x01) << 8)
+            if cmd == _CMD_HMMM:
+                return dx // ppb, _clip_nx_byte_pair(sx, dx, nx, dix, ppb, bpl), sx
+            return dx, _clip_nx_dot_pair(sx, dx, nx, dix, bpl * ppb), sx
+        sx = follow.p_sx[len(follow.p_sx) - 1]
+        if cmd == _CMD_LMMV:
+            return dx, _clip_nx_dot(dx, nx, dix, bpl * ppb), sx
+        if cmd == _CMD_YMMM:  # to the line edge, NX unused
+            return dx // ppb, _clip_nx_byte(dx, 0, dix, ppb, bpl), sx
+        return dx // ppb, _clip_nx_byte(dx, nx, dix, ppb, bpl), sx
+
+    def _follow_redraw(self, old: _BlockFollow, done: int) -> None:
+        """Redraw VRAM after the plan changed from unit `done` on (`old` is
+        the plan before). After a mode switch the whole area is rebuilt
+        from the undo copy. Else the bytes the old plan wrote from `done` on
+        get their copied values back, the units before `done` on those lines
+        are written again (they may share a byte with them), and the new
+        units from `done` on are written; CPU writes elsewhere stay."""
         if len(self._follow_seg_rule) > 1 or self._follow_seg_rule[0] != _SEG_BITMAP:
             self._rebuild_follow()
             return
-        for index in range(old_total, new_total):
-            self._follow_write(self._follow_bitmap_addr(index), index, self._follow_x(index))
-        base = self._follow_base
-        size = self._follow_copy_len
-        for index in range(new_total, old_total):
-            addr = self._follow_bitmap_addr(index)
-            if base <= addr < base + size:
-                self.vram[addr] = self._follow_copy[addr - base]
+        new = self._follow
+        line_mask = _VRAM_SIZE // new.bpl - 1
+        restored: set[int] = set()
+        lines: set[int] = set()
+        self._follow = old  # address the old plan's units
+        for k, lo, hi in self._follow_spans(done, self._follow_total()):
+            row, col = self._follow_row_col(k, lo)
+            y = old.p_dy[k] + row * old.ys
+            lines.add(y & line_mask)
+            for i in range(hi - lo):
+                restored.add(self._follow_unit_addr(old.p_col[k] + (col + i) * old.xs, y))
+        self._follow = new
+        copy = self._follow_copy
+        for addr in restored:
+            self.vram[addr] = copy[addr]
+        for k, lo, hi in self._follow_spans(0, done):
+            row = self._follow_row_col(k, lo)[0]
+            if (new.p_dy[k] + row * new.ys) & line_mask in lines:
+                self._follow_write_span(k, lo, hi)
+        self._follow_write_units(done, self._follow_total())
 
     def _follow_end_write_back(self) -> None:
-        """At the natural end of a followed command that took an NY write,
-        leave DY (and SY for HMMM) past its last line and NY counted down
-        from the live NY of the last write."""
+        """At the natural end of a followed command that took a register
+        write, leave DY (and SY for a copy) past its last line, NY counted
+        down from the live NY of its last piece, and (HMMM, LMMM) the X
+        that S#8/S#9 read at SX, as openMSX reloads it at each line end."""
         follow = self._follow
-        rows = follow.rows
-        self._set_cmd_reg10(_REG_DY, follow.dy + rows * follow.ys)
-        if follow.cmd == _CMD_HMMM:
-            self._set_cmd_reg10(_REG_SY, follow.sy + rows * follow.ys)
-        self._set_cmd_reg10(_REG_NY, self._cmd_reg10(_REG_NY) - (rows - follow.ny_mark))
-
-    def _follow_grow_copy(self, rows: int) -> None:
-        """Extend the dispatch copy to the line pairs `rows` lines reach:
-        the lines added have not been written by the command yet, so they
-        are copied from VRAM as they are now."""
-        follow = self._follow
-        base, end = _follow_copy_span(follow.dy, follow.ys, rows)
-        old_base = self._follow_base
-        old_end = old_base + self._follow_copy_len
-        if base >= old_base and end <= old_end:
-            return
-        if base > old_base:
-            base = old_base
-        if end < old_end:
-            end = old_end
-        grown = bytearray(self.vram[base:old_base])
-        grown += self._follow_copy[0:self._follow_copy_len]
-        grown += self.vram[old_end:end]
-        self._follow_copy[0:end - base] = grown
-        self._follow_copy_len = end - base
-        self._follow_base = base
+        k = len(follow.p_start) - 1
+        lines = follow.rows - follow.p_line[k]
+        self._set_cmd_reg10(_REG_DY, follow.p_dy[k] + lines * follow.ys)
+        cmd = follow.cmd
+        if cmd == _CMD_HMMM or cmd == _CMD_LMMM or cmd == _CMD_YMMM:
+            self._set_cmd_reg10(_REG_SY, follow.p_sy[k] + lines * follow.ys)
+        self._set_cmd_reg10(_REG_NY, follow.p_ny[k] - lines)
+        if cmd == _CMD_HMMM or cmd == _CMD_LMMM:
+            regs = self.cmd_regs
+            self._status8 = regs[0]
+            self._status9 = 0xFE | (regs[1] & 0x01)
 
     def _follow_running_x(self) -> int:
-        """The 9-bit X that S#8/S#9 read: for a running followed HMMM the
-        dot X of the source byte reached (SX plus 2 dots per byte of the
-        line in progress; real HB-F1XD CMDSCAN10 case 1: EC during, SX
-        after), else the X the last command left."""
+        """The 9-bit X that S#8/S#9 read. During a followed HMMM or LMMM it
+        is the source X reached: SX plus the dots done in the line in
+        progress (real HB-F1XD CMDSCAN10 case 1, CMDSCAN13: SX after the
+        end). During an LMCM it is the X of the next dot to fetch
+        (CMDSCAN13). Else it is the X the last command left."""
         x = ((self._status9 & 1) << 8) | self._status8
+        if not self._cmd_active:
+            return x
+        if self._cmd_code == _CMD_LMCM:
+            return self._cmd_sx & 0x1FF
         follow = self._follow
-        if self._follow_active and self._cmd_active and follow.cmd == _CMD_HMMM:
+        if self._follow_active and (follow.cmd == _CMD_HMMM or follow.cmd == _CMD_LMMM):
             done = self._follow_units_done()
+            k = self._follow_piece(done)
+            col = self._follow_row_col(k, done)[1]
+            step = follow.ppb if follow.cmd == _CMD_HMMM else 1
             # PORT-NOTE: x is signed (xs -1 steps left past 0); compute it
             # in a signed type before the 9-bit mask.
-            x += (done % follow.cols) * follow.ppb * follow.xs
+            x = follow.p_sx[k] + col * step * follow.xs
         return x & 0x1FF
 
     def _cmd_hmmv_non_bitmap(self, ops: _CmdOperands) -> None:
@@ -2877,11 +3322,8 @@ class V9938:
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
         src_col = sx // self._cmd_ppb
         dst_col = dx // self._cmd_ppb
-        if (not dst_ext and not src_ext and self._cmd_bpl == _FOLLOW_LINE_BYTES
-                and byte_cols and actual_ny):
-            self._start_follow(_BlockFollow(
-                cmd=_CMD_HMMM, col=dst_col, xs=xs, cols=byte_cols, dy=dy,
-                ys=ys, rows=actual_ny, scol=src_col, sy=sy, ppb=self._cmd_ppb))
+        if not dst_ext and not src_ext:
+            self._start_follow(_CMD_HMMM, ops, dst_col, byte_cols, actual_ny, 0)
         if not dst_ext:
             # _vram_byte_addr_col inlined (hot path): R#0 cannot change
             # while this loop runs, so the planar test is made once.
@@ -2924,6 +3366,8 @@ class V9938:
         byte_cols = _clip_nx_byte(dx, 0, dix, self._cmd_ppb, self._cmd_bpl)
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
         start_col = dx // self._cmd_ppb
+        if not dst_ext and not src_ext:
+            self._start_follow(_CMD_YMMM, ops, start_col, byte_cols, actual_ny, 0)
         if not dst_ext:
             # _vram_byte_addr_col inlined (hot path): R#0 cannot change
             # while this loop runs, so the planar test is made once.

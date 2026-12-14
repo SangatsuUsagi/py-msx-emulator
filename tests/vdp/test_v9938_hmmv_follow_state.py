@@ -56,16 +56,14 @@ def _engine(path: str, value: object) -> Callable[[dict[str, Any]], None]:
     return change
 
 
-def _copy_past_128_kb(state: dict[str, Any]) -> None:
-    # Without the check, the next mode switch grows VRAM past 128 KB.
-    follow = state["cmd_engine"]["follow"]
-    follow["base"] = 0x1FF00
-    follow["copy"] = bytearray(0x20000)
-
-
 def _short_copy(state: dict[str, Any]) -> None:
     follow = state["cmd_engine"]["follow"]
     follow["copy"] = follow["copy"][:-1]
+
+
+def _falling_pages(state: dict[str, Any]) -> None:
+    follow = state["cmd_engine"]["follow"]
+    follow["pages"] = list(reversed(follow["pages"]))
 
 
 def _uneven_segment_lists(state: dict[str, Any]) -> None:
@@ -79,28 +77,60 @@ def _falling_starts(state: dict[str, Any]) -> None:
     follow["seg_low"] = [0, 0x1E, 0]
 
 
+def _uneven_piece_lists(state: dict[str, Any]) -> None:
+    state["cmd_engine"]["follow"]["p_dy"].append(0)
+
+
+def _second_piece(**changes: int) -> Callable[[dict[str, Any]], None]:
+    """A second piece from line 5 (unit 640), with `changes` applied."""
+    def change(state: dict[str, Any]) -> None:
+        follow = state["cmd_engine"]["follow"]
+        piece = {"p_start": 640, "p_skip": 0, "p_line": 5, "p_col": 0, "p_cols": 128,
+                 "p_sx": 0, "p_dy": 305, "p_sy": 0, "p_ny": 35}
+        piece.update(changes)
+        for key, value in piece.items():
+            follow[key].append(value)
+    change.__name__ = "second_piece_" + "_".join(changes)
+    return change
+
+
 def _inactive_with_values(state: dict[str, Any]) -> None:
     follow = state["cmd_engine"]["follow"]
     follow["active"] = False
 
 
+def test_a_valid_second_piece_loads() -> None:
+    state = _followed_state()
+    _second_piece()(state)
+    parse_v9938_state(state)
+
+
 @pytest.mark.parametrize("change", [
-    _copy_past_128_kb,
     _short_copy,
-    _set("base", 0),
+    _falling_pages,
     _set("seg_start", []),
     _uneven_segment_lists,
     _falling_starts,
     _set("seg_start", [5, 40]),
     _set("seg_start", [0, 99999]),
     _set("seg_low", [7, 0x1E]),
-    _set("cmd", 0x8),
+    _set("cmd", 0x7),
     _set("ppb", 3),
+    _set("bpl", 200),
+    _set("planar", True),
+    _set("rows", 0),
     _engine("cost_set", 0),
     _engine("line_units", 128),
     _set("xs", 0),
-    _set("cols", 0),
-    _set("dy", 1000),
+    _set("p_cols", [0]),
+    _set("p_start", [3]),
+    _set("p_skip", [130]),
+    _set("p_start", []),
+    _uneven_piece_lists,
+    _second_piece(p_start=641),
+    _second_piece(p_line=0),
+    _second_piece(p_skip=3),
+    _second_piece(p_cols=64, p_skip=3, p_start=643),
     _inactive_with_values,
     _engine("active", False),
     _engine("code", 0x8),
@@ -110,6 +140,17 @@ def test_an_inconsistent_follow_state_is_not_loaded(
 ) -> None:
     state = _followed_state()
     change(state)
+    with pytest.raises(SchemaError, match="cmd_engine"):
+        parse_v9938_state(state)
+
+
+def _not_mode_with_a_line_pair_segment(state: dict[str, Any]) -> None:
+    state["cmd_engine"]["follow"]["mode"] = False
+
+
+def test_a_line_pair_segment_needs_a_command_that_follows_mode_switches() -> None:
+    state = _followed_state()
+    _not_mode_with_a_line_pair_segment(state)
     with pytest.raises(SchemaError, match="cmd_engine"):
         parse_v9938_state(state)
 

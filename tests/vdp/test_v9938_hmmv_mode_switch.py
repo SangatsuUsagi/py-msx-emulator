@@ -50,7 +50,7 @@ def _tick_to(vdp: V9938, total: int, done: int) -> None:
     """Tick until the followed command has reached `done` of its `total`
     units (the line kind does not change): a line's time (units x U + L) / 16
     of the cost set in force is spread over its units."""
-    cols = vdp._follow.cols
+    cols = vdp._follow.p_cols[0]
     target = (total - done) * vdp._cmd_line_total() // (16 * cols)
     vdp.tick(vdp._cmd_remaining - target)
 

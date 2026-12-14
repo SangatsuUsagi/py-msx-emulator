@@ -2694,35 +2694,31 @@
           "minimum": 0,
           "maximum": 15
         },
-        "col": {
+        "ppb": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 511
+          "minimum": 1,
+          "maximum": 4
+        },
+        "bpl": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "planar": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "boolean"
         },
         "xs": {
           "type": "integer",
           "minimum": -1,
           "maximum": 1
         },
-        "cols": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 512
-        },
-        "dy": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1023
-        },
         "ys": {
           "type": "integer",
           "minimum": -1,
           "maximum": 1
-        },
-        "rows": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 2047
         },
         "clr": {
           "type": "integer",
@@ -2734,25 +2730,93 @@
           "minimum": 0,
           "maximum": 15
         },
-        "scol": {
+        "rows": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 127
+          "maximum": 65535
         },
-        "sy": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1023
+        "steered": {
+          "type": "boolean"
         },
-        "ppb": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 4
+        "p_start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33553920
+          }
         },
-        "base": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 131071
+        "p_skip": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_line": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "p_col": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_cols": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 512
+          }
+        },
+        "p_sx": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_dy": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "p_sy": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "p_ny": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
         },
         "copy": {
           "type": "string",
@@ -2765,7 +2829,7 @@
           "items": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1048064
+            "maximum": 33553920
           }
         },
         "seg_rule": {
@@ -2783,31 +2847,33 @@
             "minimum": 0,
             "maximum": 255
           }
-        },
-        "ny_mark": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
         }
       },
       "required": [
         "active",
-        "base",
+        "bpl",
         "clr",
         "cmd",
-        "col",
-        "cols",
         "copy",
-        "dy",
         "log",
-        "ny_mark",
+        "mode",
+        "p_col",
+        "p_cols",
+        "p_dy",
+        "p_line",
+        "p_ny",
+        "p_skip",
+        "p_start",
+        "p_sx",
+        "p_sy",
+        "pages",
+        "planar",
         "ppb",
         "rows",
-        "scol",
         "seg_low",
         "seg_rule",
         "seg_start",
-        "sy",
+        "steered",
         "xs",
         "ys"
       ],
