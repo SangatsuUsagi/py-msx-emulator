@@ -46,6 +46,7 @@ from msx.machine_spec import (
     ExpandedExtensionOverlay,
     ExpandedSubslotDevice,
     ExtensionOverlay,
+    FdcMotorTiming,
     MachineLoadError,
     MachineSpec,
     MapperPortForm,
@@ -1108,7 +1109,10 @@ def _build_fdc(config: _ResolvedConfig) -> "FloppyDisk":
     if spec.fdc.controller == "tc8566af":
         device = TC8566AFInterface(TC8566AF(drives=drives), drives, disk_rom=disk_rom)
     else:
-        device = SonyPhilipsInterface(WD2793(), drives, disk_rom=disk_rom)
+        device = SonyPhilipsInterface(
+            WD2793(), drives, disk_rom=disk_rom,
+            instant=spec.fdc_motor_timing is FdcMotorTiming.INSTANT,
+        )
     # _resolve already rejected a disk for a drive the machine lacks.
     for idx in range(len(drives)):
         disk = config.disks.get(idx)

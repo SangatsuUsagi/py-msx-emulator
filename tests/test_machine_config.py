@@ -19,6 +19,7 @@ from host.machine_config import (
     load_machine_spec,
 )
 from msx.boundary import STATUS_NO_TAPE_PORT, MediaId, MediaImage, RomImage, RtcTime
+from msx.fdc.interface import SonyPhilipsInterface
 from msx.input import InputFrame
 from msx.machine_config import encode_machine_config, parse_machine_config
 from msx.machine_loader import build_machine
@@ -26,6 +27,7 @@ from msx.machine_spec import (
     PSG_VOLUME_TABLE_AY8910,
     ExpandedSubslotDevice,
     ExtensionOverlay,
+    FdcMotorTiming,
     MachineLoadError,
     RomEntry,
 )
@@ -105,9 +107,9 @@ def test_machine_properties_are_integers() -> None:
 # The canonical documents' SHA-256, recorded at format version 2. The video
 # standard and the keyboard layout stay text in the document.
 _DOCUMENT_SHA256 = {
-    "cbios_msx1_eu": "f25d48e641cf4c5c5436cbcbc420237dfff76fb67c3b97187809405a48b12d1a",
-    "cbios_msx1_jp": "9681946b7887cd33f4a77518ee506a0714b19bafa29da47f6091b8c33b7a1486",
-    "hb_f1xd": "6982c404ee971483f8d3e5e7d5b429c03c0fa9c3f7ee4c27309a07a67003676d",
+    "cbios_msx1_eu": "ba71703c3090c918d176f2f8e788b144c1f25911249759ad0197b7cbc076e929",
+    "cbios_msx1_jp": "893a4aa03fc14645b7686607d4da959dc4f4a0de55ef2f74ebd06a6e8d276a16",
+    "hb_f1xd": "ede2019fae008a6984d4918c2e9f4f6434f2be31c4f083c4605772fbcd9dfce7",
 }
 
 
@@ -308,6 +310,7 @@ def format_1_config(machine_id: str = "hb_10", keep_printer_port: bool = False):
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     del document["machine"]["cassette_port"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_printer_port:
@@ -331,6 +334,7 @@ def format_2_config(machine_id: str = "hb_10", keep_cassette_port: bool = False)
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_cassette_port:
         del document["machine"]["cassette_port"]
@@ -353,6 +357,7 @@ def format_3_config(machine_id: str = "cbios_msx2", keep_subslot: bool = False):
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_subslot:
         del document["machine"]["ram_mapper_subslot"]
     config.document = json.dumps(document).encode("utf-8")
@@ -386,6 +391,7 @@ def format_4_config(machine_id: str = "hb_f1xd", keep_mapper_io: bool = False):
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_mapper_io:
         del document["machine"]["mapper_io"]
     config.document = json.dumps(document).encode("utf-8")
@@ -427,6 +433,7 @@ def format_5_config(machine_id: str = "hb_f1xd", keep_psg_read_back: bool = Fals
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_psg_read_back:
         del document["machine"]["psg_read_back"]
     config.document = json.dumps(document).encode("utf-8")
@@ -470,6 +477,7 @@ def format_6_config(machine_id: str = "hb_f1xd", keep_rtc_read_back: bool = Fals
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -510,6 +518,7 @@ def format_7_config(machine_id: str = "hb_f1xd", keep_psg_pin67_read: bool = Fal
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -547,6 +556,7 @@ def format_8_config(machine_id: str = "hb_10", keep_psg_keyboard_layout: bool = 
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_psg_keyboard_layout:
         del document["machine"]["psg_keyboard_layout"]
     config.document = json.dumps(document).encode("utf-8")
@@ -1164,6 +1174,7 @@ def format_9_config(machine_id: str = "hb_10", keep_cartridge_sound_gain: bool =
     document["format_version"] = 9
     del document["machine"]["audio_lowpass_hz"]
     del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_cartridge_sound_gain:
         del document["machine"]["cartridge_sound_gain"]
     config.document = json.dumps(document).encode("utf-8")
@@ -1184,7 +1195,11 @@ def test_a_format_9_document_with_cartridge_sound_gain_is_rejected() -> None:
         build_machine(format_9_config(keep_cartridge_sound_gain=True))
 
 
-def format_10_config(machine_id: str = "hb_f1xd", keep_psg_volume_table: bool = False):
+def format_10_config(
+    machine_id: str = "hb_f1xd",
+    keep_psg_volume_table: bool = False,
+    keep_fdc_motor_timing: bool = False,
+):
     """A machine's config with its document written as format version 10."""
     spec = _spec(machine_id)
     config = load_machine_config(spec, **_overrides(spec)).config
@@ -1192,6 +1207,8 @@ def format_10_config(machine_id: str = "hb_f1xd", keep_psg_volume_table: bool = 
     document["format_version"] = 10
     if not keep_psg_volume_table:
         del document["machine"]["psg_volume_table"]
+    if not keep_fdc_motor_timing:
+        del document["machine"]["fdc_motor_timing"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -1261,3 +1278,42 @@ def test_the_core_reports_the_machines_low_pass_cutoff(machine_id: str, cutoff: 
     value = machine.audio_lowpass_hz()
     assert type(value) is int
     assert value == cutoff
+
+
+# --- machine-loader "A machine document declares the FDC motor timing" ---
+
+def test_the_fdc_motor_timing_default_is_timed() -> None:
+    assert json.loads(_document("hb_f1xd"))["machine"]["fdc_motor_timing"] == "timed"
+
+
+def test_a_format_10_document_has_timed_motor_timing() -> None:
+    config = format_10_config()
+    assert parse_machine_config(config.document).spec.fdc_motor_timing is FdcMotorTiming.TIMED
+    machine = build_machine(config)
+    assert isinstance(machine.fdc, SonyPhilipsInterface)
+    assert machine.fdc._instant is False
+
+
+def test_a_format_10_document_with_fdc_motor_timing_is_rejected() -> None:
+    with pytest.raises(MachineLoadError, match="fdc_motor_timing"):
+        build_machine(format_10_config(keep_fdc_motor_timing=True))
+
+
+def test_a_bad_fdc_motor_timing_is_rejected() -> None:
+    spec = _spec("hb_f1xd")
+    config = load_machine_config(spec, **_overrides(spec)).config
+    document = json.loads(config.document)
+    document["machine"]["fdc_motor_timing"] = "fast"
+    config.document = json.dumps(document).encode("utf-8")
+    with pytest.raises(MachineLoadError, match="fdc_motor_timing"):
+        build_machine(config)
+
+
+def test_the_fdc_motor_timing_round_trips_and_reaches_the_interface() -> None:
+    spec = _spec("hb_f1xd")
+    spec.fdc_motor_timing = FdcMotorTiming.INSTANT
+    config = load_machine_config(spec, **_overrides(spec)).config
+    assert parse_machine_config(config.document).spec.fdc_motor_timing is FdcMotorTiming.INSTANT
+    machine = build_machine(config)
+    assert isinstance(machine.fdc, SonyPhilipsInterface)
+    assert machine.fdc._instant is True

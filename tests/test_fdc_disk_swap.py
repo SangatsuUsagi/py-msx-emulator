@@ -14,7 +14,8 @@ _2DD = 737280
 
 
 def _iface() -> SonyPhilipsInterface:
-    iface = SonyPhilipsInterface(WD2793(), [DiskDrive()], disk_rom=bytes(16384))
+    # instant: READY follows the disk alone (no clock runs here to spin up).
+    iface = SonyPhilipsInterface(WD2793(), [DiskDrive()], disk_rom=bytes(16384), instant=True)
     finish_type1(iface.controller)  # the power-on RESTORE
     return iface
 
@@ -71,7 +72,9 @@ def test_swap_on_non_selected_drive_does_not_abort_selected_drives_transfer(
 ) -> None:
     controller = WD2793()
     drive_a, drive_b = DiskDrive(), DiskDrive()
-    iface = SonyPhilipsInterface(controller, [drive_a, drive_b], disk_rom=bytes(16384))
+    iface = SonyPhilipsInterface(
+        controller, [drive_a, drive_b], disk_rom=bytes(16384), instant=True
+    )
     finish_type1(controller)  # the power-on RESTORE
     iface.mount(dsk_image(_blank(tmp_path / "a.dsk", first_byte=0x11)), 0)
     iface.mount(dsk_image(_blank(tmp_path / "b.dsk")), 1)
@@ -89,7 +92,9 @@ def test_swap_on_non_selected_drive_does_not_abort_selected_drives_transfer(
 def test_swap_on_selected_drive_still_aborts(tmp_path: Path) -> None:
     controller = WD2793()
     drive_a, drive_b = DiskDrive(), DiskDrive()
-    iface = SonyPhilipsInterface(controller, [drive_a, drive_b], disk_rom=bytes(16384))
+    iface = SonyPhilipsInterface(
+        controller, [drive_a, drive_b], disk_rom=bytes(16384), instant=True
+    )
     finish_type1(controller)  # the power-on RESTORE
     iface.mount(dsk_image(_blank(tmp_path / "a.dsk", first_byte=0x11)), 0)
     assert controller.drive is drive_a

@@ -91,6 +91,9 @@ class SonyPhilipsConnectionState(TypedDict):
     stop_flag: bool
     # The delay will set stop_flag at its flag time (start + 1.96 s).
     stop_flag_pending: bool
+    # CPU cycles left until the drive is up to speed (0: up to speed, or the
+    # drive is stopped).
+    spin_ready_cycles_left: int
 
 
 class TC8566AFConnectionState(TypedDict):
@@ -156,6 +159,13 @@ SONY_DRIVE_NONE: int = 0x03     # bits 1-0 = 11: no drive selected
 SONY_STOP_FLAG_DELAY_CYCLES: int = CPU_CLOCK_HZ * 1960 // 1000
 SONY_MOTOR_BIT_HOLD_CYCLES: int = CPU_CLOCK_HZ * 2080 // 1000
 SONY_MOTOR_OFF_DELAY_CYCLES: int = SONY_STOP_FLAG_DELAY_CYCLES + SONY_MOTOR_BIT_HOLD_CYCLES
+# The drive's READY output (real HB-F1XD, FDCSPIN.BAS 2026-12-14): a
+# motor-on write to a stopped drive gives READY 479 ms later. After a
+# motor-off write the drive keeps turning, and READY, while the motor-off
+# delay runs (SONY_MOTOR_OFF_DELAY_CYCLES, 4.04 s): FDCSPIN read READY for
+# 2034 ms from a point about 1986 ms after the write (the BASIC time
+# between its cases 1 and 2, from an emulator run with the same 22 entries).
+SONY_SPIN_UP_CYCLES: int = CPU_CLOCK_HZ * 479 // 1000
 
 
 class FloppyDiskState(Generic[S]):
@@ -467,8 +477,12 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         controller: WD2793,
         drives: list[DiskDrive],
         disk_rom: bytes | None = None,
+        instant: bool = False,
     ):
         super().__init__(controller, drives, disk_rom)
+        # instant (MachineConfig fdc_motor_timing "instant", for benchmarks):
+        # no spin model, the WD2793 READY input stays high.
+        self._instant = instant
         # The concrete controller, kept so register accesses need no
         # narrowing from the base class's FdcController type.
         self._wd = controller
@@ -483,6 +497,11 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._stop_flag_pending = False
         # Bit 2 reads 0 while set.
         self._stop_flag = False
+        # Spin model: the drive turns while the written motor bit is 1 or
+        # the motor-off delay runs (the same delay that holds bit 7 of the
+        # read-back); it is up to speed while it turns, from _spin_ready_at
+        # on.
+        self._spin_ready_at = 0
 
     def attach_clock(self, clock: CoreClock) -> None:
         super().attach_clock(clock)
@@ -507,6 +526,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             "motor_off_cycles_left": left,
             "stop_flag": flag,
             "stop_flag_pending": pending,
+            "spin_ready_cycles_left": self._spin_ready_left(),
         }
 
     def _parse_connection_style(self, obj: object, label: str) -> SonyPhilipsConnectionState:
@@ -524,6 +544,12 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
             "stop_flag_pending": check_bool(
                 fields["stop_flag_pending"], f"{label}.stop_flag_pending"
             ),
+            "spin_ready_cycles_left": check_int(
+                fields["spin_ready_cycles_left"],
+                f"{label}.spin_ready_cycles_left",
+                0,
+                SONY_SPIN_UP_CYCLES,
+            ),
         }
 
     def _apply_connection_style(self, state: SonyPhilipsConnectionState) -> None:
@@ -535,6 +561,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # A pending flag needs a running delay to give its time.
         self._stop_flag_pending = state["stop_flag_pending"] and left > 0
         self._stop_flag = state["stop_flag"]
+        self._spin_ready_at = self._clock.cycle + state["spin_ready_cycles_left"]
         self._select_drive(self.drive_reg)
 
     @property
@@ -550,7 +577,7 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         self._wd.reset()
         self.write_mem(REG_SIDE, 0x00)
         self.write_mem(REG_DRIVE, 0x00)
-        self._motor_stopping = False
+        self._motor_stopping = False  # also stops the drive (spin model)
         self._stop_flag_pending = False
         self._stop_flag = False
 
@@ -567,6 +594,8 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         # DISK ROM (non-register addresses in the window) is read-only.
 
     def _read_reg(self, reg: int) -> int:
+        if not self._instant:
+            self._wd.motor_ready = self._spin_up_to_speed()
         if reg == REG_STATUS_CMD:
             return self._wd.get_status()
         if reg == REG_TRACK:
@@ -650,7 +679,33 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         if not from_none:
             self._stop_flag = False
 
+    def _spin_turning(self) -> bool:
+        if self.drive_reg & SONY_MOTOR_BIT:
+            return True
+        return self._motor_stopping and self._clock.cycle < self._motor_off_until
+
+    def _spin_up_to_speed(self) -> bool:
+        return self._spin_turning() and self._clock.cycle >= self._spin_ready_at
+
+    def _spin_ready_left(self) -> int:
+        # Compare before the subtraction: an unsigned cycle count (a port)
+        # must not go below 0.
+        if not self._spin_turning() or self._clock.cycle >= self._spin_ready_at:
+            return 0
+        return self._spin_ready_at - self._clock.cycle
+
+    def _write_spin(self, value: int) -> None:
+        # Called before _write_drive_latch, which ends the motor-off delay
+        # on a motor-on write: a motor-on write to a stopped drive starts
+        # the spin-up (up to speed after SONY_SPIN_UP_CYCLES); one to a
+        # turning drive keeps its state. The stop needs nothing here: the
+        # motor-off delay of _write_drive_latch is the hold.
+        if (value & SONY_MOTOR_BIT) and not self._spin_turning():
+            self._spin_ready_at = self._clock.cycle + SONY_SPIN_UP_CYCLES
+
     def _write_reg(self, reg: int, value: int) -> None:
+        if not self._instant:
+            self._wd.motor_ready = self._spin_up_to_speed()
         if reg == REG_STATUS_CMD:
             self._wd.set_command(value)
         elif reg == REG_TRACK:
@@ -668,6 +723,8 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         elif reg == REG_DRIVE:
             # bits 1:0 -> drive (00/10 = A, 01 = B, 11 = none); bit 7 -> motor.
             self._wd.catch_up()  # due steps go to the old drive
+            if not self._instant:
+                self._write_spin(value)  # reads the delay before the latch ends it
             self._write_drive_latch(value)
             self.drive_reg = value
             self._select_drive(value)

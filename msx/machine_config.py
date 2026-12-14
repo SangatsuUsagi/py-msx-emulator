@@ -34,6 +34,7 @@ from msx.machine_spec import (
     ExpandedSubslotDevice,
     ExtensionOverlay,
     FdcDef,
+    FdcMotorTiming,
     MachineLoadError,
     MachineSpec,
     MapperPortForm,
@@ -71,7 +72,8 @@ _T = TypeVar("_T")
 # Version 9: machine.psg_keyboard_layout and machine.s1985_switched_io added
 #   (one version per release: both go out together).
 # Version 10: machine.cartridge_sound_gain and machine.audio_lowpass_hz added.
-# Version 11: machine.psg_volume_table added.
+# Version 11: machine.psg_volume_table and machine.fdc_motor_timing added
+#   (one version per release: both go out together).
 MACHINE_CONFIG_FORMAT_VERSION: int = 11
 # The oldest version the parser accepts (machine-loader "build_machine checks
 # the document and its ROM images"). A key that a later version adds has a
@@ -86,7 +88,7 @@ MACHINE_CONFIG_FORMAT_VERSION: int = 11
 # psg_keyboard_layout, so the layout is jis, and no s1985_switched_io, so
 # the machine has none, and versions 1 to 9 have no cartridge_sound_gain
 # (256, unity) and no audio_lowpass_hz (20000), and versions 1 to 10 have
-# no psg_volume_table (the AY-3-8910 table).
+# no psg_volume_table (the AY-3-8910 table) and no fdc_motor_timing (timed).
 MACHINE_CONFIG_MIN_FORMAT_VERSION: int = 1
 
 _SHA1_HEX_LEN = 40
@@ -281,6 +283,7 @@ def _machine_object(
         "cartridge_sound_gain": spec.cartridge_sound_gain,
         "audio_lowpass_hz": spec.audio_lowpass_hz,
         "psg_volume_table": list(spec.psg_volume_table),
+        "fdc_motor_timing": spec.fdc_motor_timing.value,
         "main_rom": main_ref,
         "logo_rom": logo,
         "slot0_ram": slot0_ram,
@@ -349,7 +352,7 @@ _MACHINE_KEYS = frozenset({
     "id", "name", "generation", "video_standard", "m1_wait_states", "keyboard_layout",
     "ppi_control_read", "printer_port", "cassette_port", "mapper_io", "psg_read_back",
     "rtc_read_back", "psg_pin67_read", "psg_keyboard_layout", "s1985_switched_io",
-    "cartridge_sound_gain", "audio_lowpass_hz", "psg_volume_table",
+    "cartridge_sound_gain", "audio_lowpass_hz", "psg_volume_table", "fdc_motor_timing",
     "has_v9938", "has_rtc", "main_rom",
     "logo_rom",
     "slot0_ram", "ram_size_kb", "sub_rom", "sub_rom_subslot", "has_ram_mapper",
@@ -371,6 +374,7 @@ _KEY_SINCE_VERSION: tuple[tuple[str, int], ...] = (
     ("cartridge_sound_gain", 10),
     ("audio_lowpass_hz", 10),
     ("psg_volume_table", 11),
+    ("fdc_motor_timing", 11),
 )
 _ROM_KEYS = frozenset({"name", "size", "sha1", "pages"})
 _SLOT0_RAM_KEYS = frozenset({"size_kb", "page"})
@@ -560,6 +564,15 @@ def _psg_volume_table(obj: dict[str, object], label: str) -> tuple[int, ...]:
     return tuple(table)
 
 
+def _fdc_motor_timing(obj: dict[str, object], label: str) -> FdcMotorTiming:
+    if "fdc_motor_timing" not in obj:  # format version 1 to 10
+        return FdcMotorTiming.TIMED
+    return _enum(
+        obj["fdc_motor_timing"], f"{label}.fdc_motor_timing", FdcMotorTiming,
+        [timing.value for timing in FdcMotorTiming],
+    )
+
+
 def _psg_keyboard_layout(obj: dict[str, object], label: str) -> PsgKeyboardLayout:
     if "psg_keyboard_layout" not in obj:  # format version 1 to 8
         return PsgKeyboardLayout.JIS
@@ -663,6 +676,7 @@ def _parse_machine(value: object, roms: dict[str, RomRef], version: int) -> Mach
         cartridge_sound_gain=_cartridge_sound_gain(obj, label),
         audio_lowpass_hz=_audio_lowpass_hz(obj, label),
         psg_volume_table=_psg_volume_table(obj, label),
+        fdc_motor_timing=_fdc_motor_timing(obj, label),
         ram_mapper_size_kb=mapper_kb,
         machine_id=check_str(obj["id"], f"{label}.id"),
         device_io_ports=io_ports,

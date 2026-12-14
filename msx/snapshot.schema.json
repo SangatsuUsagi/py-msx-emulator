@@ -2039,12 +2039,18 @@
         },
         "stop_flag_pending": {
           "type": "boolean"
+        },
+        "spin_ready_cycles_left": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
         "drive_reg",
         "motor_off_cycles_left",
         "side_reg",
+        "spin_ready_cycles_left",
         "stop_flag",
         "stop_flag_pending"
       ],

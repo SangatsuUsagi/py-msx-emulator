@@ -38,6 +38,8 @@ def test_disk_rom_read_at_0x4000(tmp_path: Path) -> None:
 
 def test_data_register_routed_to_controller(tmp_path: Path) -> None:
     iface = _iface(tmp_path)
+    iface.write_mem(0x7FFD, 0x80)  # motor on, drive A
+    _advance(iface, 0.48)          # past the spin-up
     # Put a known sector, RESTORE + READ SECTOR via the register window, then
     # read the DATA register at 0x7FFB.
     iface.drives[0].image.write_sector(0, b"\x99" + b"\x00" * (SECTOR_SIZE - 1))
