@@ -77,6 +77,13 @@ class PsgKeyboardLayout(str, Enum):
     FIFTY_ON = "50on"  # bit 6 = 0
 
 
+class FdcMotorTiming(str, Enum):
+    """How the Sony/Philips FDC drives the WD2793 READY input."""
+
+    TIMED = "timed"  # the motor bit spins the drive up and down (real HB-F1XD)
+    INSTANT = "instant"  # READY follows the disk alone (for benchmarks)
+
+
 class RtcReadBack(str, Enum):
     """What the RTC ports read (msx/rtc.py read values)."""
 
@@ -211,6 +218,10 @@ class MachineSpec:
     # PSG amplitude per volume level 0-15, resolved from the psg_ay8910
     # device's volume_db option (default PSG_VOLUME_TABLE_AY8910).
     psg_volume_table: tuple[int, ...] = PSG_VOLUME_TABLE_AY8910
+
+    # The FDC motor timing. The machine YAML does not set it: the host sets
+    # INSTANT from --fdc-instant-ready.
+    fdc_motor_timing: FdcMotorTiming = FdcMotorTiming.TIMED
 
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves

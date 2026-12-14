@@ -81,6 +81,7 @@ def test_a_machine_with_no_port(tmp_path: Path) -> None:
         del document["machine"]["cartridge_sound_gain"]
         del document["machine"]["audio_lowpass_hz"]
         del document["machine"]["psg_volume_table"]
+        del document["machine"]["fdc_motor_timing"]
         loaded.config.document = json.dumps(document).encode("utf-8")
         return loaded
 

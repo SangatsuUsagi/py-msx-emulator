@@ -2,22 +2,25 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
-- **Unreleased**: per-machine PSG volume tables, the SCC level, reset and RAM layout from a real SCC-I, the RP5C01 divider during a timer stop, three V9938 command fixes, and save-state format 30.
+- **Unreleased**: per-machine PSG volume tables, the SCC level, reset and RAM layout from a real SCC-I, the RP5C01 divider during a timer stop, the HB-F1XD disk drive spin-up, three V9938 command fixes, and save-state format 30.
   - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` uses the HB-F1XD levels, because it has the same S1985 MSX-ENGINE (not verified on a real FS-A1F). The C-BIOS machines keep the ayumi AY-3-8910 table.
   - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
   - SCC, from measurements on a real HB-F1XD with an SCC-I: an SCC channel at volume 15 is 6.40 dB under a PSG channel at volume 15. Before, it was 5.42 dB over, 11.8 dB too loud. The channel scale is 197/16 (before 48), and the emulator gives -6.39 dB. The same scale serves every SCC, also the SCC of an SCC MegaROM, which is not measured.
   - SCC reset, from runs on a real HB-F1XD with an SCC-I: a reset clears the channel enable and keeps the waveforms, periods and volumes. Before, a reset cleared all of them. At power-on every waveform byte is now 0xFF (before 0x00). This applies to every SCC; the SCC of an SCC MegaROM is not measured.
   - SCC-I: the new extension `scc_plus_lower` has the RAM layout of the measured cartridge: RAM in blocks 0-7 only, and blocks 8-15 read 0xFF and drop writes. `scc_plus` keeps the mirrored layout (block N+8 is block N), which works with software for either factory variant.
   - RP5C01, from a run on a real HB-F1XD: while the timer is stopped (Timer EN clear), the divider below one second keeps running, and the chip holds one seconds carry, which it adds when the timer starts again. A stop of one second or more now gives one second more at the restart, and a short stop moves the phase of the seconds. Before, a stop froze the divider, as openMSX does.
+  - WD2793 on the HB-F1XD, from a run on a real HB-F1XD: the motor bit of 0x7FFD drives the drive's READY signal. After a motor-on write to a stopped drive, the status shows NOT READY for 479 ms, and a sector command ends at once with NOT READY. After a motor-off write, the drive stays ready while bit 7 of 0x7FFD still reads 1 (4.04 s), and a motor-on write in that time is ready at once. Before, a drive with a disk was always ready. The INDEX status bit still reads 0.
+  - The CLI flag `--fdc-instant-ready` keeps the drive ready whenever it has a disk, as in v2.14.0 and earlier. `scripts/run_benchmarks.py` uses it for the disk-booted case, so that case stays comparable with earlier versions.
   - V9938 commands, from runs on a real HB-F1XD:
     - Outside GRAPHIC 4-7, HMMC writes NX - 1 bytes a line (at least one), the first from CLR, all to the line byte. Before, it wrote one byte a line for any NX.
     - Outside GRAPHIC 4-7, the LMMM source dot is bits 7-6 of the source line byte, as POINT reads it. Before, it was bits 5-4.
     - In GRAPHIC 4-7, a source in the expansion RAM (ARG MXS), which these machines do not have, reads every byte as 0xD9. POINT, SRCH, LMCM and LMMM take their dot from that byte, and HMMM and YMMM copy it. YMMM now follows MXS. Before, an MXS read gave all ones and YMMM ignored MXS. The real machine reads mostly 0xD9, with some other values at no fixed place.
   - Known difference: a real HB-F1XD makes three channels at volume 15 about 3.5 dB quieter each than one channel alone, with intermodulation at about -21 dB. The emulator adds the channels linearly, so PSG chords keep no such distortion.
   - Golden: `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (PSG volume table).
+  - Golden: `msx2-disk-breakout` audio and video changed (disk drive spin-up READY model).
   - **Breaking:** the save-state format version is 30. It adds the seconds carry that the RTC holds during a timer stop. Save states from v2.14.0 and earlier cannot be loaded.
   - C ABI 1.12: no new declaration. It goes with MachineConfig format 11.
-  - MachineConfig format 11: adds `machine.psg_volume_table`. Formats 1 to 10 still load, with the ayumi table.
+  - MachineConfig format 11: adds `machine.psg_volume_table` and `machine.fdc_motor_timing` (`timed` or `instant`). Formats 1 to 10 still load, with the ayumi table and `timed`.
 - **v2.14.0** (2026-12-13): V9938, TMS9918A, audio, RP5C01 and WD2793 fixes from runs on a real HB-10 and HB-F1XD, and save-state format 29.
   - V9938 commands, from runs on a real HB-F1XD:
     - In GRAPHIC 4-7, LINE and SRCH keep CE set for a measured time: a cost per dot, a cost per minor-axis step (LINE only) and a cost per command, for each kind of line. Before, both ended at once. Outside GRAPHIC 4-7 they still take no time.

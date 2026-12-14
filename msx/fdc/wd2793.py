@@ -195,6 +195,11 @@ class WD2793:
     # CRC: CRC_ERROR is set after the last byte. Latched at the start of the
     # command, so a save state taken in the middle keeps the result.
     _crc_error_pending: bool = False
+    # The READY input's drive part: the connection style sets it from its
+    # motor model before each register access. True for a WD2793 that no
+    # connection style drives (READY then follows the disk alone). Not saved:
+    # the connection style sets it again before the next access.
+    motor_ready: bool = True
 
     def __post_init__(self) -> None:
         self.reset()
@@ -335,12 +340,12 @@ class WD2793:
     # -- Drive signals -------------------------------------------------------
 
     def _ready(self) -> bool:
-        return self.drive is not None and self.drive.has_disk
+        return self.drive is not None and self.drive.has_disk and self.motor_ready
 
     def _index_pulses(self) -> bool:
-        # A disk in the drive turns and gives index pulses. The motor is not
-        # modelled, so a disk counts as turning: the same test as _ready.
-        return self._ready()
+        # A disk in the drive turns and gives index pulses. The index timing
+        # is not modelled, so a disk counts as turning whatever the motor.
+        return self.drive is not None and self.drive.has_disk
 
     def _at_track00(self) -> bool:
         # openMSX's DummyDrive (no drive selected) never reports track 0.

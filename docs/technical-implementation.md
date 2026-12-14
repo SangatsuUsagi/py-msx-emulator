@@ -592,6 +592,8 @@ On `SonyPhilipsInterface`, bit 2 of 0x7FFD does not show a disk swap. The DISK R
 
 After a write turns the motor off, the stop flag sets after 1.96 s. Bit 7 stays 1 for 2.08 s more, 4.04 s in all. The stop flag sets only if the write that turned the motor off selected a drive. A write clears the stop flag, unless no drive was selected before it. A read of 0x7FFC gives bits 5-1 of 0x7FFD. These rules come from a real HB-F1XD.
 
+The motor bit (bit 7) also drives the WD2793 READY input. A motor-on write to a stopped drive gives READY 479 ms later. After a motor-off write, the drive stays ready until bit 7 falls, 4.04 s after the write, and then stops. A motor-on write in that time keeps READY. These times also come from a real HB-F1XD. `SonyPhilipsInterface` keeps the spin-up time on the machine clock, uses the motor-off delay for the stop, and sets the controller's `motor_ready` before each register access. With the MachineConfig key `fdc_motor_timing` set to `instant` (the CLI flag `--fdc-instant-ready`), it keeps no spin-up time and READY follows the disk alone.
+
 ### Drives and disk swap
 
 The `fdc:` block in the machine YAML declares the controller and the connection style of a machine. The shipped floppy machines differ only in data:
@@ -1054,6 +1056,7 @@ The machine definition reaches the core in two layers:
 | `cartridge_sound_gain` | 10            | `256` (unity)                                                           |
 | `audio_lowpass_hz`   | 10              | `20000`                                                                 |
 | `psg_volume_table`   | 11              | the ayumi AY-3-8910 table                                               |
+| `fdc_motor_timing`   | 11              | `timed`                                                                 |
 
 `tests/vectors/canonical_json.json` lists inputs with their canonical form and its SHA-256, inputs the reader refuses, and base64 blobs, so another implementation of the core can check its own writer and reader.
 

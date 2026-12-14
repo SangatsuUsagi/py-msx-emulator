@@ -29,7 +29,8 @@ _DRIVE = 0x7FFD
 
 
 def _iface_with_disk(dsk: Path) -> SonyPhilipsInterface:
-    iface = SonyPhilipsInterface(WD2793(), [DiskDrive()], disk_rom=bytes(16384))
+    # instant: READY follows the disk alone (no clock runs here to spin up).
+    iface = SonyPhilipsInterface(WD2793(), [DiskDrive()], disk_rom=bytes(16384), instant=True)
     finish_type1(iface.controller)  # the power-on RESTORE
     iface.mount(dsk_image(dsk), drive=0)
     iface.write_mem(_DRIVE, 0x80)  # drive A + motor on
