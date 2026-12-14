@@ -3,7 +3,7 @@
 [日本語版はこちら](CHANGELOG_ja.md)
 
 - **Unreleased**: per-machine PSG volume tables.
-  - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` and the C-BIOS machines keep the ayumi AY-3-8910 table.
+  - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` uses the HB-F1XD levels, because it has the same S1985 MSX-ENGINE (not verified on a real FS-A1F). The C-BIOS machines keep the ayumi AY-3-8910 table.
   - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
   - Known difference: a real HB-F1XD makes three channels at volume 15 about 3.5 dB quieter each than one channel alone, with intermodulation at about -21 dB. The emulator adds the channels linearly, so PSG chords keep no such distortion.
   - Golden: `msx1-tape-breakout` and `msx2-disk-breakout` audio changed (PSG volume table).
