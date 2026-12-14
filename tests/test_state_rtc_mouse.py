@@ -57,6 +57,35 @@ def test_rtc_time_and_cmos_ram_round_trip() -> None:
     assert _rtc_read(loaded, 0, 0) == 1
 
 
+def _rtc_seconds(machine: Machine) -> int:
+    """Block 0's seconds, read without a MODE write."""
+    machine.io.write_port(0xB4, 0)
+    units = machine.io.read_port(0xB5) & 0x0F
+    machine.io.write_port(0xB4, 1)
+    return (machine.io.read_port(0xB5) & 0x0F) * 10 + units
+
+
+def _rtc_start_timer(machine: Machine) -> None:
+    machine.io.write_port(0xB4, 13)
+    machine.io.write_port(0xB5, 0x08)
+
+
+def test_a_carry_held_from_a_timer_stop_round_trips() -> None:
+    saved = _msx2(RtcTime(2026, 10, 23, 12, 0, 0))
+    saved.io.write_port(0xB4, 13)
+    saved.io.write_port(0xB5, 0x00)                   # Timer EN clear
+    saved.clock.cycle += 2 * _SECOND                  # two stopped seconds
+    before = _rtc_seconds(saved)
+    snap = _snapshot_from_machine(saved)
+
+    loaded = _msx2(RtcTime(1990, 1, 1, 0, 0, 0))
+    _restore_snapshot(loaded, snap)
+
+    _rtc_start_timer(saved)
+    _rtc_start_timer(loaded)
+    assert _rtc_seconds(loaded) == _rtc_seconds(saved) == before + 1
+
+
 def _with_mouse(machine: Machine) -> MouseDevice:
     machine.attach_mouse(JoystickPort.JOY2)
     mouse = machine.psg.mouse
