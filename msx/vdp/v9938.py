@@ -254,13 +254,19 @@ _ARG_MAJ = 0x01  # LINE: major axis (0=X, 1=Y)
 _ARG_EQ = 0x02   # SRCH: 0=stop on equal, 1=stop on not-equal
 _ARG_DIX = 0x04  # X direction (0=right, 1=left)
 _ARG_DIY = 0x08  # Y direction (0=down, 1=up)
-# Expansion-VRAM select. This machine has 128 KB and no expansion RAM, so a
-# source marked MXS reads as the all-ones dot value (0xFF masked to the dot
-# width; SRCH compares and HMMM copies an unmasked 0xFF) and a destination
-# marked MXD swallows the write (openMSX: doPoint/doPset are gated on
-# hasExtendedVRAM, false for 128 KB).
+# Expansion-VRAM select. This machine has 128 KB and no expansion RAM. In
+# GRAPHIC 4-7 a source marked MXS reads every byte as _EXT_RAM_READ (dots
+# taken from it as from a VRAM byte); outside GRAPHIC 4-7 it reads all ones
+# (a dot 0xFF masked to its width, a byte 0xFF). A destination marked MXD
+# swallows the write (openMSX: doPoint/doPset are gated on hasExtendedVRAM,
+# false for 128 KB).
 _ARG_MXS = 0x10  # source in expansion RAM
 _ARG_MXD = 0x20  # destination in expansion RAM
+# The byte an MXS read of the absent expansion RAM gives in GRAPHIC 4-7. A
+# real SONY HB-F1XD (CMDMXS2.BAS, 2026-12-14, SCREEN 5) read mostly 0xD9
+# for HMMM, YMMM and LMMM, with some 0x00, 0x0F and 0x50 at no fixed place;
+# this fixed value is the common one.
+_EXT_RAM_READ = 0xD9
 
 # TR re-assert delay after each HMMC/LMMC byte (calibrated from an openMSX log).
 _TR_REASSERT_CYCLES: int = 8
@@ -377,6 +383,14 @@ _NON_BITMAP_LINE_OFFSET: int = 0xFF
 # Dots per line that a timed block command clips NX to outside GRAPHIC 4-7,
 # as in GRAPHIC 7 (real HB-F1XD CMDTIME4: NX 256 runs 256 units per line).
 _NON_BITMAP_DOTS: int = 256
+
+
+def _non_bitmap_hmmc_bytes(dx: int, nx: int, dix: bool) -> int:
+    """The bytes an HMMC writes to each line byte outside GRAPHIC 4-7:
+    NX - 1 (NX clipped as LMMV's), at least 1, the first from CLR (real
+    SONY HB-F1XD CMDSCAN12: NX 1-2 one byte, 3 two, 4 three, 6 five, 8
+    seven; CMDSCAN11 NX 4 three)."""
+    return max(1, _clip_nx_dot(dx, nx, dix, _NON_BITMAP_DOTS) - 1)
 
 
 def _non_bitmap_line_addr(y: int) -> int:
@@ -2152,7 +2166,8 @@ class V9938:
         written, but NX (clipped as in GRAPHIC 7) sets the time. POINT, SRCH,
         LMCM, LMMC and HMMC (CMDSCAN6) run their GRAPHIC 4 paths, which read
         and write the line byte while _cmd_non_bitmap is set (_cmd_dot_read,
-        _cmd_data_write); HMMC writes one byte per line. openMSX ends every
+        _cmd_data_write); HMMC writes NX - 1 bytes per line, at least one
+        (_non_bitmap_hmmc_bytes). openMSX ends every
         command there at once.
         """
         if cmd == _CMD_POINT:
@@ -2189,6 +2204,16 @@ class V9938:
             return (self.vram[_non_bitmap_line_addr(y)] >> 6) & 0x03
         return self._vram_pixel_read(x, y)
 
+    def _ext_dot(self, x: int) -> int:
+        """The source dot at x of an MXS read (absent expansion RAM): in
+        GRAPHIC 4-7 the dot at x of the byte _EXT_RAM_READ, as
+        _vram_pixel_read takes it from a VRAM byte; outside, 0xFF (the
+        caller masks it)."""
+        if self._cmd_non_bitmap:
+            return 0xFF
+        shift = (self._cmd_ppb - 1 - (x % self._cmd_ppb)) * self._cmd_bpp
+        return (_EXT_RAM_READ >> shift) & ((1 << self._cmd_bpp) - 1)
+
     def _non_bitmap_dot_write(self, y: int, colour: int, log: int) -> None:
         """Write one dot of line y outside GRAPHIC 4-7.
 
@@ -2221,14 +2246,16 @@ class V9938:
 
     def _cmd_lmmm_non_bitmap(self, ops: _CmdOperands) -> None:
         """LMMM outside GRAPHIC 4-7: the SY line's dot to the DY line's dot,
-        one per line (SX, DX, NX ignored)."""
+        one per line (SX, DX, NX ignored). The source dot is bits 7-6 of the
+        SY line's byte, as POINT reads it (real SONY HB-F1XD CMDSCAN12: FF
+        30 C0 0C 03 A5 give C0 00 C0 00 00 80)."""
         sy = ops.sy
         dy = ops.dy
         ys = ops.ys
         lines = _clip_ny_pair(sy, dy, ops.ny, ops.diy)
         if not ops.dst_ext:
             for row in range(lines):
-                src = 0xF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)] >> 4
+                src = 0xF if ops.src_ext else self.vram[_non_bitmap_line_addr(sy + row * ys)] >> 6
                 self._non_bitmap_dot_write(dy + row * ys, src, ops.log)
         self._write_back_lines(lines, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
@@ -2259,12 +2286,12 @@ class V9938:
         src_ext = ops.src_ext
         px_mask = ops.px_mask
         # The sampled dot lands in the colour register, where S#7 reads it.
-        # An MXS source (absent expansion RAM) reads as the all-ones dot value:
-        # on a real SONY HB-F1XD the value is masked to the dot width but its
-        # low bits are not stable (SCREEN 5, 2026-10-07: 0x00, 0x0F, 0x0D),
-        # so this fixed value matches one of the POINT results.
+        # An MXS source (absent expansion RAM) reads the dot of _ext_dot: on
+        # a real SONY HB-F1XD the value is not stable (SCREEN 5, 2026-10-07:
+        # 0x00, 0x0F, 0x0D), and 0x0D is the dot 0 of _EXT_RAM_READ.
         # openMSX gives an unmasked 0xFF.
-        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(sx, sy)) & px_mask
+        self.cmd_regs[12] = (self._ext_dot(sx) if src_ext
+                             else self._cmd_dot_read(sx, sy)) & px_mask
 
     def _cmd_pset(self, ops: _CmdOperands) -> None:
         dx = ops.dx
@@ -2295,7 +2322,7 @@ class V9938:
         tested = 0
         while True:
             tested += 1
-            pix = 0xFF if src_ext else self._cmd_dot_read(x, sy)
+            pix = self._ext_dot(x) if src_ext else self._cmd_dot_read(x, sy)
             hit = (pix != clr_px) if stop_on_ne else (pix == clr_px)
             if hit:
                 found = True
@@ -2383,7 +2410,6 @@ class V9938:
         log = ops.log
         src_ext = ops.src_ext
         dst_ext = ops.dst_ext
-        px_mask = ops.px_mask
         actual_nx = _clip_nx_dot_pair(sx, dx, nx, dix, sw)
         actual_ny = _clip_ny_pair(sy, dy, ny, diy)
         if not dst_ext:
@@ -2391,7 +2417,7 @@ class V9938:
                 syy = sy + row * ys
                 dyy = dy + row * ys
                 for col in range(actual_nx):
-                    src_pix = (px_mask if src_ext
+                    src_pix = (self._ext_dot(sx + col * xs) if src_ext
                                else self._vram_pixel_read(sx + col * xs, syy))
                     self._vram_pixel_write(dx + col * xs, dyy, src_pix, log)
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
@@ -2870,7 +2896,7 @@ class V9938:
                     if planar:
                         dst = (dst >> 1) | ((dst & 1) << 16)
                     if src_ext:
-                        vram[dst] = 0xFF
+                        vram[dst] = _EXT_RAM_READ
                         continue
                     src = (src_base + (src_col + c * xs) % bpl) & 0x1FFFF
                     if planar:
@@ -2890,6 +2916,7 @@ class V9938:
         diy = ops.diy
         xs = ops.xs
         ys = ops.ys
+        src_ext = ops.src_ext
         dst_ext = ops.dst_ext
         # Y-direction copy: vertical strip at X=DX (NX ignored, the strip
         # runs to whichever screen edge DIX points at); source row SY →
@@ -2908,11 +2935,17 @@ class V9938:
                 dst_base = (dy + row * ys) * bpl
                 for c in range(byte_cols):
                     col = (start_col + c * xs) % bpl
-                    src = (src_base + col) & 0x1FFFF
                     dst = (dst_base + col) & 0x1FFFF
                     if planar:
-                        src = (src >> 1) | ((src & 1) << 16)
                         dst = (dst >> 1) | ((dst & 1) << 16)
+                    if src_ext:
+                        # MXS: the absent expansion RAM (real HB-F1XD
+                        # CMDMXS2: a YMMM with MXS reads 0xD9, not VRAM).
+                        vram[dst] = _EXT_RAM_READ
+                        continue
+                    src = (src_base + col) & 0x1FFFF
+                    if planar:
+                        src = (src >> 1) | ((src & 1) << 16)
                     vram[dst] = vram[src]
         self._write_back_lines(actual_ny, ys, move_sy=True, move_dy=True)
         self._cmd_active = True
@@ -2935,7 +2968,8 @@ class V9938:
         self._cmd_dx = dx
         self._cmd_dy = dy
         if cmd == _CMD_HMMC and self._cmd_non_bitmap:
-            self._cmd_nx = self._cmd_ppb  # one byte per line, NX has no effect
+            # One step per byte, so X stays on the line for the clipped count.
+            self._cmd_nx = _non_bitmap_hmmc_bytes(dx, nx, dix)
         elif cmd == _CMD_HMMC:
             self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                          self._cmd_bpl) * self._cmd_ppb
@@ -3066,7 +3100,9 @@ class V9938:
                 self.vram[_non_bitmap_line_addr(py)] = value
             else:
                 self.vram[self._vram_byte_addr(px, py)] = value
-            step = self._cmd_ppb
+            # Outside GRAPHIC 4-7 every byte goes to the line byte: count
+            # one step a byte (_non_bitmap_hmmc_bytes).
+            step = 1 if self._cmd_non_bitmap else self._cmd_ppb
         if not self._advance_transfer_x(step, move_sx=False):
             if self._end_transfer_line(_REG_DY):
                 self._tr_delay = 0
@@ -3083,7 +3119,7 @@ class V9938:
             dix = bool(self.cmd_regs[13] & _ARG_DIX)
             self._cmd_dx = dx
             if self._cmd_code == _CMD_HMMC and self._cmd_non_bitmap:
-                self._cmd_nx = self._cmd_ppb
+                self._cmd_nx = _non_bitmap_hmmc_bytes(dx, nx, dix)
             elif self._cmd_code == _CMD_HMMC:
                 self._cmd_nx = _clip_nx_byte(dx, nx, dix, self._cmd_ppb,
                                              self._cmd_bpl) * self._cmd_ppb
@@ -3105,8 +3141,8 @@ class V9938:
 
         Y is the current SY, so an SY write during the transfer moves the
         next dot; a new line starts at the current SX and runs the current
-        NX (openMSX executeLmcm). An MXS source reads as the all-ones dot
-        value, as in _cmd_point.
+        NX (openMSX executeLmcm). An MXS source reads the dot of _ext_dot,
+        as in _cmd_point.
 
         LMCM completes once its last dot is staged; TR stays 1, and the S#7
         read that then takes the dot runs with no command active, so it
@@ -3118,7 +3154,8 @@ class V9938:
         y = self._cmd_reg10(_REG_SY)
         src_ext = bool(self.cmd_regs[13] & _ARG_MXS)
         dot_mask = (1 << self._cmd_bpp) - 1
-        self.cmd_regs[12] = (0xFF if src_ext else self._cmd_dot_read(x, y)) & dot_mask
+        self.cmd_regs[12] = (self._ext_dot(x) if src_ext
+                             else self._cmd_dot_read(x, y)) & dot_mask
         if self._advance_transfer_x(1, move_sx=True):
             return
         if self._end_transfer_line(_REG_SY):
