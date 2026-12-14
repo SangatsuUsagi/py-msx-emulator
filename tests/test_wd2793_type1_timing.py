@@ -255,7 +255,10 @@ def test_abort_during_a_seek_starts_the_idle_time(tmp_path: Path) -> None:
 
 def _two_drive_iface() -> tuple[SonyPhilipsInterface, DiskDrive, DiskDrive]:
     drive_a, drive_b = DiskDrive(), DiskDrive()
-    iface = SonyPhilipsInterface(WD2793(), [drive_a, drive_b], disk_rom=bytes(16384))
+    # Instant timing: no index input, so the fixed-time scenarios hold.
+    iface = SonyPhilipsInterface(
+        WD2793(), [drive_a, drive_b], disk_rom=bytes(16384), instant=True
+    )
     finish_type1(iface.controller)  # the power-on RESTORE
     return iface, drive_a, drive_b
 

@@ -2044,10 +2044,16 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "index_angle_cycles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 715908
         }
       },
       "required": [
         "drive_reg",
+        "index_angle_cycles",
         "motor_off_cycles_left",
         "side_reg",
         "spin_ready_cycles_left",
@@ -2644,6 +2650,14 @@
         },
         "crc_error_pending": {
           "type": "boolean"
+        },
+        "index_wait_left": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "index_irq_armed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2656,6 +2670,8 @@
         "hld_idle_cycles",
         "immediate_irq",
         "index",
+        "index_irq_armed",
+        "index_wait_left",
         "intrq",
         "mode",
         "sector_reg",

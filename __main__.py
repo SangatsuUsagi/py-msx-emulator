@@ -212,9 +212,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
                              "and report average FPS (no SDL window)")
     parser.add_argument("--fdc-instant-ready", action="store_true", dest="fdc_instant_ready",
                         help="Make a Sony/Philips (WD2793) disk drive ready whenever it has "
-                             "a disk, with no motor spin-up or spin-down time. For "
+                             "a disk, with no motor spin-up or spin-down time and no "
+                             "index pulses (fixed head-unload and verify times). For "
                              "benchmarks that compare versions: it turns off only this "
-                             "READY model, not the other FDC timing")
+                             "motor and rotation model, not the other FDC timing")
     parser.add_argument("--break-point", metavar="ADDRS", default=None,
                         dest="break_point",
                         help="Comma-separated hex breakpoint addresses, max 4")
