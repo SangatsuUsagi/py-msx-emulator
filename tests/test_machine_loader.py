@@ -1773,7 +1773,7 @@ def _volume_table(machine_id: str) -> tuple[int, ...]:
         ("hb_10_64k", _HB_10_TABLE),
         ("hb_f1xd", _HB_F1XD_TABLE),
         ("hb_f1xd_256k", _HB_F1XD_TABLE),
-        ("fs_a1f", _AYUMI_TABLE),
+        ("fs_a1f", _HB_F1XD_TABLE),
     ]
     + [(p.stem, _AYUMI_TABLE) for p in sorted(Path("config/machines").glob("cbios_*.yaml"))],
 )
