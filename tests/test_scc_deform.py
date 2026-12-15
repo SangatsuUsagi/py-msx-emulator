@@ -1,7 +1,7 @@
 """The SCC deform register and the in-frame write timing (openspec audio-scc
-"SCC deform register location", "SCC deform frequency multipliers", "SCC
-deform CNTRES restarts the waveform", "SCC writes take effect at their time
-in the frame", "SCC reset keeps the sound registers"; real SONY HB-F1XD with
+"SCC deform register decode and read", "SCC deform frequency multipliers",
+"SCC deform CNTRES restarts the waveform", "SCC writes take effect at their
+time in the frame", "SCC reset keeps the sound registers"; real SONY HB-F1XD with
 an SCC-I sound cartridge, SCCDEF, SCCDEF2 and SCCREG2, 2026-12-14)."""
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _assert_steps_every(scc: SCC, ticks_per_step: int) -> None:
     assert scc._phase_cnt[0] == ticks % ticks_per_step
 
 
-# --- SCC deform register location ----------------------------------------
+# --- SCC deform register decode and read ----------------------------------------
 
 def test_the_052539_decodes_c0_df_in_compatible_mode() -> None:
     scc = SCC(is_052539=True)
@@ -63,13 +63,6 @@ def test_the_051649_decodes_e0_ff() -> None:
     scc = SCC()
     scc.write(0xC0, 0x01)
     scc.write(0xE0, 0x02)
-    assert scc._deform == 0x02
-
-
-def test_a_read_of_the_deform_register_returns_ff() -> None:
-    scc = SCC(is_052539=True)
-    scc.write(0xC0, 0x02)
-    assert scc.read(0xC0) == 0xFF
     assert scc._deform == 0x02
 
 

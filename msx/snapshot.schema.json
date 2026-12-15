@@ -1970,6 +1970,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255
+        },
+        "phase_age": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -1977,6 +1982,7 @@
         "deform",
         "enable",
         "freq",
+        "phase_age",
         "phase_cnt",
         "phase_idx",
         "vol",

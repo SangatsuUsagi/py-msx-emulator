@@ -43,10 +43,18 @@ WAVE_LEN: int = 32          # bytes per waveform bank, and steps per playback cy
 #   costs nothing extra here versus a hypothetical fixed-array wrapper.
 
 # Deform register bits that change the sound (real HB-F1XD + SCC-I SCCDEF and
-# SCCDEF2, 2026-12-14). Bits 6-7 (rotation) and 2-4 are stored only.
+# SCCDEF2, 2026-12-14). Bits 6-7 rotate waveform reads (see _rotation); bits
+# 2-4 are stored only.
 DEFORM_FMLT0: int = 0x01   # period = freq >> 8 (pitch x256)
 DEFORM_FMLT1: int = 0x02   # period = freq & 0xFF (pitch x16); wins over FMLT0
 DEFORM_CNTRES: int = 0x20  # a frequency write also restarts the waveform
+DEFORM_ROTAT0: int = 0x40  # rotate waveform reads (both chips)
+DEFORM_ROTAT1: int = 0x80  # rotate bank 3 (051649 only)
+_DEFORM_ROTATION: int = DEFORM_ROTAT0 | DEFORM_ROTAT1
+# _rotation() value for a bank that does not rotate.
+_NO_ROTATION: int = -1
+# The range of the saved phase_age (a cycle difference).
+_MAX_AGE: int = (1 << 53) - 1
 
 # Recorded writes per frame (as the PSG's cap); a write past it is applied
 # live only, and generate_samples ends with the live registers.
@@ -78,6 +86,7 @@ class SccState(TypedDict):
     phase_idx: list[int]
     clk_frac: int
     deform: int
+    phase_age: int
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -141,6 +150,11 @@ class SCC:
         default_factory=list, init=False, repr=False
     )
     _base: SccState | None = field(default=None, init=False, repr=False)
+    # The clock record's cycle the live phase (_phase_cnt, _phase_idx)
+    # belongs to: the last frame window's end (generate_samples). A rotated
+    # read finds the play index from it (_play_index). Saved as phase_age,
+    # the cycles from it to the save.
+    _phase_cycle: int = field(default=0, init=False, repr=False)
 
     # ------------------------------------------------------------------ I/O
 
@@ -157,9 +171,7 @@ class SCC:
         wave_limit = 0xA0 if self._plus_mode else 0x80
         if addr < wave_limit:
             # Waveform banks: 32 bytes each, one bank per channel.
-            bank = addr >> 5
-            byte = addr & 0x1F
-            return self._waves[bank][byte] & 0xFF
+            return self._read_wave(addr >> 5, addr & 0x1F)
         if self.is_052539 and not self._plus_mode and 0xA0 <= addr < 0xC0:
             # 052539 Compatible-mode quirk: channel 5's waveform bank is
             # separately readable here even though it is only writable via
@@ -170,13 +182,109 @@ class SCC:
             # 98A0h-98BFh "read: waveform channel 5 (no write)", and
             # references/docs/"Konami SCC Sound Chip.md": 9880h-98FFh is
             # write-only and reads FFh).
-            return self._waves[4][addr & 0x1F] & 0xFF
+            return self._read_wave(4, addr & 0x1F)
         # The frequency/volume/enable block, the deform register, and any
         # no-function gap are all write-only on real hardware and read back as
-        # 0xFF. A read of the deform register changes nothing here: the
-        # documented side effect (the read writes 0xFF and starts a rotation)
-        # is not measured and not modelled (openspec audio-scc).
+        # 0xFF. A read of the deform register also writes 0xFF to it (real
+        # HB-F1XD + SCC-I SCCROT part B, 2026-12-15: the waveform rotates
+        # and FMLT1 plays 437 Hz after one read of &H98C0; references/docs/
+        # "Konami SCC Sound Chip.md", "Weird Behaviour", for the 051649).
+        if self._is_deform_offset(addr):
+            self._record(_OP_DEFORM, 0, 0xFF)
         return 0xFF
+
+    def _is_deform_offset(self, addr: int) -> bool:
+        """Whether offset addr (0x80-0xFF) is the deform register: 0xC0-0xDF
+        on the 052539 in both modes, 0xE0-0xFF on the 051649."""
+        if self.is_052539:
+            return 0xC0 <= addr < 0xE0
+        return addr >= 0xE0
+
+    def _read_wave(self, bank: int, byte: int) -> int:
+        """Waveform byte `byte` of `bank`, offset by the play index of the
+        bank's channel while the deform register rotates it."""
+        if self._deform & _DEFORM_ROTATION:
+            ch = self._rotation(bank)
+            if ch != _NO_ROTATION:
+                byte = (byte + self._play_index(ch, self._clock.cycle)) & (WAVE_LEN - 1)
+        return self._waves[bank][byte] & 0xFF
+
+    def _rotation(self, bank: int) -> int:
+        """The channel whose play index offsets a read of `bank` under the
+        current deform register, or _NO_ROTATION.
+
+        052539 (real HB-F1XD + SCC-I SCCROT A1/A2, 2026-12-15): bit 7 does
+        nothing; bit 6 rotates every bank, the Compatible-mode shared bank 3
+        (and its 0xA0-0xBF readback of bank 4) with channel 5 as openMSX's
+        SCC::readWave does (not measured). 051649 (references/docs/"Konami
+        SCC Sound Chip.md" and openMSX; not measured): bit 6 alone banks 0-2
+        and bank 3 with channel 5, bit 7 alone bank 3 with channel 4, both
+        banks 0-2 only."""
+        rot = self._deform & _DEFORM_ROTATION
+        if self.is_052539:
+            rot = rot & DEFORM_ROTAT0
+        if rot == 0:
+            return _NO_ROTATION
+        if bank < 3:
+            return _NO_ROTATION if rot == DEFORM_ROTAT1 else bank
+        if rot == DEFORM_ROTAT0:
+            if self.is_052539 and self._plus_mode:
+                return bank
+            return 4
+        if rot == DEFORM_ROTAT1:
+            return 3
+        return _NO_ROTATION
+
+    def _wave_write_blocked(self, bank: int) -> bool:
+        """Whether the deform register blocks waveform writes to `bank`:
+        a rotating bank, and with both rotation bits (051649) every bank."""
+        rot = self._deform & _DEFORM_ROTATION
+        if self.is_052539:
+            rot = rot & DEFORM_ROTAT0
+        if rot == 0:
+            return False
+        if rot == _DEFORM_ROTATION:
+            return True
+        return self._rotation(bank) != _NO_ROTATION
+
+    def _play_index(self, ch: int, cycle: int) -> int:
+        """The waveform index channel `ch` plays at clock-record `cycle`.
+
+        It starts from the phase at _phase_cycle (the frame's replay base
+        if the frame has records, else the live phase), steps by whole
+        periods between the frame's records up to `cycle`, and applies their
+        frequency and deform writes as _apply does. The audio steps on
+        sample-quantized ticks, so the two can differ by one step at a step
+        edge."""
+        events = self._events
+        base = self._base
+        if events and base is not None:
+            freq = base["freq"][ch]
+            deform = base["deform"]
+            cnt = base["phase_cnt"][ch]
+            idx = base["phase_idx"][ch]
+        else:
+            freq = self._freq[ch]
+            deform = self._deform
+            cnt = self._phase_cnt[ch]
+            idx = self._phase_idx[ch]
+        at = self._phase_cycle
+        for cyc, op, index, value in events:
+            if cyc > cycle:
+                break
+            if cyc > at:
+                cnt, idx = _advance(cnt, idx, _period(freq, deform), cyc - at)
+                at = cyc
+            if op == _OP_FREQ and index == ch:
+                freq = value
+                cnt = 0
+                if deform & DEFORM_CNTRES:
+                    idx = 0
+            elif op == _OP_DEFORM:
+                deform = value
+        if cycle > at:
+            cnt, idx = _advance(cnt, idx, _period(freq, deform), cycle - at)
+        return idx
 
     def write(self, addr: int, value: int) -> None:
         """Write value to the register at the given offset from 0x9800
@@ -188,6 +296,11 @@ class SCC:
         if addr < wave_limit:
             bank = addr >> 5
             byte = addr & 0x1F
+            if self._deform & _DEFORM_ROTATION and self._wave_write_blocked(bank):
+                # A rotating waveform cannot be written (real SCCROT A1:
+                # FF written to byte 0 during &H40 never reads back, and
+                # the RAM is unchanged after deform 0).
+                return
             if not self._plus_mode and bank == 3:
                 # Compatible mode only: channel 5 has no independent waveform
                 # of its own, so it mirrors whatever channel 4 was just
@@ -297,6 +410,7 @@ class SCC:
             "phase_idx": list(self._phase_idx),
             "clk_frac": self._clk_frac,
             "deform": self._deform,
+            "phase_age": self._clock.cycle - self._phase_cycle,
         }
 
     def parse_state(self, obj: object, label: str) -> SccState:
@@ -325,6 +439,9 @@ class SCC:
                 state["clk_frac"], f"{label}.clk_frac", 0, AUDIO_SAMPLE_RATE - 1
             ),
             "deform": check_int(state["deform"], f"{label}.deform", 0, 0xFF),
+            "phase_age": check_int(
+                state["phase_age"], f"{label}.phase_age", -_MAX_AGE, _MAX_AGE
+            ),
         }
 
     def apply_state(self, state: SccState) -> None:
@@ -347,6 +464,7 @@ class SCC:
         self._phase_idx = list(state["phase_idx"])
         self._clk_frac = state["clk_frac"]
         self._deform = state["deform"]
+        self._phase_cycle = self._clock.cycle - state["phase_age"]
 
     # -------------------------------------------------------- sample generation
 
@@ -366,10 +484,15 @@ class SCC:
         out = bytearray(n * 2)
         events = self._events
         base = self._base
+        if frame_end > frame_start:
+            phase_cycle = frame_end
+        else:
+            phase_cycle = self._clock.cycle
         if not events or frame_end <= frame_start or base is None:
             self._events = []
             self._base = None
             self._render(out, 0, n)
+            self._phase_cycle = phase_cycle
             return out
         final = self.snapshot()
         self._load(base)
@@ -396,6 +519,7 @@ class SCC:
         self._deform = final["deform"]
         self._events = []
         self._base = None
+        self._phase_cycle = phase_cycle
         return out
 
     def _render(self, out: bytearray, lo: int, hi: int) -> None:
@@ -480,6 +604,16 @@ class SCC:
         self._phase_cnt[3], self._phase_cnt[4] = pc3, pc4
         self._phase_idx[0], self._phase_idx[1], self._phase_idx[2] = pi0, pi1, pi2
         self._phase_idx[3], self._phase_idx[4] = pi3, pi4
+
+
+def _advance(cnt: int, idx: int, per: int, ticks: int) -> tuple[int, int]:
+    """The period count and waveform index after `ticks` clock ticks at
+    period `per` (a step every per + 1 ticks; none at FREQ_HOLD_MAX or
+    less), as _render steps them."""
+    if per <= FREQ_HOLD_MAX:
+        return cnt, idx
+    steps, cnt = divmod(cnt + ticks, per + 1)
+    return cnt, (idx + steps) & (WAVE_LEN - 1)
 
 
 def _period(freq: int, deform: int) -> int:
