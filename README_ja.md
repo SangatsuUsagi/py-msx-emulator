@@ -2,7 +2,7 @@
 
 純粋な Python 3.10+ で書いた、機能面で実機に忠実な MSX1/MSX2 エミュレータです。機械可読なコンポーネント仕様に基づいて実装しています。MSX は 1983 年に定められた 8 ビットパソコンの規格で、MSX2（1985 年）はその後継です。
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5802%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-6000%20passing-brightgreen)
 
 [English README is here](README.md)
 
@@ -492,28 +492,28 @@ v2.8.0 から、ヘッドレスの実行でもコアが毎フレーム音源を�
 
 | プラットフォーム            | ランタイム                    | ゲーム                                                  | 平均 FPS（`--benchmark`） | 60 fps 目標との比 |
 | --------------------------- | ----------------------------- | ------------------------------------------------------- | ------------------------- | ----------------- |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 390.75                    | 約 6.5 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 531.50                    | 約 8.9 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 118.32                    | 約 2.0 倍         |
-| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 342.24                    | 約 5.7 倍         |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 1078.06                   | 約 18.0 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 1273.79                   | 約 21.2 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 732.29                    | 約 12.2 倍        |
-| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 1008.23                   | 約 16.8 倍        |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 103.46                    | 約 1.7 倍         |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 143.99                    | 約 2.4 倍         |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 31.77                     | 約 0.53 倍        |
-| Raspberry Pi 5              | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 90.48                     | 約 1.5 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 232.73                    | 約 3.9 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 277.22                    | 約 4.6 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 161.55                    | 約 2.7 倍         |
-| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 220.45                    | 約 3.7 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 387.10                    | 約 6.5 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 537.50                    | 約 9.0 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 118.06                    | 約 2.0 倍         |
+| Apple MacBook Pro（M5 Pro） | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 336.40                    | 約 5.6 倍         |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 1074.92                   | 約 17.9 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 1321.52                   | 約 22.0 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 745.42                    | 約 12.4 倍        |
+| Apple MacBook Pro（M5 Pro） | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 1008.15                   | 約 16.8 倍        |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 101.03                    | 約 1.7 倍         |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 143.24                    | 約 2.4 倍         |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 31.82                     | 約 0.53 倍        |
+| Raspberry Pi 5              | CPython 3.12.13               | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 87.74                     | 約 1.5 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1: 沙羅曼蛇（CPU+TMS9918+SCC）                       | 218.66                    | 約 3.6 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤーIV（CPU+V9938+PSG）             | 273.00                    | 約 4.5 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX2: ドラゴンスレイヤー英雄伝説（CPU+V9938+FDC+FMPAC） | 158.44                    | 約 2.6 倍         |
+| Raspberry Pi 5              | PyPy 7.3.19（Python 3.10.16） | MSX1 on MSX2: 沙羅曼蛇、HB-F1XD（CPU+V9938+SCC）        | 211.53                    | 約 3.5 倍         |
 
-計測した組み合わせのすべてが 60 fps に届くわけではありません。余裕が最も小さいのは Raspberry Pi 5 の CPython でドラゴンスレイヤー英雄伝説を動かした場合で、約 0.53 倍と目標を下回ります。対象タイトルの処理の中で、1 フレームあたり最も重いのは FM-PAC（YM2413）の合成です。PyPy にすると、同じ組み合わせで約 2.7 倍になります。Raspberry Pi 5 と CPython のほかの組み合わせは目標に届きます。沙羅曼蛇は約 1.7 倍、ドラゴンスレイヤーIV は約 2.4 倍、HB-F1XD の沙羅曼蛇は約 1.5 倍です。
+計測した組み合わせのすべてが 60 fps に届くわけではありません。余裕が最も小さいのは Raspberry Pi 5 の CPython でドラゴンスレイヤー英雄伝説を動かした場合で、約 0.53 倍と目標を下回ります。対象タイトルの処理の中で、1 フレームあたり最も重いのは FM-PAC（YM2413）の合成です。PyPy にすると、同じ組み合わせで約 2.6 倍になります。Raspberry Pi 5 と CPython のほかの組み合わせは目標に届きます。沙羅曼蛇は約 1.7 倍、ドラゴンスレイヤーIV は約 2.4 倍、HB-F1XD の沙羅曼蛇は約 1.5 倍です。
 
 60 fps を下回る環境では、ゲームは実際のフレームレートに比例してスローモーションになります。上の表で 60 fps に届かない組み合わせ、Raspberry Pi 5 より遅いハードウェア、もっと重いタイトルがこれに当たります。音声も劣化します（クリックや無音）。エミュレータは音声のサンプルをフレームごとに作るのに対し、音声デバイスは常に 44100 Hz で消費するためです。
 
-Raspberry Pi のような非力な環境で余裕を持たせたいなら、PyPy3 を勧めます。CPython の代わりにそのまま使え、Raspberry Pi 5 では CPython の約 1.9〜5.1 倍の処理速度が出ます（上の表を参照）。
+Raspberry Pi のような非力な環境で余裕を持たせたいなら、PyPy3 を勧めます。CPython の代わりにそのまま使え、Raspberry Pi 5 では CPython の約 1.9〜5.0 倍の処理速度が出ます（上の表を参照）。
 
 PyPy の数値は、OS のスケジューリングやサーマルスロットリングのためか、CPython より実行ごとのばらつきが大きくなります。目安として見てください。
 
@@ -523,7 +523,7 @@ PyPy の数値は、OS のスケジューリングやサーマルスロットリ
 
 ### ベンチマーク推移
 
-v0.1.0 から v2.14.0 までの平均 FPS（`--benchmark`）の推移を、プラットフォームごとに示します。実線が CPython、破線が PyPy です。v2.7.5 までの点は、旧方式で計測しました。旧方式は上と同じコールドブートの方法から音声合成を除いたもので、v2.7.8 まで使っていました。v2.8.1 からの点は、上の方式で計測しました。2 つの方式の数値は比べられないので、方式が変わるところで線を切っています。HB-F1XD の線は、その機種で計測した v2.8.1 と v2.11.5 以降にだけ点があります。
+v0.1.0 から v2.15.0 までの平均 FPS（`--benchmark`）の推移を、プラットフォームごとに示します。実線が CPython、破線が PyPy です。v2.7.5 までの点は、旧方式で計測しました。旧方式は上と同じコールドブートの方法から音声合成を除いたもので、v2.7.8 まで使っていました。v2.8.1 からの点は、上の方式で計測しました。2 つの方式の数値は比べられないので、方式が変わるところで線を切っています。HB-F1XD の線は、その機種で計測した v2.8.1 と v2.11.5 以降にだけ点があります。
 
 ![Apple MacBook Pro（M5 Pro）でのベンチマーク推移](assets/bench-history-m5pro.png)
 
@@ -916,7 +916,7 @@ builtin_devices:
 
 ## テストの実行
 
-テストスイートは 5802 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
+テストスイートは 6000 個のテストで、主なコンポーネントをすべて扱います。個々のオペコードやハードウェアレジスタのユニットテスト、複数のコンポーネントをつないだ統合テスト、仕様のシナリオをそのまま条件にしたテストがあります。
 
 テストには `roms/cbios/` の C-BIOS ROM が必要です（[BIOS のセットアップ](QUICK_START_ja.md#bios-のセットアップ)を参照）。ないと一部のテストが失敗します。実機の ROM や `tests/media/` のファイルを使うテストは、ファイルがなければスキップされます。`tests/media/` の各ファイルの入手先は [`tools/README_tools_ja.md`](tools/README_tools_ja.md#golden_statepy) にあります。
 
@@ -1030,7 +1030,7 @@ py-msx-emulator/
 ├── allium/                # Allium の振る舞い仕様。仕様と実装のずれを確かめる（未公開）
 ├── openspec/
 │   └── specs/             # コンポーネントの仕様（未公開）
-├── tests/                 # テストスイート（5802 テスト）
+├── tests/                 # テストスイート（6000 テスト）
 ├── py_emulator.example.yaml # 設定ファイルの記述例（注釈付き）
 ├── QUICK_START_ja.md      # 必要なもの、インストール、BIOS の準備
 ├── CHANGELOG_ja.md        # 更新履歴

@@ -2,7 +2,7 @@
 
 A functionally accurate MSX1/MSX2 emulator, written in pure Python 3.10+ and driven by machine-readable component specifications. MSX is an 8-bit home computer standard from 1983, and MSX2 (1985) is its successor.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-5802%20passing-brightgreen)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-6000%20passing-brightgreen)
 
 [日本語版 README はこちら](README_ja.md)
 
@@ -486,28 +486,28 @@ For each (runtime, game) pair, the author measured 10 runs of 10000 frames each.
 
 | Platform                   | Runtime                      | Game                                                                | Avg FPS (`--benchmark`) | vs. 60 fps target |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------- | ----------------------- | ----------------- |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 390.75                  | ~6.5×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 531.50                  | ~8.9×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 118.32                  | ~2.0×             |
-| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 342.24                  | ~5.7×             |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1078.06                 | ~18.0×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1273.79                 | ~21.2×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 732.29                  | ~12.2×            |
-| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1008.23                 | ~16.8×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 103.46                  | ~1.7×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 143.99                  | ~2.4×             |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 31.77                   | ~0.53×            |
-| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 90.48                   | ~1.5×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 232.73                  | ~3.9×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 277.22                  | ~4.6×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 161.55                  | ~2.7×             |
-| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 220.45                  | ~3.7×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 387.10                  | ~6.5×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 537.50                  | ~9.0×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 118.06                  | ~2.0×             |
+| Apple MacBook Pro (M5 Pro) | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 336.40                  | ~5.6×             |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 1074.92                 | ~17.9×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 1321.52                 | ~22.0×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 745.42                  | ~12.4×            |
+| Apple MacBook Pro (M5 Pro) | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 1008.15                 | ~16.8×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 101.03                  | ~1.7×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 143.24                  | ~2.4×             |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 31.82                   | ~0.53×            |
+| Raspberry Pi 5             | CPython 3.12.13              | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 87.74                   | ~1.5×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1: Salamander (CPU+TMS9918+SCC)                                  | 218.66                  | ~3.6×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer IV (CPU+V9938+PSG)                              | 273.00                  | ~4.5×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX2: Dragon Slayer VI - The Legend of Heroes (CPU+V9938+FDC+FMPAC) | 158.44                  | ~2.6×             |
+| Raspberry Pi 5             | PyPy 7.3.19 (Python 3.10.16) | MSX1 on MSX2: Salamander on HB-F1XD (CPU+V9938+SCC)                 | 211.53                  | ~3.5×             |
 
-Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.53×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.7×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.7×, Dragon Slayer IV at ~2.4×, and Salamander on the HB-F1XD at ~1.5×.
+Not every tested combination reaches the raw 60 fps target. The smallest margin is ~0.53×, below the target, on Raspberry Pi 5 with CPython and Dragon Slayer VI. The FM-PAC (YM2413) synthesis is the heaviest per-frame load of the target titles. PyPy increases the same case to ~2.6×. The other Raspberry Pi 5 and CPython combinations reach the target: Salamander at ~1.7×, Dragon Slayer IV at ~2.4×, and Salamander on the HB-F1XD at ~1.5×.
 
 Below 60 fps (the combination above, hardware slower than a Raspberry Pi 5, or a heavier title), the game runs in slow motion, at a rate proportional to the achieved frame rate. Audio also degrades (clicks or silence). The cause is that the emulator generates samples per frame, but the audio device always consumes them at 44100 Hz.
 
-PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 1.9 to 5.1 times the CPython throughput (see the table above).
+PyPy3 is the recommended way to keep headroom on constrained hosts such as a Raspberry Pi. It is a drop-in alternative to CPython. On the Raspberry Pi 5 it gives about 1.9 to 5.0 times the CPython throughput (see the table above).
 
 The PyPy numbers vary more from run to run than the CPython numbers, probably because of OS scheduling and thermal throttling. Treat them as approximate.
 
@@ -517,7 +517,7 @@ Automatic frame skip (`--frame-skip auto`, the default) suppresses VDP pixel ren
 
 ### Benchmark history
 
-Avg FPS (`--benchmark`) from v0.1.0 through v2.14.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1 and for v2.11.5 and later, the versions that the author measured on that machine.
+Avg FPS (`--benchmark`) from v0.1.0 through v2.15.0, one chart per platform. Solid lines are CPython and dashed lines are PyPy. The points up to v2.7.5 use an older method, which the author used up to v2.7.8: the same cold boot as above, without sound synthesis. The points from v2.8.1 use the method above. You cannot compare the numbers of the two methods, so the lines break where the method changes. The HB-F1XD lines have points only for v2.8.1 and for v2.11.5 and later, the versions that the author measured on that machine.
 
 ![Benchmark history on Apple MacBook Pro (M5 Pro)](assets/bench-history-m5pro.png)
 
@@ -910,7 +910,7 @@ You edit the YAML files. They keep the comments that record why each machine has
 
 ## Running tests
 
-The test suite has 5802 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
+The test suite has 6000 tests and covers all major components. It includes unit tests for individual opcodes and hardware registers, and integration tests that connect multiple components. It also includes scenario-level tests, with conditions that come directly from the component specs.
 
 The tests need the C-BIOS ROMs in `roms/cbios/` (see [BIOS setup](QUICK_START.md#bios-setup)). Without them, some tests fail. A test that needs a real machine ROM or a file in `tests/media/` skips when the file is absent. [`tools/README_tools.md`](tools/README_tools.md#golden_statepy) gives the source of each `tests/media/` file.
 
@@ -1024,7 +1024,7 @@ py-msx-emulator/
 ├── allium/                # Allium behaviour specs, verifying spec/implementation alignment (not published yet)
 ├── openspec/
 │   └── specs/             # Component specifications (not published yet)
-├── tests/                 # Test suite (5802 tests)
+├── tests/                 # Test suite (6000 tests)
 ├── py_emulator.example.yaml # Annotated example of the optional config file
 ├── QUICK_START.md         # Requirements, installation, BIOS setup
 ├── CHANGELOG.md           # Version history
