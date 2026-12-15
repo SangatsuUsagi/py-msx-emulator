@@ -277,6 +277,25 @@ def test_the_angle_holds_while_the_drive_is_stopped(tmp_path: Path) -> None:
     assert _index(iface)
 
 
+def test_motor_off_writes_to_a_stopped_drive_keep_its_angle(tmp_path: Path) -> None:
+    # Motor-off writes after the stop rebase the window; the angle where the
+    # drive stopped must not move (review 2026-12-15: it drifted each write).
+    iface = _iface(_disk(tmp_path))
+    start = iface._clock.cycle
+    iface.write_mem(_DRIVE, 0x80)
+    _set_ms(iface, start, 50)
+    iface.write_mem(_DRIVE, 0x00)  # stops at 4090 ms: angle 90 ms
+    _set_ms(iface, start, 5000)
+    iface.write_mem(_DRIVE, 0x00)
+    held = iface._index_angle
+    _set_ms(iface, start, 6000)
+    iface.write_mem(_DRIVE, 0x00)
+    _set_ms(iface, start, 9000)
+    iface.write_mem(_DRIVE, 0x00)
+    assert iface._index_angle == held
+    assert abs(held - ms(90)) <= 1
+
+
 def test_an_empty_drive_gives_no_index_pulse() -> None:
     iface = _iface(DiskDrive())
     start = iface._clock.cycle
