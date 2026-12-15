@@ -418,6 +418,6 @@ def test_a_save_catches_up_before_the_capture(tmp_path: Path) -> None:
 def test_an_out_of_range_type1_phase_is_rejected() -> None:
     wd, _ = _no_disk()
     state = dict(wd.snapshot())
-    state["type1_phase"] = 5
+    state["type1_phase"] = 6
     with pytest.raises(ValueError, match="type1_phase"):
         wd.parse_state(state, "wd")
