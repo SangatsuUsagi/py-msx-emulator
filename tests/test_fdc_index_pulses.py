@@ -1,10 +1,12 @@
-"""WD2793 index pulses (fdc-wd2793 "Index pulse input", "STATUS read
+"""WD2793 index pulses (fdc-wd2793 "Index pulse input and its waits", "STATUS read
 composition", "FORCE INTERRUPT command", "Index wait count in a save state";
 fdc-interface "Sony/Philips drive rotation gives index pulses" and "Instant
 motor timing keeps READY without the motor").
 
 Real HB-F1XD (FDCIDX.BAS, 2026-12-11): INDEX every 200 ms, about 1 ms wide;
 HLD falls 3060 ms after a RESTORE with h; a verify miss ends at 1103 ms.
+FDCIDX2.BAS (2026-12-15), waits started at known angles: HLD falls at the
+15th index rise, a verify miss ends at the 6th after the search start.
 """
 from __future__ import annotations
 
@@ -94,13 +96,13 @@ def test_index_reads_0_with_no_index_input(tmp_path: Path) -> None:
         assert not (wd.get_status() & INDEX)
 
 
-def test_the_head_unloads_at_the_16th_index_pulse(tmp_path: Path) -> None:
+def test_the_head_unloads_at_the_15th_index_pulse(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     end = _restore_with_h(wd)
     _turn(wd, 50)
-    _at(wd, end, 3049)
+    _at(wd, end, 2849)
     assert wd.get_status() & HEAD_LOADED
-    _at(wd, end, 3051)
+    _at(wd, end, 2851)
     assert not (wd.get_status() & HEAD_LOADED)
 
 
@@ -117,10 +119,10 @@ def test_the_unload_count_holds_while_the_pulses_stop(tmp_path: Path) -> None:
     _turn(wd, 100, stop_ms=2000)  # 10 pulses: 100, 300, ..., 1900 ms
     _at(wd, end, 7000)
     assert wd.get_status() & HEAD_LOADED  # catch up before the new window
-    _turn(wd, 100)  # pulses again from 7100 ms: the 6th at 8100 ms
-    _at(wd, end, 8099)
+    _turn(wd, 100)  # pulses again from 7100 ms: the 5th at 7900 ms
+    _at(wd, end, 7899)
     assert wd.get_status() & HEAD_LOADED
-    _at(wd, end, 8101)
+    _at(wd, end, 7901)
     assert not (wd.get_status() & HEAD_LOADED)
 
 
@@ -191,10 +193,10 @@ def test_a_save_during_the_unload_count_keeps_the_count(tmp_path: Path) -> None:
     other.index_input = True
     other.apply_state(other.parse_state(saved, "wd"))
     load = clock.cycle
-    _turn(other, 100)  # the 6th pulse after the load at 1100 ms
-    _at(other, load, 1099)
+    _turn(other, 100)  # the 5th pulse after the load at 900 ms
+    _at(other, load, 899)
     assert other.get_status() & HEAD_LOADED
-    _at(other, load, 1101)
+    _at(other, load, 901)
     assert not (other.get_status() & HEAD_LOADED)
 
 

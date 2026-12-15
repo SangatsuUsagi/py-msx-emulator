@@ -108,10 +108,11 @@ INDEX_PERIOD_CYCLES: int = _ms_to_cycles(200)
 INDEX_WIDTH_CYCLES: int = _ms_to_cycles(1)
 INDEX_NEVER: int = SAFE_INT_MAX
 # Index pulses counted for the waits, strictly after the wait starts. The
-# data sheet says 15 pulses and 5 revolutions; a real HB-F1XD (FDCIDX.BAS,
-# 2026-12-11) unloads the head at 3060 ms and ends a verify miss at 1103 ms,
-# which only the 16th and the 6th pulse can give.
-HEAD_UNLOAD_PULSES: int = 16
+# data sheet says 15 pulses and 5 revolutions. A real HB-F1XD (FDCIDX2.BAS,
+# 2026-12-15) drops HLD at the 15th index rise after a RESTORE written at
+# four known disk angles, and ends a verify miss at the 6th rise after the
+# search start.
+HEAD_UNLOAD_PULSES: int = 15
 VERIFY_FAIL_PULSES: int = 6
 
 
@@ -120,18 +121,20 @@ def _us_to_cycles(us: int) -> int:
 
 
 # The sector ID fields on a turning disk, as angles after an index edge.
-# Fitted to a real HB-F1XD (RADDR3.BAS, 2026-12-14): IDs 1-9 in order, about
-# 20 ms apart, 39 ms from ID 9 to ID 1 across the index gap. 8 steps + 39 ms
-# fill the 200 ms turn. ID 1 sits after the IBM layout's gap 4a, sync, index
-# mark, gap 1, sync and ID mark (162 bytes at 32 us), not measured. The data
-# field's first byte comes 45 bytes after the ID's C byte (C H R N CRC CRC,
-# gap 2 22, sync 12, data mark 4, the byte itself).
-ID_FIRST_CYCLES: int = _us_to_cycles(5184)
-ID_STEP_CYCLES: int = _us_to_cycles(20125)
+# Fitted to a real HB-F1XD: RADDR3.BAS (2026-12-14) found IDs 1-9 in order,
+# about 20 ms apart, 39 ms from ID 9 to ID 1 across the index gap; RADDR4.BAS
+# (2026-12-15) put ID 1 at 4.54 ms on both sides (READ ADDRESS, part A) and
+# IDs 3, 4, 5 and 8 on one line of step 20.08 ms (verify ends, part B).
+# 8 steps + 39.36 ms fill the 200 ms turn. The data field's first byte comes
+# 45 bytes after the ID's C byte (C H R N CRC CRC, gap 2 22, sync 12, data
+# mark 4, the byte itself).
+ID_FIRST_CYCLES: int = _us_to_cycles(4540)
+ID_STEP_CYCLES: int = _us_to_cycles(20080)
 ID_TO_DATA_CYCLES: int = _us_to_cycles(1440)
-# A verify ends when the ID field's H, R, N and CRC bytes (5 bytes after
-# the C byte) have passed. Not measured (RADDR4.BAS part B measures it).
-ID_CRC_END_CYCLES: int = _us_to_cycles(160)
+# A verify ends 8 bytes after the ID field's C byte: the H, R, N and CRC
+# bytes (5) and about 3 more. Fitted to a real HB-F1XD (RADDR4.BAS part B,
+# 2026-12-15, with ID 1 at 4.54 ms from part A).
+ID_CRC_END_CYCLES: int = _us_to_cycles(260)
 # _search_angle for a READ ADDRESS: the next ID field of any sector.
 _ANY_ID: int = -1
 

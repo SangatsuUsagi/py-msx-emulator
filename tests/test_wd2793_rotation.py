@@ -5,7 +5,8 @@ ends at the 6th index pulse", "Sector search in a save state", "READ
 ADDRESS reports the next ID field").
 
 Real HB-F1XD (RADDR3.BAS, 2026-12-14): IDs 1-9 about 20 ms apart, 39 ms
-from ID 9 to ID 1; ID CRCs 00 01 08 02 47C7 and 00 01 01 02 FD5F. RADDR2.BAS:
+from ID 9 to ID 1 (RADDR4.BAS, 2026-12-15: ID 1 at 4.54 ms, a step of 20.08
+ms); ID CRCs 00 01 08 02 47C7 and 00 01 01 02 FD5F. RADDR2.BAS:
 record not found after 1.05-1.07 s.
 """
 from __future__ import annotations
@@ -106,7 +107,7 @@ def test_a_track_with_no_sectors_gives_record_not_found(tmp_path: Path) -> None:
 
 def test_the_id_fields_keep_their_step(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
-    _turn(wd, 10)  # past ID 1 (5.184 ms): ID 2 comes next
+    _turn(wd, 10)  # past ID 1 (4.54 ms): ID 2 comes next
     sectors: list[int] = []
     gaps: list[float] = []
     for _ in range(9):
@@ -115,8 +116,8 @@ def test_the_id_fields_keep_their_step(tmp_path: Path) -> None:
         sectors.append([wd.get_data() for _ in range(6)][2])
     assert sectors == [2, 3, 4, 5, 6, 7, 8, 9, 1]
     for gap in gaps[1:8]:
-        assert abs(gap - 20.125) <= 0.1
-    assert abs(gaps[8] - 39.0) <= 0.1
+        assert abs(gap - 20.08) <= 0.1
+    assert abs(gaps[8] - 39.36) <= 0.1
 
 
 # --- READ ADDRESS waits for the next ID field --------------------------------
@@ -127,9 +128,9 @@ def test_read_address_gives_the_id_that_comes_next(tmp_path: Path) -> None:
     _turn(wd, 140)
     start = wd._clock.cycle
     wd.set_command(0xC0)
-    _at(wd, start, 6.0)
+    _at(wd, start, 5.0)
     assert _waiting(wd)
-    _at(wd, start, 6.1)
+    _at(wd, start, 5.2)
     assert wd.get_drq()
     assert [wd.get_data() for _ in range(6)] == [0x00, 0x01, 0x08, 0x02, 0x47, 0xC7]
     assert wd.get_sector() == 0
@@ -144,9 +145,9 @@ def test_read_sector_waits_for_the_data_field(tmp_path: Path) -> None:
     start = wd._clock.cycle
     wd.set_sector(1)
     wd.set_command(0x80)
-    _at(wd, start, 66.5)
+    _at(wd, start, 65.9)
     assert _waiting(wd)
-    _at(wd, start, 66.7)
+    _at(wd, start, 66.0)
     assert wd.get_drq()
     data = [wd.get_data() for _ in range(SECTOR_SIZE)]
     assert data[0] == _SPT  # track 0, side 1, sector 1: LSN 9
@@ -159,9 +160,9 @@ def test_write_sector_waits_for_the_data_field(tmp_path: Path) -> None:
     start = wd._clock.cycle
     wd.set_sector(1)
     wd.set_command(0xA0)
-    _at(wd, start, 66.5)
+    _at(wd, start, 65.9)
     assert _waiting(wd)
-    _at(wd, start, 66.7)
+    _at(wd, start, 66.0)
     assert wd.get_drq()
 
 
@@ -223,9 +224,9 @@ def test_a_search_continues_when_the_drive_turns_again(tmp_path: Path) -> None:
     wd.catch_up()
     wd.set_index_window(wd._clock.cycle, ms(150), INDEX_NEVER)  # stopped at 150 ms
     restart = wd._clock.cycle
-    _at(wd, restart, 56.5)  # 50 ms to the index, then 6.624 ms to the data
+    _at(wd, restart, 55.9)  # 50 ms to the index, then 5.98 ms to the data
     assert _waiting(wd)
-    _at(wd, restart, 56.7)
+    _at(wd, restart, 56.0)
     assert wd.get_drq()
 
 
@@ -251,7 +252,7 @@ def test_a_save_during_the_search_keeps_the_wait(tmp_path: Path) -> None:
     load = clock.cycle
     # The connection style sets the window again at a load: 170 ms past.
     other.set_index_window(load, ms(170), INDEX_NEVER)
-    clock.cycle = load + ms(36.5)
+    clock.cycle = load + ms(35.9)
     assert _waiting(other)
-    clock.cycle = load + ms(36.7)
+    clock.cycle = load + ms(36.0)
     assert other.get_drq()
