@@ -46,6 +46,7 @@ def test_data_register_routed_to_controller(tmp_path: Path) -> None:
     iface.write_mem(0x7FF9, 0)     # TRACK = 0
     iface.write_mem(0x7FFA, 1)     # SECTOR = 1
     iface.write_mem(0x7FF8, 0x80)  # COMMAND = READ SECTOR
+    _advance(iface, 0.25)          # one turn: the sector's data field passes
     assert iface.read_mem(0x7FFB) == 0x99
 
 

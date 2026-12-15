@@ -112,7 +112,7 @@ def _ctrl(tmp_path: Path, *, fill: int = 0x00, write_protected: bool = False):
 # config-default.* -- named status-bit masks and transfer-size constants
 # (read_address_size_code and force_interrupt_immediate_bit have no named
 # source constant; they are covered behaviourally below by
-# test_read_address_reports_synthesized_id_field_and_track_into_sector_register
+# test_read_address_reports_sector_1_with_its_crc_and_track_into_sector_register
 # and test_force_interrupt_immediate_bit_raises_intrq)
 # ---------------------------------------------------------------------------
 
@@ -193,7 +193,7 @@ def test_step_after_reset_repeats_the_reset_restore_direction(
 # ReadAddressCommand
 # ---------------------------------------------------------------------------
 
-def test_read_address_reports_synthesized_id_field_and_track_into_sector_register(
+def test_read_address_reports_sector_1_with_its_crc_and_track_into_sector_register(
     tmp_path: Path,
 ) -> None:
     wd, drive, _ = _ctrl(tmp_path)
@@ -204,7 +204,8 @@ def test_read_address_reports_synthesized_id_field_and_track_into_sector_registe
     wd.set_command(0xC0)  # READ ADDRESS
     assert wd.get_status() & (BUSY | S_DRQ) == (BUSY | S_DRQ)
     id_field = [wd.get_data() for _ in range(6)]
-    assert id_field == [5, 1, 1, 2, 0, 0]  # track, side, sector=1, N=2, CRC=0,0
+    # Track, side, sector 1 (no index input), N=2, the ID field's CRC-CCITT.
+    assert id_field == [5, 1, 1, 2, 0x41, 0x1A]
     assert wd.get_sector() == 5  # quirk: track address is written into the sector register
     assert wd.get_irq() is True
 
