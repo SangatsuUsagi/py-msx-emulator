@@ -448,8 +448,10 @@ class WD2793:
         return self.drive is not None and self.drive.has_disk and self.motor_ready
 
     def _index_pulses(self) -> bool:
-        # A disk in the drive turns and gives index pulses. The index timing
-        # is not modelled, so a disk counts as turning whatever the motor.
+        # A disk in the drive can give index pulses. With an index input,
+        # when they come is the index window's job (_index_on,
+        # _nth_edge_after); without one, a disk counts as turning whatever
+        # the motor.
         return self.drive is not None and self.drive.has_disk
 
     def set_index_window(self, base: int, angle: int, end: int) -> None:
@@ -562,10 +564,13 @@ class WD2793:
         self._clock = clock
 
     def catch_up(self) -> None:
-        """Run every Type I event that is due by now, then drop HLD when the
-        controller has been idle for 15 index pulses. Every register access
-        runs it; the interface also runs it before a drive or side select,
-        so due steps reach the drive selected when they were due."""
+        """Bring the controller up to now: raise the INTRQ of a 0xD4 at its
+        index pulse, end a sector search that is due (start the transfer or
+        RECORD NOT FOUND), run every Type I event that is due, then drop HLD
+        when the controller has been idle for 15 index pulses. Every
+        register access runs it; the interface also runs it before a drive
+        or side select, so due steps reach the drive selected when they were
+        due."""
         if (
             self._phase is Type1Phase.NONE
             and not self._hld
@@ -588,7 +593,7 @@ class WD2793:
                     break
                 due = self._next_id_after(self._search_from, ID_CRC_END_CYCLES)[0]
                 if due < 0 or due > now:
-                    break  # a stopped drive: the wait holds
+                    break  # not due yet, or never (a stopped drive): wait
                 self._event_cycle = due
             elif self._phase is Type1Phase.VERIFY and self.index_input:
                 if not self._index_pulses():

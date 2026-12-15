@@ -1178,8 +1178,9 @@ class Machine:
         self, vdp9938: V9938 | None, first_line: int, end_line: int, total: int
     ) -> int:
         """Run scanlines [first_line, end_line) with the loop arm this mode
-        needs (break conditions / hot / tape-exact / TRACE_DEBUG); return the running T-state
-        total, measured from the start of the frame.
+        needs (break conditions / hot / exact clock for a tape or an SCC /
+        TRACE_DEBUG); return the running T-state total, measured from the
+        start of the frame.
 
         PORT-NOTE: the arms take `self` and `vdp9938` -- which aliases
           `self.vdp` -- at the same time, and alternate between mutating the
@@ -1234,8 +1235,9 @@ class Machine:
         # cycle_count aggregation into a per-line local flushed once a scanline.
         post_checks = self._post_step_checks_armed()
         step_one = self._step_one
-        # While a tape is mounted the clock counts per instruction, as in
-        # _run_lines_exact, so a break does not change what a read sees.
+        # While the exact clock is needed (a mounted tape or an SCC) it
+        # counts per instruction, as in _run_lines_exact, so a break does
+        # not change what a read or an SCC write sees.
         exact = self._needs_exact_clock()
         # Either chip; hot-loop local for the per-instruction .irq read. When
         # vdp9938 is not None it is this same object, passed only to gate the
