@@ -49,6 +49,7 @@ class Type1Phase(Enum):
     SETTLE = 2  # the head settle time before a verify
     VERIFY = 3  # an ID field with the TRACK number
     NO_INDEX = 4  # a verify with no disk: index pulses to start the search
+    VERIFY_ID = 5  # a matching verify: the next ID field to pass the head
 
 # Status register bits (shared byte; meaning depends on command type).
 BUSY: int = 0x01
@@ -128,6 +129,9 @@ def _us_to_cycles(us: int) -> int:
 ID_FIRST_CYCLES: int = _us_to_cycles(5184)
 ID_STEP_CYCLES: int = _us_to_cycles(20125)
 ID_TO_DATA_CYCLES: int = _us_to_cycles(1440)
+# A verify ends when the ID field's H, R, N and CRC bytes (5 bytes after
+# the C byte) have passed. Not measured (RADDR4.BAS part B measures it).
+ID_CRC_END_CYCLES: int = _us_to_cycles(160)
 # _search_angle for a READ ADDRESS: the next ID field of any sector.
 _ANY_ID: int = -1
 
@@ -288,6 +292,8 @@ class WD2793:
     # Mode SEARCH: a miss ends at a counted index pulse (_index_left); else
     # the first DRQ comes at the first cycle after _search_from where the
     # disk angle is _search_angle (_ANY_ID: any ID field on the track).
+    # Type1Phase.VERIFY_ID waits for the first ID field whose CRC has
+    # passed after _search_from.
     _search_miss: bool = False
     _search_angle: int = 0
     _search_from: int = 0
@@ -573,7 +579,15 @@ class WD2793:
             self._phase = Type1Phase.NONE
             self._verify_search(now)  # a disk is in: the search starts now
         while self._phase is not Type1Phase.NONE and self._phase is not Type1Phase.NO_INDEX:
-            if self._phase is Type1Phase.VERIFY and self.index_input:
+            if self._phase is Type1Phase.VERIFY_ID:
+                if not self._index_pulses():
+                    self._phase = Type1Phase.NO_INDEX  # the disk went out
+                    break
+                due = self._next_id_after(self._search_from, ID_CRC_END_CYCLES)[0]
+                if due < 0 or due > now:
+                    break  # a stopped drive: the wait holds
+                self._event_cycle = due
+            elif self._phase is Type1Phase.VERIFY and self.index_input:
                 if not self._index_pulses():
                     self._phase = Type1Phase.NO_INDEX  # the disk went out
                     break
@@ -656,6 +670,8 @@ class WD2793:
                 self._verify_search(now)
             else:
                 self._phase = Type1Phase.NO_INDEX   # no disk: no ID field
+        elif phase == Type1Phase.VERIFY_ID:  # the ID field has passed
+            self._end_type1(now)
         else:  # VERIFY: 5 revolutions with no ID field of this track
             self.status_reg |= SEEK_ERROR
             self._end_type1(now)
@@ -702,8 +718,13 @@ class WD2793:
 
     def _verify_search(self, now: int) -> None:
         """Look for an ID field of TRACK from cycle `now`: a match ends the
-        command, else SEEK_ERROR after 5 revolutions."""
+        command (with an index input, when the next ID field has passed),
+        else SEEK_ERROR after 5 revolutions."""
         if self._track_id_found():
+            if self.index_input:
+                self._phase = Type1Phase.VERIFY_ID
+                self._search_from = now
+                return
             self._end_type1(now)
         else:
             self._phase = Type1Phase.VERIFY
@@ -858,13 +879,20 @@ class WD2793:
         when it does not come with this window."""
         if self._search_angle != _ANY_ID:
             return self._next_angle_after(self._search_from, self._search_angle), self.sector_reg
+        return self._next_id_after(self._search_from, 0)
+
+    def _next_id_after(self, start: int, offset: int) -> tuple[int, int]:
+        """(cycle, sector) of the first ID field on the head's track to
+        reach `offset` cycles past its angle after `start`, or (-1, 0) when
+        none comes with this window."""
         assert self.drive is not None
         best = -1
         best_sector = 0
         for sector in range(1, MAX_SECTOR_ID + 1):
             if not self.drive.has_sector(self.drive.track, self.drive.side, sector):
                 continue
-            cycle = self._next_angle_after(self._search_from, _id_angle(sector))
+            angle = (_id_angle(sector) + offset) % INDEX_PERIOD_CYCLES
+            cycle = self._next_angle_after(start, angle)
             if cycle >= 0 and (best < 0 or cycle < best):
                 best = cycle
                 best_sector = sector
@@ -946,7 +974,7 @@ class WD2793:
         catch_up() first, so the Type I events already due are in the
         capture. `drive` is not included -- see WD2793State."""
         cycles_left = 0
-        if self._phase != Type1Phase.NONE and self._phase != Type1Phase.NO_INDEX:
+        if self._phase in (Type1Phase.STEP, Type1Phase.SETTLE, Type1Phase.VERIFY):
             cycles_left = max(0, self._event_cycle - self._clock.cycle)
         return {
             "command_reg": self.command_reg,

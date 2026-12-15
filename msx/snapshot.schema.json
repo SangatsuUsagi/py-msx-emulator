@@ -2643,7 +2643,7 @@
         "type1_phase": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4
+          "maximum": 5
         },
         "type1_cycles_left": {
           "type": "integer",
