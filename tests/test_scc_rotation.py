@@ -151,7 +151,7 @@ def test_the_rotation_does_not_change_the_sound() -> None:
 
 # --- SCC deform rotation on the 051649 -----------------------------------
 
-def test_bit_7_rotates_only_bank_3_with_channel_4() -> None:
+def test_bit_7_rotates_only_bank_3_with_channel_4_on_the_051649() -> None:
     scc, _ = _ramp(False)
     scc._phase_idx[3] = 2
     scc._phase_idx[4] = 9
@@ -163,7 +163,7 @@ def test_bit_7_rotates_only_bank_3_with_channel_4() -> None:
     assert scc._waves[3][0] == 0x00
 
 
-def test_both_bits_block_every_write() -> None:
+def test_both_bits_block_every_write_on_the_051649() -> None:
     scc, _ = _ramp(False)
     scc._phase_idx[3] = 2
     scc.write(0xE0, 0xC0)
@@ -173,7 +173,7 @@ def test_both_bits_block_every_write() -> None:
     assert scc._waves[0][0] == 0x00
 
 
-def test_bit_6_alone_rotates_bank_3_with_channel_5() -> None:
+def test_bit_6_alone_rotates_bank_3_with_channel_5_on_the_051649() -> None:
     scc, _ = _ramp(False)
     scc._phase_idx[3] = 2
     scc._phase_idx[4] = 9

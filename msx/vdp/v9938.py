@@ -3366,6 +3366,10 @@ class V9938:
             return
         new = self._follow
         line_mask = _VRAM_SIZE // new.bpl - 1
+        # PORT-NOTE: `restored` (VRAM byte addresses) and `lines` (line
+        #   numbers) are sets only for membership: a port uses a bitset of
+        #   _VRAM_SIZE bits and one of 1024 bits. The restore copies each
+        #   byte back from _follow_copy, so the order does not matter.
         restored: set[int] = set()
         lines: set[int] = set()
         self._follow = old  # address the old plan's units
@@ -3749,6 +3753,9 @@ class V9938:
         back, write the dots before `done` that share those bytes again (in
         order, for LOG), and draw the new dots from `done` on, copying their
         pages first. CPU writes elsewhere stay."""
+        # PORT-NOTE: a set only for membership, as in _follow_redraw: a port
+        #   uses a bitset of _VRAM_SIZE bits; the restore order does not
+        #   matter.
         restored: set[int] = set()
         for i in range(done, len(old_x)):
             restored.add(self._line_dot_addr(old_x[i], old_y[i]))

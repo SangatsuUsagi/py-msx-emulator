@@ -25,7 +25,7 @@ from msx.fdc.wd2793 import (
     WD2793,
 )
 from tests.disk_factories import dsk_image
-from tests.wd2793_helpers import finish_type1, ms
+from tests.wd2793_helpers import at_ms, finish_type1, ms
 
 _2DD = 737280
 _STATUS = 0x7FF8
@@ -50,7 +50,7 @@ def _wd(tmp_path: Path) -> WD2793:
     return wd
 
 
-def _turn(wd: WD2793, first_pulse_ms: float, stop_ms: float | None = None) -> None:
+def _turn_next_pulse_in(wd: WD2793, first_pulse_ms: float, stop_ms: float | None = None) -> None:
     """Index window from now: the next pulse `first_pulse_ms` from now (0:
     in a pulse now), then every 200 ms, until `stop_ms` from now."""
     now = wd._clock.cycle
@@ -64,10 +64,6 @@ def _stop(wd: WD2793) -> None:
     wd.set_index_window(now, 0, now)
 
 
-def _at(wd: WD2793, start: int, milliseconds: float) -> None:
-    wd._clock.cycle = start + ms(milliseconds)
-
-
 def _restore_with_h(wd: WD2793) -> int:
     wd.set_command(0x08)  # RESTORE with h, head at 0: ends at once
     finish_type1(wd)
@@ -78,11 +74,11 @@ def _restore_with_h(wd: WD2793) -> int:
 def test_index_reads_the_index_pulse(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     start = wd._clock.cycle
-    _turn(wd, 0)
+    _turn_next_pulse_in(wd, 0)
     wd.set_command(0xD0)
-    _at(wd, start, 0.5)
+    at_ms(wd, start, 0.5)
     assert wd.get_status() & INDEX
-    _at(wd, start, 1.5)
+    at_ms(wd, start, 1.5)
     assert not (wd.get_status() & INDEX)
 
 
@@ -92,37 +88,37 @@ def test_index_reads_0_with_no_index_input(tmp_path: Path) -> None:
     wd.set_command(0xD0)
     start = wd._clock.cycle
     for step in range(800):
-        _at(wd, start, step * 0.5)
+        at_ms(wd, start, step * 0.5)
         assert not (wd.get_status() & INDEX)
 
 
 def test_the_head_unloads_at_the_15th_index_pulse(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     end = _restore_with_h(wd)
-    _turn(wd, 50)
-    _at(wd, end, 2849)
+    _turn_next_pulse_in(wd, 50)
+    at_ms(wd, end, 2849)
     assert wd.get_status() & HEAD_LOADED
-    _at(wd, end, 2851)
+    at_ms(wd, end, 2851)
     assert not (wd.get_status() & HEAD_LOADED)
 
 
 def test_with_no_index_pulses_the_head_stays_loaded(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     end = _restore_with_h(wd)
-    _at(wd, end, 10000)
+    at_ms(wd, end, 10000)
     assert wd.get_status() & HEAD_LOADED
 
 
 def test_the_unload_count_holds_while_the_pulses_stop(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     end = _restore_with_h(wd)
-    _turn(wd, 100, stop_ms=2000)  # 10 pulses: 100, 300, ..., 1900 ms
-    _at(wd, end, 7000)
+    _turn_next_pulse_in(wd, 100, stop_ms=2000)  # 10 pulses: 100, 300, ..., 1900 ms
+    at_ms(wd, end, 7000)
     assert wd.get_status() & HEAD_LOADED  # catch up before the new window
-    _turn(wd, 100)  # pulses again from 7100 ms: the 5th at 7900 ms
-    _at(wd, end, 7899)
+    _turn_next_pulse_in(wd, 100)  # pulses again from 7100 ms: the 5th at 7900 ms
+    at_ms(wd, end, 7899)
     assert wd.get_status() & HEAD_LOADED
-    _at(wd, end, 7901)
+    at_ms(wd, end, 7901)
     assert not (wd.get_status() & HEAD_LOADED)
 
 
@@ -136,12 +132,12 @@ def _verify_miss(wd: WD2793) -> int:
 
 def test_a_verify_miss_ends_at_the_6th_index_pulse(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
-    _turn(wd, 100)
+    _turn_next_pulse_in(wd, 100)
     start = _verify_miss(wd)
-    _at(wd, start, 1099)
+    at_ms(wd, start, 1099)
     assert wd.get_irq() is False
     assert wd.get_status() & BUSY
-    _at(wd, start, 1101)
+    at_ms(wd, start, 1101)
     assert wd.get_irq() is True
     status = wd.get_status()
     assert not (status & BUSY)
@@ -151,18 +147,18 @@ def test_a_verify_miss_ends_at_the_6th_index_pulse(tmp_path: Path) -> None:
 def test_a_verify_with_no_index_pulses_stays_busy(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     start = _verify_miss(wd)
-    _at(wd, start, 10000)
+    at_ms(wd, start, 10000)
     assert wd.get_status() & BUSY
 
 
 def test_0xd4_raises_intrq_at_the_next_index_pulse(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     start = wd._clock.cycle
-    _turn(wd, 120)
+    _turn_next_pulse_in(wd, 120)
     wd.set_command(0xD4)
-    _at(wd, start, 119)
+    at_ms(wd, start, 119)
     assert wd.get_irq() is False
-    _at(wd, start, 121)
+    at_ms(wd, start, 121)
     assert wd.get_irq() is True
 
 
@@ -174,15 +170,15 @@ def test_0xd4_with_no_index_pulse_raises_no_intrq(tmp_path: Path) -> None:
     for wd in (stopped, no_input):
         start = wd._clock.cycle
         wd.set_command(0xD4)
-        _at(wd, start, 10000)
+        at_ms(wd, start, 10000)
         assert wd.get_irq() is False
 
 
 def test_a_save_during_the_unload_count_keeps_the_count(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     end = _restore_with_h(wd)
-    _turn(wd, 100)
-    _at(wd, end, 2050)  # 10 pulses: 100, 300, ..., 1900 ms
+    _turn_next_pulse_in(wd, 100)
+    at_ms(wd, end, 2050)  # 10 pulses: 100, 300, ..., 1900 ms
     wd.catch_up()
     saved = wd.snapshot()
 
@@ -193,10 +189,10 @@ def test_a_save_during_the_unload_count_keeps_the_count(tmp_path: Path) -> None:
     other.index_input = True
     other.apply_state(other.parse_state(saved, "wd"))
     load = clock.cycle
-    _turn(other, 100)  # the 5th pulse after the load at 900 ms
-    _at(other, load, 899)
+    _turn_next_pulse_in(other, 100)  # the 5th pulse after the load at 900 ms
+    at_ms(other, load, 899)
     assert other.get_status() & HEAD_LOADED
-    _at(other, load, 901)
+    at_ms(other, load, 901)
     assert not (other.get_status() & HEAD_LOADED)
 
 

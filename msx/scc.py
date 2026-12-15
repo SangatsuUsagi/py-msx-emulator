@@ -15,8 +15,7 @@ SCC_SCALE_SHIFT: int = 4    # applied after the volume's >> 4
 # 1 (2026-12-14): SCC channel 1 at volume 15 is 6.40 dB under PSG channel A at
 # volume 15 (440 Hz squares, the fundamental); this scale gives -6.39 dB. The
 # same scale serves every SCC (051649 and 052539); only the SCC-I was measured
-# (openspec audio-scc). Before, the scale was 48 (openMSX SCC.cc's `adjust`
-# 96 less 6 dB), with no hardware basis.
+# (openspec audio-scc).
 # PORT-NOTE: both `>> 4` shifts of a negative product must be arithmetic
 #   (flooring), as Python's are: -1920 >> 4 == -120, -15 >> 4 == -1 and
 #   -23640 >> 4 == -1478. Rust `>>` on
@@ -149,6 +148,11 @@ class SCC:
     _events: list[tuple[int, int, int, int]] = field(
         default_factory=list, init=False, repr=False
     )
+    # PORT-NOTE: _base is a whole SccState copied into a dict (the waves and
+    #   phase lists included) at a frame's first write, and generate_samples
+    #   takes another copy for the registers it restores. A port keeps both
+    #   as fixed register structs (waves [5][32]u8, freq/vol/phase [5])
+    #   copied by value, and a `base_valid` flag in place of None.
     _base: SccState | None = field(default=None, init=False, repr=False)
     # The clock record's cycle the live phase (_phase_cnt, _phase_idx)
     # belongs to: the last frame window's end (generate_samples). A rotated
@@ -211,19 +215,19 @@ class SCC:
 
     def _rotation(self, bank: int) -> int:
         """The channel whose play index offsets a read of `bank` under the
-        current deform register, or _NO_ROTATION.
+        current deform register, or _NO_ROTATION. Banks and the returned
+        channel are 0-based; "channel N" below is 1-based (channel 1 is
+        index 0).
 
         052539 (real HB-F1XD + SCC-I SCCROT A1/A2 and SCCROT2, 2026-12-15):
         bit 7 does nothing; bit 6 rotates every bank with its own channel in
-        both modes, so the Compatible-mode bank 3 follows channel 4 and its
-        0xA0-0xBF readback of bank 4 channel 5 (openMSX's SCC::readWave has
-        channel 5 for both). 051649 (references/docs/"Konami
-        SCC Sound Chip.md" and openMSX; not measured): bit 6 alone banks 0-2
-        and bank 3 with channel 5, bit 7 alone bank 3 with channel 4, both
-        banks 0-2 only."""
-        rot = self._deform & _DEFORM_ROTATION
-        if self.is_052539:
-            rot = rot & DEFORM_ROTAT0
+        both modes. So in Compatible mode bank 3 (0x60-0x7F) follows channel
+        4, and the 0xA0-0xBF readback of bank 4 follows channel 5 (openMSX's
+        SCC::readWave has channel 5 for both). 051649 (references/docs/
+        "Konami SCC Sound Chip.md" and openMSX; not measured): bit 6 alone
+        rotates banks 0-2 with their own channel and bank 3 with channel 5,
+        bit 7 alone bank 3 with channel 4, both bits banks 0-2 only."""
+        rot = self._rotation_bits()
         if rot == 0:
             return _NO_ROTATION
         if self.is_052539:
@@ -236,12 +240,19 @@ class SCC:
             return 3
         return _NO_ROTATION
 
+    def _rotation_bits(self) -> int:
+        """The deform register's rotation bits that act on this chip: bit 6
+        only on the 052539 (bit 7 does nothing there), bits 6 and 7 on the
+        051649."""
+        rot = self._deform & _DEFORM_ROTATION
+        if self.is_052539:
+            return rot & DEFORM_ROTAT0
+        return rot
+
     def _wave_write_blocked(self, bank: int) -> bool:
         """Whether the deform register blocks waveform writes to `bank`:
         a rotating bank, and with both rotation bits (051649) every bank."""
-        rot = self._deform & _DEFORM_ROTATION
-        if self.is_052539:
-            rot = rot & DEFORM_ROTAT0
+        rot = self._rotation_bits()
         if rot == 0:
             return False
         if rot == _DEFORM_ROTATION:
@@ -466,6 +477,16 @@ class SCC:
         self._deform = state["deform"]
         self._phase_cycle = self._clock.cycle - state["phase_age"]
 
+    def _restore_registers(self, state: SccState) -> None:
+        """Assign the register fields of `state` and keep the phase (the
+        phase_cnt, phase_idx, clk_frac and phase_age fields): the end of an
+        in-frame replay. A new register field goes here and in _load."""
+        self._waves = state["waves"]
+        self._freq = state["freq"]
+        self._vol = state["vol"]
+        self._enable = state["enable"]
+        self._deform = state["deform"]
+
     # -------------------------------------------------------- sample generation
 
     def generate_samples(
@@ -519,11 +540,7 @@ class SCC:
             self._render(out, lo, n)
         # The registers end as the live ones (this also covers writes past
         # the cap); the phase is the replay's.
-        self._waves = final["waves"]
-        self._freq = final["freq"]
-        self._vol = final["vol"]
-        self._enable = final["enable"]
-        self._deform = final["deform"]
+        self._restore_registers(final)
         self._events = []
         self._base = None
         self._phase_cycle = phase_cycle

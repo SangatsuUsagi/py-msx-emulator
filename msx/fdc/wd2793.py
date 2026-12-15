@@ -507,7 +507,7 @@ class WD2793:
             return 0
         return (self._angle_at(start) + last - start) // INDEX_PERIOD_CYCLES
 
-    def _index_wait_due(self, now: int) -> int:
+    def _advance_index_wait(self, now: int) -> int:
         """The cycle of the pulse that ends the counted wait, if it has come
         by `now`; else count the pulses up to `now` and return -1."""
         edge = self._nth_edge_after(self._index_from, self._index_left)
@@ -599,7 +599,7 @@ class WD2793:
                 if not self._index_pulses():
                     self._phase = Type1Phase.NO_INDEX  # the disk went out
                     break
-                due = self._index_wait_due(now)
+                due = self._advance_index_wait(now)
                 if due < 0:
                     break
                 self._event_cycle = due  # the miss ends at that pulse
@@ -621,7 +621,7 @@ class WD2793:
         if not idle:
             return
         if self.index_input:
-            if self._index_wait_due(now) >= 0:
+            if self._advance_index_wait(now) >= 0:
                 self._hld = False
             return
         if not self._index_pulses():
@@ -912,7 +912,7 @@ class WD2793:
         if self.drive is None or not self.drive.has_disk:
             return  # no disk turns: the search waits
         if self._search_miss:
-            if self._index_wait_due(now) >= 0:
+            if self._advance_index_wait(now) >= 0:
                 self.status_reg |= RECORD_NOT_FOUND
                 self._end_command()
             return
