@@ -213,10 +213,11 @@ class SCC:
         """The channel whose play index offsets a read of `bank` under the
         current deform register, or _NO_ROTATION.
 
-        052539 (real HB-F1XD + SCC-I SCCROT A1/A2, 2026-12-15): bit 7 does
-        nothing; bit 6 rotates every bank, the Compatible-mode shared bank 3
-        (and its 0xA0-0xBF readback of bank 4) with channel 5 as openMSX's
-        SCC::readWave does (not measured). 051649 (references/docs/"Konami
+        052539 (real HB-F1XD + SCC-I SCCROT A1/A2 and SCCROT2, 2026-12-15):
+        bit 7 does nothing; bit 6 rotates every bank with its own channel in
+        both modes, so the Compatible-mode bank 3 follows channel 4 and its
+        0xA0-0xBF readback of bank 4 channel 5 (openMSX's SCC::readWave has
+        channel 5 for both). 051649 (references/docs/"Konami
         SCC Sound Chip.md" and openMSX; not measured): bit 6 alone banks 0-2
         and bank 3 with channel 5, bit 7 alone bank 3 with channel 4, both
         banks 0-2 only."""
@@ -225,11 +226,11 @@ class SCC:
             rot = rot & DEFORM_ROTAT0
         if rot == 0:
             return _NO_ROTATION
+        if self.is_052539:
+            return bank
         if bank < 3:
             return _NO_ROTATION if rot == DEFORM_ROTAT1 else bank
         if rot == DEFORM_ROTAT0:
-            if self.is_052539 and self._plus_mode:
-                return bank
             return 4
         if rot == DEFORM_ROTAT1:
             return 3

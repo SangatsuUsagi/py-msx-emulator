@@ -1,7 +1,7 @@
 """SCC deform register read side effect and waveform rotation (openspec
 audio-scc "SCC deform register decode and read", "SCC deform rotation on the
-052539", "SCC deform rotation on the 051649"; real SONY HB-F1XD with an
-SCC-I sound cartridge, SCCROT.BAS, 2026-12-15)."""
+052539 per bank", "SCC deform rotation on the 051649"; real SONY HB-F1XD
+with an SCC-I sound cartridge, SCCROT.BAS and SCCROT2.BAS, 2026-12-15)."""
 from __future__ import annotations
 
 from msx.boundary import AUDIO_SAMPLE_RATE
@@ -72,7 +72,7 @@ def test_the_051649_read_writes_ff_at_e0_ff_only() -> None:
     assert scc._deform == 0xFF
 
 
-# --- SCC deform rotation on the 052539 -----------------------------------
+# --- SCC deform rotation on the 052539 per bank --------------------------
 
 def _rotated_at_11() -> tuple[SCC, CoreClock]:
     scc, clock = _ramp(True)
@@ -110,12 +110,23 @@ def test_bit_7_alone_does_nothing_on_the_052539() -> None:
     assert scc.read(0x61) == 0x08
 
 
-def test_compatible_bank_3_follows_channel_5() -> None:
+def _bank3_at_2_and_9(deform: int) -> SCC:
     scc, _ = _ramp(True)
     scc._phase_idx[3] = 2
     scc._phase_idx[4] = 9
-    scc.write(0xC0, 0x40)
-    assert scc.read(0x60) == 0x48
+    scc.write(0xC0, deform)
+    return scc
+
+
+def test_compatible_bank_3_follows_channel_4_and_the_readback_channel_5() -> None:
+    scc = _bank3_at_2_and_9(0x40)
+    assert scc.read(0x60) == 0x10
+    assert scc.read(0xA0) == 0x48
+
+
+def test_deform_c0_acts_as_40_on_the_052539() -> None:
+    scc = _bank3_at_2_and_9(0xC0)
+    assert scc.read(0x60) == 0x10
     assert scc.read(0xA0) == 0x48
 
 
