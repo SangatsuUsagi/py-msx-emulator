@@ -67,8 +67,9 @@ class MouseSlot(NamedTuple):
 # PSG_VOLUME_TABLE_AY8910 in msx/machine_spec.py. Not a geometric
 # (constant-dB-step) curve -- levels 7 and 8 sit much closer together than
 # their neighbours, a real irregularity in the AY-3-8910 DAC that
-# references/emu2149's independently-measured table agrees on. A machine with a
-# measured table (the HB-10 and HB-F1XD) passes it as PSG.volume_table.
+# references/emu2149's independently-measured table agrees on. A machine whose
+# YAML sets the psg_ay8910 option volume_db passes its table as
+# PSG.volume_table.
 _VOL_TABLE: tuple[int, ...] = PSG_VOLUME_TABLE_AY8910
 
 
@@ -117,9 +118,9 @@ class PSG:
     # Register 14 bit 6, the keyboard-layout line, fixed by build_machine for
     # the machine's life: PORT_A_LAYOUT_BIT (JIS layout) or 0 (50-on layout).
     layout_bit: int = PORT_A_LAYOUT_BIT
-    # Amplitude per volume level 0-15 (level 15 = 6144), for fixed volumes and
-    # the envelope, fixed by build_machine for the machine's life: the
-    # machine's measured table, or the AY-3-8910 table.
+    # Amplitude per volume level 0-15 (level 15 = PSG_VOLUME_MAX), for fixed
+    # volumes and the envelope, fixed by build_machine for the machine's
+    # life: the machine's measured table, or the AY-3-8910 table.
     volume_table: tuple[int, ...] = _VOL_TABLE
     _input: InputLines | None = field(default=None, repr=False)
     _mouse: MouseSlot | None = field(default=None, repr=False)

@@ -92,6 +92,20 @@ def test_irq_status_byte_active_low(tmp_path: Path) -> None:
     assert value & 0x40 == 0        # bit 6 low == INTRQ asserted
 
 
+def test_drq_status_byte_active_low_during_a_search(tmp_path: Path) -> None:
+    # 0x7FFF shows DRQ low once the searched sector's data field passes,
+    # and high (with INTRQ high) while the search still waits.
+    iface = _iface(tmp_path)
+    iface.write_mem(0x7FFD, 0x80)  # motor on, drive A
+    _advance(iface, 0.48)          # past the spin-up
+    iface.write_mem(0x7FF9, 0)     # TRACK = 0
+    iface.write_mem(0x7FFA, 1)     # SECTOR = 1
+    iface.write_mem(0x7FF8, 0x80)  # COMMAND = READ SECTOR
+    assert iface.read_mem(0x7FFF) & 0xC0 == 0xC0  # waiting: neither line
+    _advance(iface, 0.25)          # one turn: the sector's data field passes
+    assert iface.read_mem(0x7FFF) & 0xC0 == 0x40  # DRQ (bit 7) low
+
+
 def test_unmounted_register_read_is_open_bus_safe() -> None:
     iface = _iface(with_disk=False)
     iface.write_mem(0x7FF8, 0x80)  # READ SECTOR with no disk
