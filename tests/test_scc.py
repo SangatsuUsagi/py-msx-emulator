@@ -1,10 +1,12 @@
 """Tests for Konami SCC wavetable synthesizer."""
+import math
 import struct
 
 import pytest
 
 from msx.boundary import AUDIO_SAMPLE_RATE
 from msx.clock import CPU_CLOCK_HZ
+from msx.psg import PSG
 from msx.scc import SCC
 from tests.factories import restore_state
 
@@ -150,25 +152,32 @@ def test_mirror_reads_return_ff() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Power-on state
+# Power-on state (openspec audio-scc "SCC power-on state")
 # ---------------------------------------------------------------------------
 
-def test_waveform_initialises_to_zero() -> None:
+def test_waveform_is_ff_at_power_on() -> None:
     scc = SCC()
-    assert all(scc.read(i) == 0 for i in range(0x80))
+    assert all(scc.read(i) == 0xFF for i in range(0x80))
+
+
+def test_silence_at_power_on() -> None:
+    scc = SCC()
+    buf = scc.generate_samples(100)
+    assert all(b == 0 for b in buf)
 
 
 # ---------------------------------------------------------------------------
-# Reset (scc.allium: rule Reset — not previously exercised via an
-# explicit scc.reset() call, only via fresh-construction defaults)
+# Reset (openspec audio-scc "SCC reset keeps the sound registers")
 # ---------------------------------------------------------------------------
 
-def test_reset_restores_power_on_state() -> None:
+def test_reset_keeps_waveform_frequency_and_volume() -> None:
     scc = _make_scc_tone(freq=0x123, vol=15, ch=0)
+    scc.write(0x8F, 0x1F)
     scc.reset()
-    assert all(scc.read(i) == 0 for i in range(0x80))  # waveform back to zero
-    assert scc._freq == [0, 0, 0, 0, 0]
-    assert scc._vol == [0, 0, 0, 0, 0]
+    assert scc.read(0x00) == 0x40
+    assert scc.read(0x10) == 0xC0
+    assert scc._freq == [0x123, 0, 0, 0, 0]
+    assert scc._vol == [15, 0, 0, 0, 0]
     assert scc._enable == 0
 
 
@@ -179,10 +188,31 @@ def test_reset_silences_output() -> None:
     assert all(b == 0 for b in buf)
 
 
-def test_silence_at_power_on() -> None:
-    scc = SCC()
-    buf = scc.generate_samples(100)
-    assert all(b == 0 for b in buf)
+def _sign_changes(samples: list[int]) -> int:
+    count = 0
+    for i in range(1, len(samples)):
+        if (samples[i - 1] < 0) != (samples[i] < 0):
+            count += 1
+    return count
+
+
+def test_enable_write_after_reset_sounds_the_kept_tone() -> None:
+    n = AUDIO_SAMPLE_RATE // 10
+    before = _samples_as_int16(_make_scc_tone(freq=253, vol=15, ch=0).generate_samples(n))
+    scc = _make_scc_tone(freq=253, vol=15, ch=0)
+    scc.reset()
+    scc.write(0x8F, 0x01)
+    after = _samples_as_int16(scc.generate_samples(n))
+    assert any(v != 0 for v in after)
+    assert abs(_sign_changes(after) - _sign_changes(before)) <= 2
+
+
+def test_reset_selects_compatible_mode_and_keeps_chip_identity() -> None:
+    scc = SCC(is_052539=True)
+    scc.set_mode(True)
+    scc.reset()
+    assert scc._plus_mode is False
+    assert scc.is_052539 is True
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +304,7 @@ def test_shared_waveform_ch4_ch5_doubles_output() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Register block mirroring and deformation register (0xE0-0xFF)
+# Register block mirroring and the deform register read
 # ---------------------------------------------------------------------------
 
 def test_register_block_mirrored_low_byte() -> None:
@@ -288,7 +318,9 @@ def test_deformation_read_returns_ff() -> None:
     assert SCC().read(0xE0) == 0xFF
 
 
-def test_deformation_access_does_not_corrupt_state() -> None:
+def test_deform_access_keeps_the_sound_registers() -> None:
+    # A deform read or write changes no waveform, frequency, volume or enable
+    # register (it changes the period used: tests/test_scc_deform.py).
     scc = _make_scc_tone(freq=0x123, vol=15, ch=0)
     before_wave = list(scc._waves[0])
     before_freq = scc._freq[0]
@@ -301,6 +333,7 @@ def test_deformation_access_does_not_corrupt_state() -> None:
     assert scc._freq[0] == before_freq
     assert scc._vol[0] == before_vol
     assert scc._enable == before_enable
+    assert scc._deform == 0xAB
 
 
 # ---------------------------------------------------------------------------
@@ -400,11 +433,12 @@ def test_plus_mode_freq_vol_enable_relocated_to_0xa0() -> None:
 
 
 def test_plus_mode_deformation_register_at_0xc0() -> None:
-    scc = SCC()
+    scc = SCC(is_052539=True)
     scc.set_mode(True)
     assert scc.read(0xC0) == 0xFF
-    scc.write(0xC8, 0xAB)  # safe no-op
+    scc.write(0xC8, 0xAB)  # the deform register, not the enable
     assert scc._enable == 0
+    assert scc._deform == 0xAB
 
 
 def test_compatible_mode_unaffected_by_plus_mode_existing() -> None:
@@ -492,7 +526,7 @@ def test_register_writes_do_not_cross_contaminate() -> None:
 
     # Each write above must not have leaked into the other three registers.
     assert scc._waves[0][0x10] != 0  # sanity: still holds its own write
-    assert all(b == 0 for i, b in enumerate(scc._waves[0]) if i != 0x10)
+    assert all(b == 0xFF for i, b in enumerate(scc._waves[0]) if i != 0x10)  # power-on 0xFF
     assert scc._freq[1:] == [0, 0, 0, 0]
     assert scc._vol[1:] == [0, 0, 0, 0]
 
@@ -543,5 +577,64 @@ def test_volume_scales_by_one_sixteenth_before_scale() -> None:
     for i in range(32):
         scc.write(i, 0x80)  # -128
     samples = _samples_as_int16(scc.generate_samples(50))
-    assert samples == [((-128 * 15) >> 4) * 48] * 50
-    assert samples[0] == -5760
+    assert samples == [(((-128 * 15) >> 4) * 197) >> 4] * 50
+    assert samples[0] == -1478
+
+
+# ---------------------------------------------------------------------------
+# The SCC level against the PSG (audio-scc "The SCC level against the PSG")
+# ---------------------------------------------------------------------------
+
+def _fundamental(samples: list[int], freq_hz: float) -> float:
+    """The amplitude of the freq_hz component of samples (one DFT bin)."""
+    re = 0.0
+    im = 0.0
+    step = 2.0 * math.pi * freq_hz / AUDIO_SAMPLE_RATE
+    for i, x in enumerate(samples):
+        re += x * math.cos(step * i)
+        im -= x * math.sin(step * i)
+    return 2.0 * math.hypot(re, im) / len(samples)
+
+
+def _scclvl_square(vol: int) -> SCC:
+    """SCCLVL.BAS's SCC square: channel 1, period 253, bytes 0-15 0x7F and
+    16-31 0x80."""
+    scc = SCC()
+    for i in range(32):
+        scc.write(i, 0x7F if i < 16 else 0x80)
+    scc.write(0x80, 253)
+    scc.write(0x81, 0)
+    scc.write(0x8A, vol)
+    scc.write(0x8F, 1)
+    return scc
+
+
+_SCCLVL_HZ = CPU_CLOCK_HZ / (32 * 254)  # 440.4 Hz, the PSG and SCC period
+
+
+def test_scc_15_against_psg_15() -> None:
+    # audio-scc "SCC 15 against PSG 15": -6.40 dB (SCCLVL.BAS, real HB-F1XD
+    # with an SCC-I, 2026-12-14), within 0.1 dB.
+    n = AUDIO_SAMPLE_RATE
+    scc = _scclvl_square(15)
+    scc_samples = _samples_as_int16(scc.generate_samples(n))
+    assert set(scc_samples) == {1465, -1478}
+    psg = PSG()
+    psg.regs[0] = 254
+    psg.regs[1] = 0
+    psg.regs[7] = 0x3E
+    psg.regs[8] = 0x0F
+    psg_samples = _samples_as_int16(psg.generate_samples(n))
+    ratio_db = 20.0 * math.log10(
+        _fundamental(scc_samples, _SCCLVL_HZ) / _fundamental(psg_samples, _SCCLVL_HZ)
+    )
+    assert abs(ratio_db - -6.40) <= 0.1
+
+
+def test_scc_volume_steps_stay_linear() -> None:
+    # audio-scc "The volume steps stay linear": real C5 is 9.95 dB under C15.
+    n = AUDIO_SAMPLE_RATE
+    c15 = _fundamental(_samples_as_int16(_scclvl_square(15).generate_samples(n)), _SCCLVL_HZ)
+    c5 = _fundamental(_samples_as_int16(_scclvl_square(5).generate_samples(n)), _SCCLVL_HZ)
+    assert abs(20.0 * math.log10(c15 / c5) - 9.95) <= 0.5
+

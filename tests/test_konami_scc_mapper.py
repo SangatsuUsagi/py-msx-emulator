@@ -171,7 +171,7 @@ def test_scc_write_not_routed_when_scc_mode_false(mapper: KonamiSCCMapper) -> No
     # off, a write into 0x9800-0x9FFF must not reach the chip either.
     assert mapper._scc_mode is False
     mapper.write(0x9800, 0x7F)
-    assert mapper.scc._waves[0][0] == 0  # SCC waveform bank 0 untouched
+    assert mapper.scc._waves[0][0] == 0xFF  # SCC waveform bank 0 untouched (power-on 0xFF)
 
 
 def test_scc_read_forward_only_applies_within_9800_9fff(mapper: KonamiSCCMapper) -> None:
@@ -189,7 +189,7 @@ def test_scc_read_forward_only_applies_within_9800_9fff(mapper: KonamiSCCMapper)
 def test_scc_write_forward_only_applies_within_9800_9fff(mapper: KonamiSCCMapper) -> None:
     mapper.write(0x9000, 0x3F)
     mapper.write(0x8000, 0x7F)  # window 2 body, below the SCC zone
-    assert mapper.scc._waves[0][0] == 0  # SCC waveform bank 0 untouched
+    assert mapper.scc._waves[0][0] == 0xFF  # SCC waveform bank 0 untouched (power-on 0xFF)
 
 
 def test_scc_volume_register_routed(mapper: KonamiSCCMapper) -> None:

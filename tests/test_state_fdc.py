@@ -423,7 +423,11 @@ def test_wd2793_read_saved_in_the_middle_still_ends_with_crc_error(
     ctrl = cast(WD2793, machine.fdc.controller)
     ctrl.set_track(0)
     ctrl.set_sector(3)  # track 0 side 0 sector 3 -> LSN 2
+    machine.fdc.write_mem(0x7FFD, 0x80)  # motor on: the disk turns
+    ctrl._clock.cycle += CPU_CLOCK_HZ // 2  # past the spin-up
+    machine.fdc.write_mem(0x7FFD, 0x80)  # READY follows the motor model again
     ctrl.set_command(0x80)  # READ SECTOR
+    ctrl._clock.cycle += CPU_CLOCK_HZ // 4  # one turn: the data field passes
     for _ in range(100):
         ctrl.get_data()
     save_state(machine, _RGB_MSX2, "test")

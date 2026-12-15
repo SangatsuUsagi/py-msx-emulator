@@ -49,7 +49,13 @@ builtin_devices:
     # Register 14 bits 4-5 (pins 6/7) are ANDed with the selected port's
     # register 15 output bits (verified on a real HB-10). Bit 6 reads 0,
     # the 50-on keyboard layout (verified on a real HB-10).
-    overrides: { pin67_read: gated, keyboard_layout: 50on }
+    # Volume levels 1 to 15 in dB to volume 15, measured on a real SONY
+    # HB-10 (PSGVOL.BAS, 2026-12-14, the 440 Hz fundamental at the audio
+    # output).
+    overrides:
+      pin67_read: gated
+      keyboard_layout: 50on
+      volume_db: [-54.80, -44.71, -40.33, -35.18, -32.04, -27.87, -25.14, -21.32, -18.73, -15.04, -12.52, -8.85, -6.32, -2.61, 0]
   - ref: cassette_port
     # Cassette input on PSG R#14 bit 7, motor on PPI Port C bit 4 (openMSX
     # machine files have a CassettePort).

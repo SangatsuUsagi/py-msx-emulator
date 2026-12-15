@@ -57,8 +57,8 @@ VALID_MAPPERS: tuple[str, ...] = (
 # Accepted --extension ids (see the cart-extension-overlay spec). Each maps to
 # a config/extensions/<id>.yaml overlay fragment placed in primary slot 2.
 VALID_EXTENSIONS: tuple[str, ...] = (
-    "fmpac", "scc_plus", "hbi_j1", "memory_512k", "msxdos2_512k", "msxdos2_512k_kanjirom",
-    "msxdos2_512k_viewfont",
+    "fmpac", "scc_plus", "scc_plus_lower", "hbi_j1", "memory_512k", "msxdos2_512k",
+    "msxdos2_512k_kanjirom", "msxdos2_512k_viewfont",
 )
 
 # GameController button labels accepted by joystick.buttons. The SDL2

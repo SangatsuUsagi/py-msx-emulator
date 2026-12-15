@@ -255,7 +255,10 @@ def test_abort_during_a_seek_starts_the_idle_time(tmp_path: Path) -> None:
 
 def _two_drive_iface() -> tuple[SonyPhilipsInterface, DiskDrive, DiskDrive]:
     drive_a, drive_b = DiskDrive(), DiskDrive()
-    iface = SonyPhilipsInterface(WD2793(), [drive_a, drive_b], disk_rom=bytes(16384))
+    # Instant timing: no index input, so the fixed-time scenarios hold.
+    iface = SonyPhilipsInterface(
+        WD2793(), [drive_a, drive_b], disk_rom=bytes(16384), instant=True
+    )
     finish_type1(iface.controller)  # the power-on RESTORE
     return iface, drive_a, drive_b
 
@@ -415,6 +418,6 @@ def test_a_save_catches_up_before_the_capture(tmp_path: Path) -> None:
 def test_an_out_of_range_type1_phase_is_rejected() -> None:
     wd, _ = _no_disk()
     state = dict(wd.snapshot())
-    state["type1_phase"] = 5
+    state["type1_phase"] = 6
     with pytest.raises(ValueError, match="type1_phase"):
         wd.parse_state(state, "wd")

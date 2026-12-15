@@ -48,10 +48,10 @@ The sub-slot expansion of slot 3 is a property of the base machine. An extension
 The emulator rejects these configurations at startup:
 
 - **The same id on both slots.** This project does not support two copies of one extension, and there is almost no real use case for it.
-- **An expanded extension on an MSX1 machine.** `hbi_j1`, `memory_512k` and the three `msxdos2_512k*` extensions expand the slot into sub-slots. They work only on MSX2 machines. `fmpac` and `scc_plus` also work on MSX1.
+- **An expanded extension on an MSX1 machine.** `hbi_j1`, `memory_512k` and the three `msxdos2_512k*` extensions expand the slot into sub-slots. They work only on MSX2 machines. `fmpac`, `scc_plus` and `scc_plus_lower` also work on MSX1.
 - **Two RAM mappers.** `memory_512k` and the `msxdos2_512k*` extensions each contain a RAM mapper. The emulator rejects them on a machine that already has a slot-3 RAM mapper (`cbios_msx2*`, `fs_a1f`, `hb_f1xd_256k`). It also rejects two of them together, one in each slot. Two memory mappers would share the same I/O ports (0xFC-0xFF), and the emulator does not support that. Of the bundled machines, only `hb_f1xd` can run these extensions.
 - **Two Kanji font ROM devices.** `hbi_j1` and `msxdos2_512k_kanjirom` both put a Kanji font ROM on I/O ports 0xD8-0xDB. You cannot use them together.
-- **Two SCC sound chips.** A KonamiSCC cartridge mapper and the `scc_plus` extension both build an SCC chip, but the emulator has only one SCC. It thus rejects `KonamiSCC` in the mapper of one slot together with `scc_plus` in the other slot. It also rejects `KonamiSCC` in the mappers of both slots.
+- **Two SCC sound chips.** A KonamiSCC cartridge mapper and the `scc_plus` and `scc_plus_lower` extensions all build an SCC chip, but the emulator has only one SCC. It thus rejects `KonamiSCC` in the mapper of one slot together with `scc_plus` or `scc_plus_lower` in the other slot. It also rejects `KonamiSCC` in the mappers of both slots.
 
 ## FM-PAC
 
@@ -63,7 +63,9 @@ The emulator rejects these configurations at startup:
 
 The bank register ignores bit 3, so block N mirrors block N+8. This reproduces a documented real-hardware modification (["connect the two 64 KB banks"](http://bifi.msxnet.org/msxnet/tech/soundcartridge.html)). With it, one cartridge works with both factory RAM-population variants. The MSX2 floppy titles that use this cartridge as a sound source expect one variant or the other.
 
-> **Note**: the author does not own a real SCC-I cartridge, or software that uses one. This implementation thus uses publicly available information, and the author has not verified it against real hardware.
+`--extension1`/`--extension2 scc_plus_lower`: the same cartridge with the RAM layout of the author's real cartridge. The RAM is in blocks 0-7 only. Blocks 8-15 read 0xFF and drop writes, and there is no mirror. Software that expects RAM in blocks 8-15 does not work with it. Use `scc_plus` unless you want to see the behavior of this cartridge variant.
+
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available information. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register's frequency multipliers, counter reset, waveform rotation and read side effect also come from runs on this cartridge.
 
 ## Sony HBI-J1
 

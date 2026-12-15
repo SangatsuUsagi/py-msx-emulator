@@ -90,13 +90,14 @@ def test_sum_is_clamped() -> None:
 
 
 def test_cycle_stamped_sources_get_the_frame_window() -> None:
-    # audio-mixer "PSG receives the frame boundaries" (and the DAC/key click).
+    # audio-mixer "PSG receives the frame boundaries", "SCC receives the
+    # frame boundaries" (and the DAC/key click).
     psg, scc, dac, click, opll = (_Gen(_pcm(0)) for _ in range(5))
     AudioMixer().mix_frame(N, 1000, 60736, psg, scc, dac, click, opll)
     assert psg.calls == [(N, 1000, 60736)]
     assert dac.calls == [(N, 1000, 60736)]
     assert click.calls == [(N, 1000, 60736)]
-    assert scc.calls == [(N,)]
+    assert scc.calls == [(N, 1000, 60736)]
     assert opll.calls == [(N,)]
 
 

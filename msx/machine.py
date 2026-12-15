@@ -1178,8 +1178,9 @@ class Machine:
         self, vdp9938: V9938 | None, first_line: int, end_line: int, total: int
     ) -> int:
         """Run scanlines [first_line, end_line) with the loop arm this mode
-        needs (break conditions / hot / tape-exact / TRACE_DEBUG); return the running T-state
-        total, measured from the start of the frame.
+        needs (break conditions / hot / exact clock for a tape or an SCC /
+        TRACE_DEBUG); return the running T-state total, measured from the
+        start of the frame.
 
         PORT-NOTE: the arms take `self` and `vdp9938` -- which aliases
           `self.vdp` -- at the same time, and alternate between mutating the
@@ -1210,7 +1211,13 @@ class Machine:
         mounted, so a read of the tape input sees the T-state of its instruction
         (io-cassette). Chosen by "mounted", not "motor on": a mount happens
         only between frames, so the arm cannot change inside a call however
-        the host breaks the frame (add-cassette-playback design D4)."""
+        the host breaks the frame (add-cassette-playback design D4). Also true
+        on a machine with an SCC, so an SCC write carries its instruction's
+        T-state (audio-scc; real SCCCNT: a rewrite under one step stops the
+        wave, which a scanline-start cycle cannot show). The SCC is fixed at
+        build time."""
+        if self.scc is not None:
+            return True
         return self.cassette is not None and self.cassette.mounted
 
     def _run_lines_debug(
@@ -1228,8 +1235,9 @@ class Machine:
         # cycle_count aggregation into a per-line local flushed once a scanline.
         post_checks = self._post_step_checks_armed()
         step_one = self._step_one
-        # While a tape is mounted the clock counts per instruction, as in
-        # _run_lines_exact, so a break does not change what a read sees.
+        # While the exact clock is needed (a mounted tape or an SCC) it
+        # counts per instruction, as in _run_lines_exact, so a break does
+        # not change what a read or an SCC write sees.
         exact = self._needs_exact_clock()
         # Either chip; hot-loop local for the per-instruction .irq read. When
         # vdp9938 is not None it is this same object, passed only to gate the
@@ -1434,31 +1442,68 @@ class Machine:
     def _run_lines_exact(
         self, vdp9938: V9938 | None, first_line: int, end_line: int, total: int
     ) -> int:
-        """Scanline loop while a tape is mounted (no break conditions,
-        TRACE_DEBUG off): as _run_lines_fast, but the clock counts each
-        instruction before the next one starts, so a device reads the T-state
-        of the instruction that accesses it. The HALT and JR $ batching of
+        """Scanline loop while a tape is mounted or an SCC is present (no
+        break conditions, TRACE_DEBUG off): as _run_lines_fast, but the clock
+        counts each instruction before the next one starts, so a device reads
+        the T-state of the instruction that accesses it. The HALT and JR $ batching of
         _run_lines_fast stays: a batched idle instruction does no port I/O."""
         cpu = self.cpu
         cpu_step = cpu.step
         cpf = self.cycles_per_frame
         lpf = self.lines_per_frame
         clock = self.clock
-        vdp = self.vdp
-        for line in range(first_line, end_line):
-            line_end = (line + 1) * cpf // lpf
-            # V9938: a line that matches the line-interrupt compare runs in two
-            # parts, with hscan at the HR start between them (cycles_to_hscan).
-            seg_end = line_end
-            to_hscan = vdp9938.cycles_to_hscan(line) if vdp9938 is not None else -1
-            hscan_due = to_hscan >= 0
-            if hscan_due and total + to_hscan < line_end:
-                seg_end = total + to_hscan
-            while True:
-                while total < seg_end:
+        # Split into a V9938 loop and a plain loop, as _run_lines_fast, so no
+        # per-instruction `vdp9938 is not None` test runs (SCC machines use
+        # this loop all the time: the CPython SCC benchmark lost 3.3 % with
+        # one merged loop).
+        if vdp9938 is not None:
+            for line in range(first_line, end_line):
+                line_end = (line + 1) * cpf // lpf
+                # V9938: a line that matches the line-interrupt compare runs in
+                # two parts, with hscan at the HR start between them
+                # (cycles_to_hscan).
+                seg_end = line_end
+                to_hscan = vdp9938.cycles_to_hscan(line)
+                hscan_due = to_hscan >= 0
+                if hscan_due and total + to_hscan < line_end:
+                    seg_end = total + to_hscan
+                while True:
+                    while total < seg_end:
+                        cpu.int_pending = vdp9938.irq
+                        # The batching condition of _run_lines_fast's V9938
+                        # branch and (negated) of Z80.step() (KEEP IN SYNC).
+                        would_accept_interrupt = (
+                            cpu.int_pending and cpu.iff1 and not cpu.ei_pending
+                        )
+                        if (
+                            cpu.idle_hint
+                            and not cpu.nmi_pending
+                            and not would_accept_interrupt
+                            and not vdp9938._cmd_active
+                        ):
+                            n = cpu.step_idle_batch(seg_end - total)
+                        else:
+                            n = cpu_step()
+                        total += n
+                        clock.cycle += n
+                        if vdp9938._cmd_active:
+                            vdp9938.tick(n)
+                        else:
+                            vdp9938._line_cycle += n
+                    if not hscan_due:
+                        break
+                    hscan_due = False
+                    vdp9938.hscan(line)
+                    seg_end = line_end
+                vdp9938.begin_scanline(line)
+        else:
+            vdp = self.vdp
+            for line in range(first_line, end_line):
+                line_end = (line + 1) * cpf // lpf
+                while total < line_end:
                     cpu.int_pending = vdp.irq
-                    # The batching condition of _run_lines_fast's V9938 and
-                    # TMS9918A branches and (negated) of Z80.step() (KEEP IN SYNC).
+                    # The batching condition of _run_lines_fast's TMS9918A
+                    # branch and (negated) of Z80.step() (KEEP IN SYNC).
                     would_accept_interrupt = (
                         cpu.int_pending and cpu.iff1 and not cpu.ei_pending
                     )
@@ -1466,25 +1511,12 @@ class Machine:
                         cpu.idle_hint
                         and not cpu.nmi_pending
                         and not would_accept_interrupt
-                        and not (vdp9938 is not None and vdp9938._cmd_active)
                     ):
-                        n = cpu.step_idle_batch(seg_end - total)
+                        n = cpu.step_idle_batch(line_end - total)
                     else:
                         n = cpu_step()
                     total += n
                     clock.cycle += n
-                    if vdp9938 is not None:
-                        if vdp9938._cmd_active:
-                            vdp9938.tick(n)
-                        else:
-                            vdp9938._line_cycle += n
-                if not hscan_due or vdp9938 is None:
-                    break
-                hscan_due = False
-                vdp9938.hscan(line)
-                seg_end = line_end
-            if vdp9938 is not None:
-                vdp9938.begin_scanline(line)
         return total
 
     def _run_lines_traced(

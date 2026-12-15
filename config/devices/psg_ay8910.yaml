@@ -16,3 +16,7 @@ pin67_read: plain
 # What a register 14 read gives on bit 6, the keyboard layout line: "jis"
 # (1) or "50on" (0, a 50-on kana layout). Machines override it.
 keyboard_layout: jis
+# The level of volumes 1 to 15 in dB to volume 15 (15 numbers, the last 0):
+# the PSG amplitude table of the machine. Without it, the AY-3-8910 table of
+# references/ayumi. Machines with a measured table override it.
+# volume_db: [...]

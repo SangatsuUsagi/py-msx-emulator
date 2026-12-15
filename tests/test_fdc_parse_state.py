@@ -283,7 +283,7 @@ def test_malformed_drive_or_interface_rejected(
 
 
 _WD2793_CASES: list[tuple[str, Mutation, str]] = [
-    ("mode", _set_controller("mode", 4), r"fdc\.controller\.mode"),
+    ("mode", _set_controller("mode", 5), r"fdc\.controller\.mode"),
     ("step_dir", _set_controller("step_dir", 0), r"fdc\.controller\.step_dir"),
     ("buffer", _set_controller("buffer", bytearray(513)), r"controller\.buffer"),
     ("index", _set_controller("index", 6251), r"controller\.index"),

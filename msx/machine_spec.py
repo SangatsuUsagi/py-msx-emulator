@@ -26,6 +26,19 @@ CARTRIDGE_GAIN_MAX = 1019  # round(256 * 10 ** (12 / 20))
 AUDIO_LOWPASS_HZ_MIN = 1000
 AUDIO_LOWPASS_HZ_MAX = 20000
 
+# PSG amplitude per volume level 0-15 (machine-loader "A machine declares its
+# PSG volume table"; audio-psg "Volume and amplitude table"). Level 15 is
+# PSG_VOLUME_MAX on every machine, so three channels at max sum to 18432 and
+# leave headroom for the cartridge sources. The default is the AY-3-8910 DAC
+# curve of references/ayumi's AY_dac_table (an oscilloscope-measured curve,
+# agreeing with references/emu2149's measured table), rescaled from [0, 1] to
+# [0, 6144]. A machine with a measured table declares it in its YAML.
+PSG_VOLUME_MAX = 6144
+PSG_VOLUME_TABLE_AY8910: tuple[int, ...] = (
+    0,    61,   89,    129,   189,   280,   396,   660,
+    778,  1259, 1795,  2291,  3026,  3903,  4950,  6144,
+)
+
 
 class PrinterPortForm(str, Enum):
     """A machine's printer port decode (msx/printer.py), from the openMSX
@@ -62,6 +75,13 @@ class PsgKeyboardLayout(str, Enum):
 
     JIS = "jis"  # bit 6 = 1
     FIFTY_ON = "50on"  # bit 6 = 0
+
+
+class FdcMotorTiming(str, Enum):
+    """How the Sony/Philips FDC drives the WD2793 READY input."""
+
+    TIMED = "timed"  # the motor bit spins the drive up and down (real HB-F1XD)
+    INSTANT = "instant"  # READY follows the disk alone (for benchmarks)
 
 
 class RtcReadBack(str, Enum):
@@ -194,6 +214,14 @@ class MachineSpec:
     # Cutoff in Hz of the output low-pass the frontend applies to the core's
     # PCM, from the machine YAML's audio.lowpass_hz.
     audio_lowpass_hz: int = AUDIO_LOWPASS_HZ_MAX
+
+    # PSG amplitude per volume level 0-15, resolved from the psg_ay8910
+    # device's volume_db option (default PSG_VOLUME_TABLE_AY8910).
+    psg_volume_table: tuple[int, ...] = PSG_VOLUME_TABLE_AY8910
+
+    # The FDC motor timing. The machine YAML does not set it: the host sets
+    # INSTANT from --fdc-instant-ready.
+    fdc_motor_timing: FdcMotorTiming = FdcMotorTiming.TIMED
 
     # RAM mapper's configured size (MSX2, when has_ram_mapper is True), resolved
     # from the mapper: standard sub-slot's size_kb -- default 128 preserves

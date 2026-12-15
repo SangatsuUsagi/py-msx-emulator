@@ -19,12 +19,15 @@ from host.machine_config import (
     load_machine_spec,
 )
 from msx.boundary import STATUS_NO_TAPE_PORT, MediaId, MediaImage, RomImage, RtcTime
+from msx.fdc.interface import SonyPhilipsInterface
 from msx.input import InputFrame
 from msx.machine_config import encode_machine_config, parse_machine_config
 from msx.machine_loader import build_machine
 from msx.machine_spec import (
+    PSG_VOLUME_TABLE_AY8910,
     ExpandedSubslotDevice,
     ExtensionOverlay,
+    FdcMotorTiming,
     MachineLoadError,
     RomEntry,
 )
@@ -32,6 +35,8 @@ from msx.state import _snapshot_from_machine
 from tests.factories import _msx2_spec, make_config, make_config_msx2, reformat_document
 
 _ROM = bytes(32 * 1024)
+# The HB-F1XD PSG volume table (machine-loader "Machine tables").
+HB_F1XD_TABLE = (0, 8, 26, 42, 77, 110, 180, 247, 385, 521, 809, 1093, 1696, 2325, 3940, 6144)
 _CART = bytes(range(256)) * 64  # 16 KB
 
 
@@ -102,9 +107,9 @@ def test_machine_properties_are_integers() -> None:
 # The canonical documents' SHA-256, recorded at format version 2. The video
 # standard and the keyboard layout stay text in the document.
 _DOCUMENT_SHA256 = {
-    "cbios_msx1_eu": "f888e2f3316b8b0f5a648647d850c8ebd06b884b57a8cb4d4bcfe81daf1d8d11",
-    "cbios_msx1_jp": "87fbfeabb75fdeee94dd807a5a4f193b1f37fdf38adee51947eaa0f8fe7de43c",
-    "hb_f1xd": "cb66a985d011c9701481c60e45069a0453b5cc3a3701be6ec7a7678bd0340210",
+    "cbios_msx1_eu": "ba71703c3090c918d176f2f8e788b144c1f25911249759ad0197b7cbc076e929",
+    "cbios_msx1_jp": "893a4aa03fc14645b7686607d4da959dc4f4a0de55ef2f74ebd06a6e8d276a16",
+    "hb_f1xd": "ede2019fae008a6984d4918c2e9f4f6434f2be31c4f083c4605772fbcd9dfce7",
 }
 
 
@@ -194,7 +199,7 @@ def test_the_same_inputs_give_the_same_document_bytes(
     first = _document(cartridge1=_CART, mapper1="ASCII8")
     second = _document(cartridge1=_CART, mapper1="ASCII8")
     assert first == second
-    assert json.loads(first)["format_version"] == 10
+    assert json.loads(first)["format_version"] == 11
 
 
 def test_run_inputs_do_not_change_the_document(
@@ -304,6 +309,8 @@ def format_1_config(machine_id: str = "hb_10", keep_printer_port: bool = False):
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     del document["machine"]["cassette_port"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_printer_port:
@@ -326,6 +333,8 @@ def format_2_config(machine_id: str = "hb_10", keep_cassette_port: bool = False)
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     del document["machine"]["ram_mapper_subslot"]
     if not keep_cassette_port:
         del document["machine"]["cassette_port"]
@@ -347,6 +356,8 @@ def format_3_config(machine_id: str = "cbios_msx2", keep_subslot: bool = False):
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_subslot:
         del document["machine"]["ram_mapper_subslot"]
     config.document = json.dumps(document).encode("utf-8")
@@ -379,6 +390,8 @@ def format_4_config(machine_id: str = "hb_f1xd", keep_mapper_io: bool = False):
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_mapper_io:
         del document["machine"]["mapper_io"]
     config.document = json.dumps(document).encode("utf-8")
@@ -419,6 +432,8 @@ def format_5_config(machine_id: str = "hb_f1xd", keep_psg_read_back: bool = Fals
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_psg_read_back:
         del document["machine"]["psg_read_back"]
     config.document = json.dumps(document).encode("utf-8")
@@ -461,6 +476,8 @@ def format_6_config(machine_id: str = "hb_f1xd", keep_rtc_read_back: bool = Fals
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -500,6 +517,8 @@ def format_7_config(machine_id: str = "hb_f1xd", keep_psg_pin67_read: bool = Fal
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     config.document = json.dumps(document).encode("utf-8")
     return config
 
@@ -536,6 +555,8 @@ def format_8_config(machine_id: str = "hb_10", keep_psg_keyboard_layout: bool = 
     del document["machine"]["s1985_switched_io"]
     del document["machine"]["cartridge_sound_gain"]
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_psg_keyboard_layout:
         del document["machine"]["psg_keyboard_layout"]
     config.document = json.dumps(document).encode("utf-8")
@@ -602,7 +623,7 @@ def test_a_format_1_document_with_printer_port_is_rejected() -> None:
         build_machine(format_1_config(keep_printer_port=True))
 
 
-@pytest.mark.parametrize("version", [0, 11])
+@pytest.mark.parametrize("version", [0, 12])
 def test_an_unsupported_format_version_is_rejected(version: int) -> None:
     # machine-loader "An unsupported format version is rejected".
     config = format_1_config()
@@ -613,7 +634,7 @@ def test_an_unsupported_format_version_is_rejected(version: int) -> None:
         build_machine(config)
 
 
-@pytest.mark.parametrize(("version", "message"), [(11, "version 11, expected 1 to 10"),
+@pytest.mark.parametrize(("version", "message"), [(12, "version 12, expected 1 to 11"),
                                                   (1, "not valid JSON")])
 def test_a_document_that_is_not_strict_json_names_an_unsupported_version(
     version: int, message: str
@@ -901,6 +922,19 @@ def test_an_scc_i_fragment_rom_block_is_ignored(
     assert build_machine(config).scc is not None
 
 
+def test_an_scc_i_cart_lower_overlay_round_trips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    overlay = ExtensionOverlay(device="scc_i_cart_lower")
+    spec = _spec("hb_f1xd")
+    config = load_machine_config(spec, **_overrides(spec), extension_overlay2=overlay).config
+    assert json.loads(config.document)["extensions"]["slot2"]["device"] == "scc_i_cart_lower"
+    parsed = parse_machine_config(config.document)
+    assert parsed.extension_overlay2 is not None
+    assert parsed.extension_overlay2.device == "scc_i_cart_lower"
+
+
 def test_a_device_without_a_rom_file_to_read_is_a_load_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1139,6 +1173,8 @@ def format_9_config(machine_id: str = "hb_10", keep_cartridge_sound_gain: bool =
     document = json.loads(config.document)
     document["format_version"] = 9
     del document["machine"]["audio_lowpass_hz"]
+    del document["machine"]["psg_volume_table"]
+    del document["machine"]["fdc_motor_timing"]
     if not keep_cartridge_sound_gain:
         del document["machine"]["cartridge_sound_gain"]
     config.document = json.dumps(document).encode("utf-8")
@@ -1159,6 +1195,74 @@ def test_a_format_9_document_with_cartridge_sound_gain_is_rejected() -> None:
         build_machine(format_9_config(keep_cartridge_sound_gain=True))
 
 
+def format_10_config(
+    machine_id: str = "hb_f1xd",
+    keep_psg_volume_table: bool = False,
+    keep_fdc_motor_timing: bool = False,
+):
+    """A machine's config with its document written as format version 10."""
+    spec = _spec(machine_id)
+    config = load_machine_config(spec, **_overrides(spec)).config
+    document = json.loads(config.document)
+    document["format_version"] = 10
+    if not keep_psg_volume_table:
+        del document["machine"]["psg_volume_table"]
+    if not keep_fdc_motor_timing:
+        del document["machine"]["fdc_motor_timing"]
+    config.document = json.dumps(document).encode("utf-8")
+    return config
+
+
+def test_a_format_10_document_has_the_ayumi_volume_table() -> None:
+    # machine-loader "A format 10 document has the ayumi volume table".
+    spec = parse_machine_config(format_10_config().document).spec
+    assert spec.psg_volume_table == PSG_VOLUME_TABLE_AY8910
+
+
+def test_a_format_10_document_with_psg_volume_table_is_rejected() -> None:
+    # machine-loader "A format 10 document with psg_volume_table is rejected".
+    with pytest.raises(MachineLoadError, match="psg_volume_table"):
+        build_machine(format_10_config(keep_psg_volume_table=True))
+
+
+def test_the_volume_table_round_trips_through_the_document() -> None:
+    # machine-loader "The volume table round-trips through the document".
+    parsed = parse_machine_config(_document("hb_f1xd"))
+    assert parsed.spec.psg_volume_table == HB_F1XD_TABLE
+
+
+def _with_table(table: list[int]):
+    spec = _spec("hb_f1xd")
+    config = load_machine_config(spec, **_overrides(spec)).config
+    document = json.loads(config.document)
+    document["machine"]["psg_volume_table"] = table
+    config.document = json.dumps(document).encode("utf-8")
+    return config
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        list(HB_F1XD_TABLE[:15]),
+        [1] + list(HB_F1XD_TABLE[1:]),
+        list(HB_F1XD_TABLE[:15]) + [6000],
+        [0, 8, 26, 42, 77, 110, 180, 247, 385, 300, 809, 1093, 1696, 2325, 3940, 6144],
+    ],
+    ids=["15 entries", "level 0 not 0", "level 15 not 6144", "decreasing"],
+)
+def test_a_document_with_a_bad_table_is_rejected(table: list[int]) -> None:
+    # machine-loader "A document with a bad table is rejected".
+    with pytest.raises(MachineLoadError, match="psg_volume_table"):
+        build_machine(_with_table(table))
+
+
+def test_a_built_hb_f1xd_psg_uses_its_table() -> None:
+    # tasks 2.2: build_machine passes the machine's table to the PSG.
+    spec = _spec("hb_f1xd")
+    machine = build_machine(load_machine_config(spec, **_overrides(spec)).config)
+    assert machine.psg.volume_table[9] == 521
+
+
 def test_the_audio_levels_round_trip_through_the_document() -> None:
     # machine-loader "The audio levels round-trip through the document".
     parsed = parse_machine_config(_document("hb_10"))
@@ -1174,3 +1278,42 @@ def test_the_core_reports_the_machines_low_pass_cutoff(machine_id: str, cutoff: 
     value = machine.audio_lowpass_hz()
     assert type(value) is int
     assert value == cutoff
+
+
+# --- machine-loader "A machine document declares the FDC motor timing" ---
+
+def test_the_fdc_motor_timing_default_is_timed() -> None:
+    assert json.loads(_document("hb_f1xd"))["machine"]["fdc_motor_timing"] == "timed"
+
+
+def test_a_format_10_document_has_timed_motor_timing() -> None:
+    config = format_10_config()
+    assert parse_machine_config(config.document).spec.fdc_motor_timing is FdcMotorTiming.TIMED
+    machine = build_machine(config)
+    assert isinstance(machine.fdc, SonyPhilipsInterface)
+    assert machine.fdc._instant is False
+
+
+def test_a_format_10_document_with_fdc_motor_timing_is_rejected() -> None:
+    with pytest.raises(MachineLoadError, match="fdc_motor_timing"):
+        build_machine(format_10_config(keep_fdc_motor_timing=True))
+
+
+def test_a_bad_fdc_motor_timing_is_rejected() -> None:
+    spec = _spec("hb_f1xd")
+    config = load_machine_config(spec, **_overrides(spec)).config
+    document = json.loads(config.document)
+    document["machine"]["fdc_motor_timing"] = "fast"
+    config.document = json.dumps(document).encode("utf-8")
+    with pytest.raises(MachineLoadError, match="fdc_motor_timing"):
+        build_machine(config)
+
+
+def test_the_fdc_motor_timing_round_trips_and_reaches_the_interface() -> None:
+    spec = _spec("hb_f1xd")
+    spec.fdc_motor_timing = FdcMotorTiming.INSTANT
+    config = load_machine_config(spec, **_overrides(spec)).config
+    assert parse_machine_config(config.document).spec.fdc_motor_timing is FdcMotorTiming.INSTANT
+    machine = build_machine(config)
+    assert isinstance(machine.fdc, SonyPhilipsInterface)
+    assert machine.fdc._instant is True

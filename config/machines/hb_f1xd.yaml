@@ -58,7 +58,13 @@ builtin_devices:
     # Register read-back has the AY-3-8910 mask (verified on a real HB-F1XD).
     # Register 14 bits 4-5 (pins 6/7) are ANDed with the selected port's
     # register 15 output bits (verified on a real HB-F1XD).
-    overrides: { read_back: ay8910, pin67_read: gated }
+    # Volume levels 1 to 15 in dB to volume 15, measured on a real SONY
+    # HB-F1XD (PSGVOL.BAS, 2026-12-14, the 440 Hz fundamental at the audio
+    # output).
+    overrides:
+      read_back: ay8910
+      pin67_read: gated
+      volume_db: [-57.84, -47.60, -43.21, -38.07, -34.93, -30.66, -27.90, -24.05, -21.43, -17.61, -15.00, -11.18, -8.44, -3.86, 0]
   - ref: cassette_port
     # Cassette input on PSG R#14 bit 7, motor on PPI Port C bit 4 (openMSX
     # machine files have a CassettePort).

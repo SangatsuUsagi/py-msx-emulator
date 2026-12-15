@@ -612,8 +612,8 @@ def test_an_unknown_psg_read_back_form_is_rejected(tmp_path: Path) -> None:
     _write(
         config_dir / "machines" / "hb_f1xd.yaml",
         source.replace(
-            "overrides: { read_back: ay8910, pin67_read: gated }",
-            "overrides: { read_back: ym2413, pin67_read: gated }",
+            "      read_back: ay8910\n",
+            "      read_back: ym2413\n",
         ),
     )
     (config_dir / "devices").mkdir()
@@ -1750,6 +1750,85 @@ def test_msx1_machines_have_the_hb_10_audio_levels(machine_id: str) -> None:
 def test_fs_a1f_has_its_audio_levels() -> None:
     # machine-loader "Machine values": +3.33 dB, not verified on real hardware.
     assert _audio_values("fs_a1f") == (376, 19300)
+
+
+# ---------------------------------------------------------------------------
+# PSG volume table (machine-loader "A machine declares its PSG volume table")
+# ---------------------------------------------------------------------------
+
+_HB_10_TABLE = (0, 11, 36, 59, 107, 154, 248, 340, 528, 711, 1088, 1454, 2218, 2968, 4549, 6144)
+_HB_F1XD_TABLE = (0, 8, 26, 42, 77, 110, 180, 247, 385, 521, 809, 1093, 1696, 2325, 3940, 6144)
+_AYUMI_TABLE = (0, 61, 89, 129, 189, 280, 396, 660, 778, 1259, 1795, 2291, 3026, 3903, 4950, 6144)
+
+
+def _volume_table(machine_id: str) -> tuple[int, ...]:
+    reg = load_device_registry(Path("config"))
+    return load_machine_spec(machine_id, Path("config"), reg, Path(".")).psg_volume_table
+
+
+@pytest.mark.parametrize(
+    ("machine_id", "table"),
+    [
+        ("hb_10", _HB_10_TABLE),
+        ("hb_10_64k", _HB_10_TABLE),
+        ("hb_f1xd", _HB_F1XD_TABLE),
+        ("hb_f1xd_256k", _HB_F1XD_TABLE),
+        ("fs_a1f", _HB_F1XD_TABLE),
+    ]
+    + [(p.stem, _AYUMI_TABLE) for p in sorted(Path("config/machines").glob("cbios_*.yaml"))],
+)
+def test_machine_tables(machine_id: str, table: tuple[int, ...]) -> None:
+    # machine-loader "Machine tables".
+    assert _volume_table(machine_id) == table
+
+
+def _copy_config_with_psg_overrides(tmp_path: Path, overrides: str) -> Path:
+    """The config with hb_10's psg_ay8910 overrides replaced by `overrides`."""
+    source = Path("config/machines/hb_10.yaml").read_text(encoding="utf-8")
+    start = source.index("  - ref: psg_ay8910\n")
+    end = source.index("  - ref: cassette_port\n")
+    entry = "  - ref: psg_ay8910\n" + (f"    overrides: {overrides}\n" if overrides else "")
+    config_dir = tmp_path / "config"
+    _write(config_dir / "machines" / "hb_10.yaml", source[:start] + entry + source[end:])
+    (config_dir / "devices").mkdir()
+    for path in Path("config/devices").glob("*.yaml"):
+        (config_dir / "devices" / path.name).write_bytes(path.read_bytes())
+    return config_dir
+
+
+def test_a_machine_without_volume_db_has_the_ayumi_table(tmp_path: Path) -> None:
+    # machine-loader "A machine without volume_db has the ayumi table".
+    config_dir = _copy_config_with_psg_overrides(tmp_path, "")
+    spec = load_machine_spec("hb_10", config_dir, load_device_registry(config_dir), tmp_path)
+    assert spec.psg_volume_table == _AYUMI_TABLE
+
+
+_GOOD_DB = [-54.80, -44.71, -40.33, -35.18, -32.04, -27.87, -25.14, -21.32, -18.73, -15.04,
+            -12.52, -8.85, -6.32, -2.61, 0]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        _GOOD_DB[1:],
+        _GOOD_DB[:14] + [-1],
+        _GOOD_DB[:5] + [-40] + _GOOD_DB[6:],
+        ["x"] + _GOOD_DB[1:],
+    ],
+    ids=["14 numbers", "last -1", "decreasing", "not a number"],
+)
+def test_a_bad_volume_list_is_rejected(tmp_path: Path, values: list[object]) -> None:
+    # machine-loader "A bad volume list is rejected".
+    config_dir = _copy_config_with_psg_overrides(tmp_path, "{ volume_db: " + repr(values) + " }")
+    reg = load_device_registry(config_dir)
+    with pytest.raises(MachineLoadError, match="volume_db"):
+        load_machine_spec("hb_10", config_dir, reg, tmp_path)
+
+
+def test_an_override_volume_db_gives_the_table(tmp_path: Path) -> None:
+    config_dir = _copy_config_with_psg_overrides(tmp_path, "{ volume_db: " + repr(_GOOD_DB) + " }")
+    spec = load_machine_spec("hb_10", config_dir, load_device_registry(config_dir), tmp_path)
+    assert spec.psg_volume_table == _HB_10_TABLE
 
 
 def _copy_config_with_audio(tmp_path: Path, audio: str) -> Path:

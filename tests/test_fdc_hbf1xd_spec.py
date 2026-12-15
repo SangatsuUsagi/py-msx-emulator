@@ -123,9 +123,11 @@ def _blank(path: Path) -> Path:
     return path
 
 
-def _iface(drives: int = 1, *, disk_rom: bytes | None = bytes(16384)) -> SonyPhilipsInterface:
+def _iface(
+    drives: int = 1, *, disk_rom: bytes | None = bytes(16384), instant: bool = False
+) -> SonyPhilipsInterface:
     return SonyPhilipsInterface(
-        WD2793(), [DiskDrive() for _ in range(drives)], disk_rom=disk_rom
+        WD2793(), [DiskDrive() for _ in range(drives)], disk_rom=disk_rom, instant=instant
     )
 
 
@@ -205,7 +207,7 @@ def test_unconnected_register_reads_open_bus() -> None:
 # ---------------------------------------------------------------------------
 
 def test_drq_status_byte_active_low(tmp_path: Path) -> None:
-    iface = _iface()
+    iface = _iface(instant=True)  # READY follows the disk alone: no clock runs
     iface.drives[0].image = dsk_image(_blank(tmp_path / "d.dsk"))
     iface.write_mem(_TRACK, 0)
     iface.write_mem(_SECTOR, 1)

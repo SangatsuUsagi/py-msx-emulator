@@ -724,3 +724,63 @@ def test_an_out_of_range_value_then_counts_hours_normally() -> None:
     clock.cycle = 8 * 3600 * _SECOND
     assert _time(rtc) == (21, 0, 0)
     assert _day(rtc) == 1
+
+
+# -- the divider runs while the timer is stopped (real HB-F1XD RTCSTOP.BAS) --
+
+_HALF = 1_789_773
+
+
+def _seconds(rtc: RTC) -> int:
+    """The seconds digits of block 0, read without a MODE write."""
+    _select(rtc, 0)
+    units = rtc.read_port(0xB5) & 0x0F
+    _select(rtc, 1)
+    return (rtc.read_port(0xB5) & 0x0F) * 10 + units
+
+
+def _stopped_for(cycles: int) -> tuple[RTC, CoreClock]:
+    """An RTC at 12:00:00 (fraction 0) stopped for `cycles` T-states."""
+    rtc, clock = _clocked(RtcTime(2026, 1, 1, 12, 0, 0))
+    _write(rtc, MODE_REG, 0x00)
+    clock.cycle = cycles
+    return rtc, clock
+
+
+def test_a_short_stop_moves_the_seconds_phase() -> None:
+    rtc, clock = _stopped_for(_HALF)
+    _write(rtc, MODE_REG, 0x08)
+    clock.cycle = 2 * _HALF
+    assert _seconds(rtc) == 1
+
+
+def test_a_stop_of_more_than_one_second_keeps_one_carry() -> None:
+    rtc, clock = _stopped_for(3 * _HALF)
+    assert _seconds(rtc) == 0
+    _write(rtc, MODE_REG, 0x08)
+    assert _seconds(rtc) == 1
+    clock.cycle = 4 * _HALF
+    assert _seconds(rtc) == 2
+
+
+def test_a_long_stop_keeps_only_one_carry() -> None:
+    rtc, clock = _stopped_for(10 * _SECOND)
+    _write(rtc, MODE_REG, 0x08)
+    assert _seconds(rtc) == 1
+    clock.cycle = 11 * _SECOND
+    assert _seconds(rtc) == 2
+
+
+def test_a_fraction_clear_keeps_the_held_carry() -> None:
+    rtc, clock = _stopped_for(3 * _HALF)
+    _write(rtc, RESET_REG, RESET_FRACTION)
+    _write(rtc, MODE_REG, 0x08)
+    assert _seconds(rtc) == 1
+    clock.cycle = 3 * _HALF + _SECOND
+    assert _seconds(rtc) == 2
+
+
+def test_a_machine_reset_adds_the_carry_held_from_a_stop() -> None:
+    rtc, _clock = _stopped_for(3 * _HALF)
+    rtc.reset()
+    assert _seconds(rtc) == 1

@@ -301,20 +301,20 @@ def test_an_earlier_version_with_a_float_is_rejected_as_a_version_mismatch() -> 
     decoded["out_time"] = 22458.33333141287   # an older format with a float
     target = _ran(1)
     before = state.save_state(target)
-    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 29"):
+    with pytest.raises(ValueError, match="incompatible state file: version 16, expected 30"):
         state.load_state(target, json.dumps(decoded).encode("utf-8"))
     assert state.save_state(target) == before
 
 
 
-def test_a_snapshot_of_format_version_28_is_rejected() -> None:
-    # Format 29 added the command engine's prev_dx and prev_dy (the DX and DY
-    # the previous command left); no migration from 28.
+def test_a_snapshot_of_format_version_29_is_rejected() -> None:
+    # Format 30 added the RTC's held seconds carry (rtc.carry_held); no
+    # migration from 29.
     decoded = json.loads(state.save_state(_ran(1)))
-    decoded["format_version"] = 28
+    decoded["format_version"] = 29
     target = _ran(1)
     before = state.save_state(target)
-    with pytest.raises(ValueError, match="incompatible state file: version 28, expected 29"):
+    with pytest.raises(ValueError, match="incompatible state file: version 29, expected 30"):
         state.load_state(target, json.dumps(decoded).encode("utf-8"))
     assert state.save_state(target) == before
 

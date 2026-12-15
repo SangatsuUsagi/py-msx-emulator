@@ -8,6 +8,7 @@ from msx.boundary import AUDIO_SAMPLE_RATE
 from msx.cassette import CassettePort
 from msx.clock import CoreClock
 from msx.input import InputLines
+from msx.machine_spec import PSG_VOLUME_TABLE_AY8910
 from msx.mouse import MouseDevice
 from msx.snapshot_schema import (
     check_bool,
@@ -62,19 +63,14 @@ class MouseSlot(NamedTuple):
     device: MouseDevice
     port: JoystickPort
 
-# AY-3-8910 measured-silicon amplitude table (level 0–15 → 16-bit amplitude),
-# derived from references/ayumi's AY_dac_table (an oscilloscope-measured DAC
-# curve), rescaled from its [0, 1] range to this table's [0, 6144] headroom
-# (round(level * 6144)).
-# Not a geometric (constant-dB-step) curve -- notably levels 7 and 8 sit much
-# closer together than their neighbours, a real irregularity in the AY-3-8910
-# DAC that references/emu2149's independently-measured table agrees on.
-# Three channels at max sum to 18 432, which leaves headroom in the mix for
-# the cartridge sources (audio-mixer).
-_VOL_TABLE: tuple[int, ...] = (
-    0,    61,   89,    129,   189,   280,   396,   660,
-    778,  1259, 1795,  2291,  3026,  3903,  4950,  6144,
-)
+# The default PSG amplitude table (level 0-15), the AY-3-8910 DAC curve: see
+# PSG_VOLUME_TABLE_AY8910 in msx/machine_spec.py. Not a geometric
+# (constant-dB-step) curve -- levels 7 and 8 sit much closer together than
+# their neighbours, a real irregularity in the AY-3-8910 DAC that
+# references/emu2149's independently-measured table agrees on. A machine whose
+# YAML sets the psg_ay8910 option volume_db passes its table as
+# PSG.volume_table.
+_VOL_TABLE: tuple[int, ...] = PSG_VOLUME_TABLE_AY8910
 
 
 class PsgSynthState(TypedDict):
@@ -122,6 +118,10 @@ class PSG:
     # Register 14 bit 6, the keyboard-layout line, fixed by build_machine for
     # the machine's life: PORT_A_LAYOUT_BIT (JIS layout) or 0 (50-on layout).
     layout_bit: int = PORT_A_LAYOUT_BIT
+    # Amplitude per volume level 0-15 (level 15 = PSG_VOLUME_MAX), for fixed
+    # volumes and the envelope, fixed by build_machine for the machine's
+    # life: the machine's measured table, or the AY-3-8910 table.
+    volume_table: tuple[int, ...] = _VOL_TABLE
     _input: InputLines | None = field(default=None, repr=False)
     _mouse: MouseSlot | None = field(default=None, repr=False)
     # The mouse port's pins 6, 7 and 8 (bits 0-2) at the last register 15
@@ -516,9 +516,10 @@ class PSG:
         noise_en2 = not (r7 & 0x20)
         any_noise = noise_en0 or noise_en1 or noise_en2
         vr0, vr1, vr2 = regs[8], regs[9], regs[10]
-        va0 = _VOL_TABLE[vr0 & 0x0F]
-        va1 = _VOL_TABLE[vr1 & 0x0F]
-        va2 = _VOL_TABLE[vr2 & 0x0F]
+        vol_table = self.volume_table
+        va0 = vol_table[vr0 & 0x0F]
+        va1 = vol_table[vr1 & 0x0F]
+        va2 = vol_table[vr2 & 0x0F]
         env0 = bool(vr0 & 0x10)
         env1 = bool(vr1 & 0x10)
         env2 = bool(vr2 & 0x10)
@@ -618,7 +619,7 @@ class PSG:
                             if env_alternate and (env_step & 0x20):
                                 env_attack ^= 0x1F
                             env_step &= 0x1F
-                env_amp = _VOL_TABLE[(env_step ^ env_attack) >> 1]
+                env_amp = vol_table[(env_step ^ env_attack) >> 1]
             else:
                 env_amp = 0
 

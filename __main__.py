@@ -148,7 +148,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--extension", "--extension2", dest="extension2",
                         choices=[*VALID_EXTENSIONS, "none"], default=None,
                         help="Overlay a slot 2 extension device: 'fmpac' (MSX-MUSIC + 8 KB "
-                             "SRAM), 'scc_plus' (an SCC-I / SCC+ cartridge), 'hbi_j1' "
+                             "SRAM), 'scc_plus' (an SCC-I / SCC+ cartridge), 'scc_plus_lower' (an "
+                             "SCC-I with RAM in blocks 0-7 only, as the real cartridge), 'hbi_j1' "
                              "(Sony HBI-J1: Kanji-ROM + MSX-JE + Kanji driver/BASIC, expands "
                              "slot 2 into two sub-slots), 'memory_512k' (a 512 KB volatile "
                              "RAM-mapper memory-expansion cartridge; requires a machine with "
@@ -209,6 +210,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
                         metavar="FRAMES",
                         help="Run headlessly, unthrottled, for FRAMES frames (default: 10000) "
                              "and report average FPS (no SDL window)")
+    parser.add_argument("--fdc-instant-ready", action="store_true", dest="fdc_instant_ready",
+                        help="Make a Sony/Philips (WD2793) disk drive ready whenever it has "
+                             "a disk, with no motor spin-up or spin-down time and no "
+                             "index pulses (fixed head-unload and verify times). For "
+                             "benchmarks that compare versions: it turns off only this "
+                             "motor and rotation model, not the other FDC timing")
     parser.add_argument("--break-point", metavar="ADDRS", default=None,
                         dest="break_point",
                         help="Comma-separated hex breakpoint addresses, max 4")
@@ -748,9 +755,11 @@ def main() -> None:
     # --- Load machine spec from YAML ---
     from host.machine_config import load_machine_config, sram_paths
     from msx.machine_loader import create_machine
-    from msx.machine_spec import MachineLoadError
+    from msx.machine_spec import FdcMotorTiming, MachineLoadError
 
     spec, extension_overlay1, extension_overlay2 = _load_spec_and_overlays(machine_id, opts)
+    if args.fdc_instant_ready:
+        spec.fdc_motor_timing = FdcMotorTiming.INSTANT
 
     fdd1_paths, fdd2_path = _disks_for(spec, fdd1_paths, fdd2_path)
 

@@ -674,8 +674,10 @@ def test_lmcm_after_a_block_command_is_not_aborted_by_the_stale_ce_countdown() -
     vdp = _make_vdp()
     _dispatch(vdp, cmd_code=0x8, dx=0, dy=0, nx=2, ny=1)  # LMMV: leaves a nonzero CE countdown
     assert vdp._cmd_remaining > 0
-    vdp.vram[0] = 0xAB
-    _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=8, ny=8)  # LMCM
+    # The LMCM's register writes steer the running LMMV (NY 8: lines 0-7),
+    # so the LMCM reads from line 8.
+    vdp.vram[8 * 128] = 0xAB
+    _dispatch(vdp, cmd_code=0xA, sx=0, sy=8, nx=8, ny=8)  # LMCM
     vdp.tick(20)  # more than enough T-states to exhaust the stale countdown
     assert vdp._cmd_active is True
     assert vdp._status2 & _CE
@@ -811,13 +813,21 @@ def test_hmmc_outside_writes_the_clr_byte_and_ends() -> None:
     assert _read_status(vdp, 2) & _TR == 0
 
 
-def test_hmmc_outside_ignores_nx() -> None:
+@pytest.mark.parametrize(("nx", "expected", "ce_end"), [
+    (1, 0xC3, 0), (3, 0x11, 1), (4, 0x22, 2), (6, 0x44, 4), (8, 0x66, 6),
+])
+def test_hmmc_outside_writes_nx_minus_1_bytes_a_line(
+        nx: int, expected: int, ce_end: int) -> None:
+    # Real HB-F1XD CMDSCAN12 case A: CE goes to 0 after write ce_end (0 =
+    # at the dispatch, the CLR byte).
     vdp = _make_vdp(r0=_G1_R0, r1=_G1_R1)
-    _dispatch(vdp, cmd_code=_HMMC, dy=0, nx=8, ny=2, clr=0xC3)
-    assert _read_status(vdp, 2) & _CE  # line 1 still to come
-    _write_data(vdp, 0x3C)
-    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x000FF: 0x3C}
-    assert _read_status(vdp, 2) & _CE == 0
+    _dispatch(vdp, cmd_code=_HMMC, dy=2, nx=nx, ny=1, clr=0xC3)
+    ce_after = [_read_status(vdp, 2) & _CE]
+    for value in range(1, 9):
+        _write_data(vdp, value * 0x11)
+        ce_after.append(_read_status(vdp, 2) & _CE)
+    assert {a: v for a, v in enumerate(vdp.vram) if v} == {0x001FF: expected}
+    assert [bool(ce) for ce in ce_after] == [i < ce_end for i in range(9)]
 
 
 def test_an_lmmc_dot_follows_the_live_mode() -> None:
@@ -989,6 +999,15 @@ def test_pset_outside_writes_one_dot() -> None:
 def test_lmmm_outside_copies_a_dot() -> None:
     vdp = _outside(0x9, old=0xFF, sx=0, sy=0, dx=0, dy=2, nx=1, ny=1)
     assert _written(vdp) == {0x000FF: 0xFF, 0x001FF: 0xC0}
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    (0xFF, 0xC0), (0x30, 0x00), (0xC0, 0xC0), (0x0C, 0x00), (0x03, 0x00), (0xA5, 0x80),
+])
+def test_lmmm_outside_takes_bits_7_6_of_the_source(source: int, expected: int) -> None:
+    # Real HB-F1XD CMDSCAN12 cases B1 and B2.
+    vdp = _outside(0x9, old=source, sx=0, sy=0, dx=0, dy=2, nx=1, ny=1)
+    assert vdp.vram[0x001FF] == expected
 
 
 @pytest.mark.parametrize("cmd_code", [0xD, 0xE])  # HMMM, YMMM
@@ -1192,26 +1211,45 @@ def test_mxd_write_is_discarded() -> None:
     assert vdp.vram[0] == 0x00
 
 
-def test_mxs_read_returns_all_ones_dot() -> None:
-    # Real HB-F1XD (2026-10-07): POINT with MXS after R#44 = 0x55 read 0x0F.
+@pytest.mark.parametrize(("sx", "expected"), [(0, 0x0D), (1, 0x09)])
+def test_mxs_point_reads_a_dot_of_0xd9(sx: int, expected: int) -> None:
+    # Real HB-F1XD CMDMXS2: the absent expansion RAM reads mostly 0xD9.
     vdp = _make_vdp()
     vdp.vram[0] = 0x7F
-    _dispatch(vdp, cmd_code=0x4, sx=0, sy=0, clr=0x55, arg=_ARG_MXS)  # POINT
-    assert _read_status(vdp, 7) == 0x0F
+    _dispatch(vdp, cmd_code=0x4, sx=sx, sy=0, clr=0x55, arg=_ARG_MXS)  # POINT
+    assert _read_status(vdp, 7) == expected
 
 
-@pytest.mark.parametrize(("r0", "expected"), [(_G5, 0x03), (_G6, 0x0F), (_G7, 0xFF)])
-def test_mxs_point_is_masked_to_the_dot_width(r0: int, expected: int) -> None:
+def test_mxs_lmcm_reads_the_dots_of_0xd9() -> None:
+    vdp = _make_vdp()
+    vdp.vram[0] = 0x12
+    _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=2, ny=1, clr=0x55, arg=_ARG_MXS)
+    assert [_read_status(vdp, 7) for _ in range(2)] == [0x0D, 0x09]
+
+
+@pytest.mark.parametrize(("r0", "expected"), [(_G5, 0x03), (_G6, 0x0D), (_G7, 0xD9)])
+def test_mxs_point_dot_values_per_mode(r0: int, expected: int) -> None:
     vdp = _make_vdp(r0)
     _dispatch(vdp, cmd_code=0x4, sx=0, sy=0, clr=0x55, arg=_ARG_MXS)  # POINT
     assert _read_status(vdp, 7) == expected
 
 
-def test_mxs_lmcm_reads_all_ones_dots() -> None:
+def test_mxs_hmmm_ymmm_and_lmmm_copy_0xd9() -> None:
+    # Real HB-F1XD CMDMXS2: HMMM, YMMM (which follows MXS) and LMMM copy
+    # mostly 0xD9, not the 0x5A of main VRAM.
     vdp = _make_vdp()
-    vdp.vram[0] = 0x12
-    _dispatch(vdp, cmd_code=0xA, sx=0, sy=0, nx=2, ny=1, clr=0x55, arg=_ARG_MXS)
-    assert [_read_status(vdp, 7) for _ in range(2)] == [0x0F, 0x0F]
+    for line, value in ((10, 0x5A), (20, 0x33), (30, 0x33), (40, 0x33)):
+        vdp.vram[line * 128:line * 128 + 128] = bytes([value]) * 128
+    _dispatch(vdp, cmd_code=0xD, sy=10, dy=20, nx=256, ny=1, arg=_ARG_MXS)  # HMMM
+    _dispatch(vdp, cmd_code=0xE, sy=10, dx=0, dy=30, ny=1, arg=_ARG_MXS)  # YMMM
+    _dispatch(vdp, cmd_code=0x9, sy=10, dy=40, nx=256, ny=1, arg=_ARG_MXS)  # LMMM
+    for line in (20, 30, 40):
+        assert set(vdp.vram[line * 128:line * 128 + 128]) == {0xD9}
+
+
+def test_mxs_outside_the_bitmap_modes_keeps_all_ones() -> None:
+    vdp = _outside(0xD, old=0x00, sy=0, dy=2, ny=1, arg=_ARG_MXS)  # HMMM
+    assert vdp.vram[0x001FF] == 0xFF
 
 
 def test_mxd_transfer_write_is_discarded() -> None:

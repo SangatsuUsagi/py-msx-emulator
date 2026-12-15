@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format_version": {
-      "const": 29
+      "const": 30
     },
     "machine_type": {
       "enum": [
@@ -1765,6 +1765,9 @@
     "RtcState": {
       "type": "object",
       "properties": {
+        "carry_held": {
+          "type": "boolean"
+        },
         "fraction": {
           "type": "integer",
           "minimum": 0,
@@ -1848,6 +1851,7 @@
       },
       "required": [
         "addr",
+        "carry_held",
         "day_week",
         "days",
         "fraction",
@@ -1961,12 +1965,24 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 44099
+        },
+        "deform": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "phase_age": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         }
       },
       "required": [
         "clk_frac",
+        "deform",
         "enable",
         "freq",
+        "phase_age",
         "phase_cnt",
         "phase_idx",
         "vol",
@@ -2035,12 +2051,24 @@
         },
         "stop_flag_pending": {
           "type": "boolean"
+        },
+        "spin_ready_cycles_left": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "index_angle_cycles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 715908
         }
       },
       "required": [
         "drive_reg",
+        "index_angle_cycles",
         "motor_off_cycles_left",
         "side_reg",
+        "spin_ready_cycles_left",
         "stop_flag",
         "stop_flag_pending"
       ],
@@ -2335,6 +2363,9 @@
         },
         "follow": {
           "$ref": "#/$defs/V9938FollowState"
+        },
+        "line": {
+          "$ref": "#/$defs/V9938LineFollowState"
         }
       },
       "required": [
@@ -2346,6 +2377,7 @@
         "dx",
         "dy",
         "follow",
+        "line",
         "line_units",
         "log",
         "minor_steps",
@@ -2617,7 +2649,7 @@
         "type1_phase": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4
+          "maximum": 5
         },
         "type1_cycles_left": {
           "type": "integer",
@@ -2634,6 +2666,27 @@
         },
         "crc_error_pending": {
           "type": "boolean"
+        },
+        "index_wait_left": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "index_irq_armed": {
+          "type": "boolean"
+        },
+        "search_miss": {
+          "type": "boolean"
+        },
+        "search_angle": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 715908
+        },
+        "search_delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5154
         }
       },
       "required": [
@@ -2646,8 +2699,13 @@
         "hld_idle_cycles",
         "immediate_irq",
         "index",
+        "index_irq_armed",
+        "index_wait_left",
         "intrq",
         "mode",
+        "search_angle",
+        "search_delay",
+        "search_miss",
         "sector_reg",
         "status_reg",
         "step_dir",
@@ -2668,35 +2726,31 @@
           "minimum": 0,
           "maximum": 15
         },
-        "col": {
+        "ppb": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 511
+          "minimum": 1,
+          "maximum": 4
+        },
+        "bpl": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "planar": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "boolean"
         },
         "xs": {
           "type": "integer",
           "minimum": -1,
           "maximum": 1
         },
-        "cols": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 512
-        },
-        "dy": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1023
-        },
         "ys": {
           "type": "integer",
           "minimum": -1,
           "maximum": 1
-        },
-        "rows": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 2047
         },
         "clr": {
           "type": "integer",
@@ -2708,25 +2762,93 @@
           "minimum": 0,
           "maximum": 15
         },
-        "scol": {
+        "rows": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 127
+          "maximum": 65535
         },
-        "sy": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1023
+        "steered": {
+          "type": "boolean"
         },
-        "ppb": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 4
+        "p_start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33553920
+          }
         },
-        "base": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 131071
+        "p_skip": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_line": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "p_col": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_cols": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 512
+          }
+        },
+        "p_sx": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "p_dy": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "p_sy": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "p_ny": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
         },
         "copy": {
           "type": "string",
@@ -2739,7 +2861,7 @@
           "items": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1048064
+            "maximum": 33553920
           }
         },
         "seg_rule": {
@@ -2757,33 +2879,142 @@
             "minimum": 0,
             "maximum": 255
           }
-        },
-        "ny_mark": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
         }
       },
       "required": [
         "active",
-        "base",
+        "bpl",
         "clr",
         "cmd",
-        "col",
-        "cols",
         "copy",
-        "dy",
         "log",
-        "ny_mark",
+        "mode",
+        "p_col",
+        "p_cols",
+        "p_dy",
+        "p_line",
+        "p_ny",
+        "p_skip",
+        "p_start",
+        "p_sx",
+        "p_sy",
+        "pages",
+        "planar",
         "ppb",
         "rows",
-        "scol",
         "seg_low",
         "seg_rule",
         "seg_start",
-        "sy",
+        "steered",
         "xs",
         "ys"
+      ],
+      "additionalProperties": false
+    },
+    "V9938LineFollowState": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "dx": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 511
+        },
+        "dy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "nx": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "ny": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "colour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "log": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "arg": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "sw": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 512
+        },
+        "planar": {
+          "type": "boolean"
+        },
+        "w_dot": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1024
+          }
+        },
+        "w_reg": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 43
+          }
+        },
+        "w_value": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          }
+        },
+        "copy": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+          "maxLength": 174764
+        }
+      },
+      "required": [
+        "active",
+        "arg",
+        "colour",
+        "copy",
+        "dx",
+        "dy",
+        "log",
+        "nx",
+        "ny",
+        "pages",
+        "planar",
+        "sw",
+        "w_dot",
+        "w_reg",
+        "w_value"
       ],
       "additionalProperties": false
     }
