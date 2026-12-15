@@ -500,7 +500,8 @@ class SCC:
         span = frame_end - frame_start
         lo = 0
         for cyc, op, index, value in events:
-            pos = (cyc - frame_start) * n // span
+            num = (cyc - frame_start) * n
+            pos = num // span
             if pos < 0:
                 pos = 0
             elif pos > n:
@@ -508,7 +509,13 @@ class SCC:
             if pos > lo:
                 self._render(out, lo, pos)
                 lo = pos
-            self._apply(op, index, value)
+            if op == _OP_FREQ and 0 < num and pos < n:
+                self._apply_freq_in_sample(
+                    index, value,
+                    (num % span) * CPU_CLOCK_HZ // (span * AUDIO_SAMPLE_RATE),
+                )
+            else:
+                self._apply(op, index, value)
         if lo < n:
             self._render(out, lo, n)
         # The registers end as the live ones (this also covers writes past
@@ -522,6 +529,22 @@ class SCC:
         self._base = None
         self._phase_cycle = phase_cycle
         return out
+
+    def _apply_freq_in_sample(self, ch: int, value: int, before: int) -> None:
+        """Apply a frequency write `before` ticks into the next sample to
+        render: the channel first steps those ticks with its old period,
+        then its count starts at -before, so the next step comes period + 1
+        ticks after the write (real SCCCNT, 2026-12-15: a rewrite 1015 T
+        after the last is silent, 1029 T steps once). `before` is at most
+        81 and the sample renders at least 81 ticks, so the count is not
+        negative after it."""
+        cnt, idx = _advance(
+            self._phase_cnt[ch], self._phase_idx[ch],
+            _period(self._freq[ch], self._deform), before,
+        )
+        self._phase_idx[ch] = idx
+        self._apply(_OP_FREQ, ch, value)
+        self._phase_cnt[ch] -= before
 
     def _render(self, out: bytearray, lo: int, hi: int) -> None:
         """Render samples lo to hi - 1 of out with the current registers.

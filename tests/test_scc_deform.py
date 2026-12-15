@@ -2,7 +2,8 @@
 "SCC deform register decode and read", "SCC deform frequency multipliers",
 "SCC deform CNTRES restarts the waveform", "SCC writes take effect at their
 time in the frame", "SCC reset keeps the sound registers"; real SONY HB-F1XD with
-an SCC-I sound cartridge, SCCDEF, SCCDEF2 and SCCREG2, 2026-12-14)."""
+an SCC-I sound cartridge, SCCDEF, SCCDEF2 and SCCREG2, 2026-12-14, and
+SCCCNT, 2026-12-15)."""
 from __future__ import annotations
 
 from msx.boundary import AUDIO_SAMPLE_RATE
@@ -161,6 +162,42 @@ def test_period_rewrites_lower_the_pitch() -> None:
     flips = sum(1 for i in range(1, len(signs)) if signs[i] != signs[i - 1])
     # A square flips every 16 steps: 3 steps per write gives writes * 3 / 16.
     assert abs(flips - writes * 3 / 16) <= 2
+
+
+def _rewrite_every(interval: int) -> tuple[int, int]:
+    """Rewrite channel 1's period (0x3FF, a square) every `interval` cycles
+    for 60 frames from a fresh phase; return (writes, sign flips)."""
+    scc, clock = _windowed_tone(0x3FF)
+    scc._phase_idx[0] = 0
+    scc._phase_cnt[0] = 0
+    writes = 0
+    signs: list[bool] = []
+    cyc = interval
+    for f in range(60):
+        start = f * _FRAME
+        while cyc < start + _FRAME:
+            clock.cycle = cyc
+            scc.write(0x80, 0xFF)
+            writes += 1
+            cyc += interval
+        pcm = scc.generate_samples(_SAMPLES, start, start + _FRAME)
+        for i in range(0, len(pcm), 2):
+            signs.append(int.from_bytes(pcm[i:i + 2], "little", signed=True) >= 0)
+    flips = sum(1 for i in range(1, len(signs)) if signs[i] != signs[i - 1])
+    return writes, flips
+
+
+def test_a_rewrite_under_one_step_stops_the_wave() -> None:
+    # Real SCCCNT A69: writes 1015 T apart, period 0x3FF (1024 ticks): silent.
+    _, flips = _rewrite_every(1015)
+    assert flips == 0
+
+
+def test_a_rewrite_over_one_step_steps_once_a_write() -> None:
+    # Real SCCCNT A70: writes 1029 T apart, 108.7 Hz: one step a write, and
+    # a square flips every 16 steps.
+    writes, flips = _rewrite_every(1029)
+    assert abs(flips - writes / 16) <= 1
 
 
 def test_the_registers_end_as_written() -> None:
