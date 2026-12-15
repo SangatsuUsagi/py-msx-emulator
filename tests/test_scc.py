@@ -304,7 +304,7 @@ def test_shared_waveform_ch4_ch5_doubles_output() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Register block mirroring and deformation register (0xE0-0xFF)
+# Register block mirroring and the deform register read
 # ---------------------------------------------------------------------------
 
 def test_register_block_mirrored_low_byte() -> None:
@@ -318,7 +318,9 @@ def test_deformation_read_returns_ff() -> None:
     assert SCC().read(0xE0) == 0xFF
 
 
-def test_deformation_access_does_not_corrupt_state() -> None:
+def test_deform_access_keeps_the_sound_registers() -> None:
+    # A deform read or write changes no waveform, frequency, volume or enable
+    # register (it changes the period used: tests/test_scc_deform.py).
     scc = _make_scc_tone(freq=0x123, vol=15, ch=0)
     before_wave = list(scc._waves[0])
     before_freq = scc._freq[0]
@@ -331,6 +333,7 @@ def test_deformation_access_does_not_corrupt_state() -> None:
     assert scc._freq[0] == before_freq
     assert scc._vol[0] == before_vol
     assert scc._enable == before_enable
+    assert scc._deform == 0xAB
 
 
 # ---------------------------------------------------------------------------
@@ -430,11 +433,12 @@ def test_plus_mode_freq_vol_enable_relocated_to_0xa0() -> None:
 
 
 def test_plus_mode_deformation_register_at_0xc0() -> None:
-    scc = SCC()
+    scc = SCC(is_052539=True)
     scc.set_mode(True)
     assert scc.read(0xC0) == 0xFF
-    scc.write(0xC8, 0xAB)  # safe no-op
+    scc.write(0xC8, 0xAB)  # the deform register, not the enable
     assert scc._enable == 0
+    assert scc._deform == 0xAB
 
 
 def test_compatible_mode_unaffected_by_plus_mode_existing() -> None:

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import TypedDict
 
 from msx.boundary import AUDIO_SAMPLE_RATE
-from msx.clock import CPU_CLOCK_HZ
+from msx.clock import CPU_CLOCK_HZ, CoreClock
 from msx.snapshot_schema import check_int, check_int_list, check_list, check_object
 
 SCC_SCALE: int = 197        # per-channel amplitude scale in 1/16 units,
@@ -42,6 +42,23 @@ WAVE_LEN: int = 32          # bytes per waveform bank, and steps per playback cy
 #   Python; the fields are still constant-size in practice, so a plain list
 #   costs nothing extra here versus a hypothetical fixed-array wrapper.
 
+# Deform register bits that change the sound (real HB-F1XD + SCC-I SCCDEF and
+# SCCDEF2, 2026-12-14). Bits 6-7 (rotation) and 2-4 are stored only.
+DEFORM_FMLT0: int = 0x01   # period = freq >> 8 (pitch x256)
+DEFORM_FMLT1: int = 0x02   # period = freq & 0xFF (pitch x16); wins over FMLT0
+DEFORM_CNTRES: int = 0x20  # a frequency write also restarts the waveform
+
+# Recorded writes per frame (as the PSG's cap); a write past it is applied
+# live only, and generate_samples ends with the live registers.
+_MAX_EVENTS: int = 4096
+# Decoded write operations recorded for the in-frame replay (see write()).
+_OP_WAVE: int = 0         # index = bank * 32 + byte
+_OP_WAVE_SHARED: int = 1  # Compatible bank 3: index = byte, banks 3 and 4
+_OP_FREQ: int = 2         # index = channel, value = the 12-bit register
+_OP_VOL: int = 3          # index = channel
+_OP_ENABLE: int = 4
+_OP_DEFORM: int = 5
+
 __all__ = ["SCC", "SccState"]
 
 
@@ -60,6 +77,7 @@ class SccState(TypedDict):
     phase_cnt: list[int]
     phase_idx: list[int]
     clk_frac: int
+    deform: int
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -109,6 +127,20 @@ class SCC:
     # 052539 (msx/mapper.py:SCCICart's chip). See read() for the one
     # Compatible-mode behaviour this changes.
     is_052539: bool = field(default=False, repr=False)
+    # The deform (test) register, 8 bits as written; see write() for where
+    # each chip decodes it and _period() for the bits that act.
+    _deform: int = field(default=0, init=False, repr=False)
+    # In-frame write timing, as the PSG's: writes are recorded with the clock
+    # record's cycle (build_machine gives the machine's record) as decoded
+    # operations (cycle, op, index, value), and generate_samples replays them
+    # at their sample positions from _base, the state at the frame's first
+    # write. A bare SCC() has its own record at cycle 0.
+    # PORT-NOTE: a port would use a small struct array for _events.
+    _clock: CoreClock = field(default_factory=CoreClock, repr=False)
+    _events: list[tuple[int, int, int, int]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _base: SccState | None = field(default=None, init=False, repr=False)
 
     # ------------------------------------------------------------------ I/O
 
@@ -139,29 +171,32 @@ class SCC:
             # references/docs/"Konami SCC Sound Chip.md": 9880h-98FFh is
             # write-only and reads FFh).
             return self._waves[4][addr & 0x1F] & 0xFF
-        # The frequency/volume/enable block, the deformation register, and any
+        # The frequency/volume/enable block, the deform register, and any
         # no-function gap are all write-only on real hardware and read back as
-        # 0xFF. Reading the deformation range is a harmless no-op here;
-        # rotation / frequency-mode emulation is intentionally omitted.
+        # 0xFF. A read of the deform register changes nothing here: the
+        # documented side effect (the read writes 0xFF and starts a rotation)
+        # is not measured and not modelled (openspec audio-scc).
         return 0xFF
 
     def write(self, addr: int, value: int) -> None:
         """Write value to the register at the given offset from 0x9800
-        (Compatible mode) or 0xB800 (Plus mode)."""
+        (Compatible mode) or 0xB800 (Plus mode). The write is decoded here,
+        applied at once and recorded for the in-frame replay (_record)."""
         addr = addr & 0xFF
         value = value & 0xFF
         wave_limit = 0xA0 if self._plus_mode else 0x80
         if addr < wave_limit:
             bank = addr >> 5
             byte = addr & 0x1F
-            self._waves[bank][byte] = value
             if not self._plus_mode and bank == 3:
                 # Compatible mode only: channel 5 has no independent waveform
                 # of its own, so it mirrors whatever channel 4 was just
                 # written (openMSX SCC::writeWave; references/docs/"Konami SCC
                 # Sound Chip.md": channel 4 shares its waveform with
                 # channel 5).
-                self._waves[4][byte] = value
+                self._record(_OP_WAVE_SHARED, byte, value)
+            else:
+                self._record(_OP_WAVE, addr, value)
             return
         freq_vol_limit = 0xC0 if self._plus_mode else 0xA0
         if addr < freq_vol_limit:
@@ -171,19 +206,60 @@ class SCC:
             if reg <= 0x09:
                 ch = reg >> 1
                 if (reg & 1) == 0:
-                    self._freq[ch] = (self._freq[ch] & 0xF00) | value
+                    freq = (self._freq[ch] & 0xF00) | value
                 else:
-                    self._freq[ch] = (self._freq[ch] & 0x0FF) | ((value & 0x0F) << 8)
-                # A frequency write restarts the period count (openMSX
-                # SCC::setFreqVol); the waveform index is kept.
-                self._phase_cnt[ch] = 0
+                    freq = (self._freq[ch] & 0x0FF) | ((value & 0x0F) << 8)
+                self._record(_OP_FREQ, ch, freq)
             elif reg <= 0x0E:
-                self._vol[reg - 0x0A] = value & 0x0F
+                self._record(_OP_VOL, reg - 0x0A, value & 0x0F)
             else:
-                self._enable = value & 0x1F
+                self._record(_OP_ENABLE, 0, value & 0x1F)
             return
-        # The deformation register and any no-function gap are a safe no-op:
-        # they do not alter waveform/frequency/volume/enable state.
+        # The deform register: offsets 0xC0-0xDF on the 052539 in both modes
+        # (real HB-F1XD + SCC-I SCCREG2, 2026-12-14: &H98C0, &H9FC0, &HB8C0,
+        # &HBFC0 and &HBFDF reach it, &H98E0, &H9FE0 and &HB8E0 do not;
+        # openMSX Mode::Compatible and Mode::Plus), 0xE0-0xFF on the 051649
+        # (openMSX Mode::Real and references/docs/"Konami SCC Sound
+        # Chip.md"; not measured). Everything else here has no function.
+        if self.is_052539:
+            if addr < 0xE0:
+                self._record(_OP_DEFORM, 0, value)
+        elif addr >= 0xE0:
+            self._record(_OP_DEFORM, 0, value)
+
+    def _record(self, op: int, index: int, value: int) -> None:
+        """Apply one decoded write and record it with the clock record's
+        cycle; the frame's first record copies the state as the replay
+        base."""
+        events = self._events
+        if len(events) < _MAX_EVENTS:
+            if not events:
+                self._base = self.snapshot()
+            events.append((self._clock.cycle, op, index, value))
+        self._apply(op, index, value)
+
+    def _apply(self, op: int, index: int, value: int) -> None:
+        """Apply one decoded write to the registers and the phase."""
+        if op == _OP_WAVE:
+            self._waves[index >> 5][index & 0x1F] = value
+        elif op == _OP_WAVE_SHARED:
+            self._waves[3][index] = value
+            self._waves[4][index] = value
+        elif op == _OP_FREQ:
+            self._freq[index] = value
+            # A frequency write restarts the period count (openMSX
+            # SCC::setFreqVol; real SCCDEF2: rewrites every 1 ms play
+            # 89.8 Hz instead of 109.2). With CNTRES it also restarts the
+            # waveform (real SCCDEF2: 20/1 ms silent, 20/20 ms 49.5 Hz).
+            self._phase_cnt[index] = 0
+            if self._deform & DEFORM_CNTRES:
+                self._phase_idx[index] = 0
+        elif op == _OP_VOL:
+            self._vol[index] = value
+        elif op == _OP_ENABLE:
+            self._enable = value
+        else:
+            self._deform = value
 
     # --------------------------------------------------------------- reset
 
@@ -194,12 +270,14 @@ class SCC:
         SCCRST.BAS on a real HB-F1XD with an SCC-I (2026-12-14): the tone stops
         at the reset, and after it an enable write alone sounds the old
         waveform at the old period and volume. openMSX SCC::reset() likewise
-        clears only the deform register (not emulated here) and the enable.
+        clears only the deform register and the enable; the deform clear is
+        taken from it (not measured).
         Only the 052539 was measured; the 051649 takes the same rule
         (openspec audio-scc "SCC reset keeps the sound registers"). A
         cartridge mapper re-selects Plus mode afterward if its own mode
         register calls for it."""
-        self._enable = 0
+        self._record(_OP_ENABLE, 0, 0)
+        self._record(_OP_DEFORM, 0, 0)
         self._plus_mode = False
 
     # ------------------------------------------------------------ save-state
@@ -218,6 +296,7 @@ class SCC:
             "phase_cnt": list(self._phase_cnt),
             "phase_idx": list(self._phase_idx),
             "clk_frac": self._clk_frac,
+            "deform": self._deform,
         }
 
     def parse_state(self, obj: object, label: str) -> SccState:
@@ -245,10 +324,18 @@ class SCC:
             "clk_frac": check_int(
                 state["clk_frac"], f"{label}.clk_frac", 0, AUDIO_SAMPLE_RATE - 1
             ),
+            "deform": check_int(state["deform"], f"{label}.deform", 0, 0xFF),
         }
 
     def apply_state(self, state: SccState) -> None:
-        """Assign an already-parsed SccState (see parse_state)."""
+        """Assign an already-parsed SccState (see parse_state). The writes
+        recorded in the current frame are dropped."""
+        self._events = []
+        self._base = None
+        self._load(state)
+
+    def _load(self, state: SccState) -> None:
+        """Assign every SccState field (apply_state, and the replay rewind)."""
         waves: list[list[int]] = []
         for w in state["waves"]:
             waves.append(list(w))
@@ -259,14 +346,63 @@ class SCC:
         self._phase_cnt = list(state["phase_cnt"])
         self._phase_idx = list(state["phase_idx"])
         self._clk_frac = state["clk_frac"]
+        self._deform = state["deform"]
 
     # -------------------------------------------------------- sample generation
 
-    def generate_samples(self, n: int) -> bytearray:
+    def generate_samples(
+        self, n: int, frame_start: int = 0, frame_end: int = 0
+    ) -> bytearray:
         """Return n signed 16-bit little-endian mono PCM samples.
 
+        The writes recorded during the frame (write()) are replayed at their
+        sample positions (cycle - frame_start) * n // (frame_end -
+        frame_start), as PSG.generate_samples does: the state is rewound to
+        the frame's first write, each segment between writes is rendered
+        with the registers of that time, and the registers end as the live
+        ones. With no recorded write, or no frame window, the whole buffer
+        is one segment.
+        """
+        out = bytearray(n * 2)
+        events = self._events
+        base = self._base
+        if not events or frame_end <= frame_start or base is None:
+            self._events = []
+            self._base = None
+            self._render(out, 0, n)
+            return out
+        final = self.snapshot()
+        self._load(base)
+        span = frame_end - frame_start
+        lo = 0
+        for cyc, op, index, value in events:
+            pos = (cyc - frame_start) * n // span
+            if pos < 0:
+                pos = 0
+            elif pos > n:
+                pos = n
+            if pos > lo:
+                self._render(out, lo, pos)
+                lo = pos
+            self._apply(op, index, value)
+        if lo < n:
+            self._render(out, lo, n)
+        # The registers end as the live ones (this also covers writes past
+        # the cap); the phase is the replay's.
+        self._waves = final["waves"]
+        self._freq = final["freq"]
+        self._vol = final["vol"]
+        self._enable = final["enable"]
+        self._deform = final["deform"]
+        self._events = []
+        self._base = None
+        return out
+
+    def _render(self, out: bytearray, lo: int, hi: int) -> None:
+        """Render samples lo to hi - 1 of out with the current registers.
+
         Hot path (audio callback, 735 or 882 samples/frame): the registers are constant
-        across a buffer (the CPU only writes SCC registers between buffers), so
+        across a segment (generate_samples splits the frame at each write), so
         the per-channel period and level table (waveform, volume and enable
         folded together) are precomputed once, and the phase state is bound
         to locals — mirroring PSG._render
@@ -276,15 +412,16 @@ class SCC:
         ones); a disabled channel's level table is all 0. Behaviour is
         identical to the straightforward per-sample form.
         """
-        out = bytearray(n * 2)
         freq = self._freq
         vol = self._vol
         waves = self._waves
         enable = self._enable
         # --- per-channel buffer-constant precompute ---
-        period = [max(1, freq[ch] + 1) for ch in range(NUM_CHANNELS)]
-        # 1 for a stepping channel, 0 for one held by a low frequency value.
-        run = [0 if freq[ch] <= FREQ_HOLD_MAX else 1 for ch in range(NUM_CHANNELS)]
+        deform = self._deform
+        per = [_period(freq[ch], deform) for ch in range(NUM_CHANNELS)]
+        period = [per[ch] + 1 for ch in range(NUM_CHANNELS)]
+        # 1 for a stepping channel, 0 for one held by a low period.
+        run = [0 if per[ch] <= FREQ_HOLD_MAX else 1 for ch in range(NUM_CHANNELS)]
         # One bank per channel (bank == channel index): in Compatible mode
         # bank 4 already mirrors bank 3's content via write()'s mirroring, so
         # no mode branch is needed here. Each table holds the channel's scaled
@@ -302,7 +439,7 @@ class SCC:
         pc0, pc1, pc2, pc3, pc4 = self._phase_cnt
         pi0, pi1, pi2, pi3, pi4 = self._phase_idx
 
-        for i in range(n):
+        for i in range(lo, hi):
             clk += CPU_CLOCK_HZ
             ticks = clk // AUDIO_SAMPLE_RATE
             clk %= AUDIO_SAMPLE_RATE
@@ -343,7 +480,20 @@ class SCC:
         self._phase_cnt[3], self._phase_cnt[4] = pc3, pc4
         self._phase_idx[0], self._phase_idx[1], self._phase_idx[2] = pi0, pi1, pi2
         self._phase_idx[3], self._phase_idx[4] = pi3, pi4
-        return out
+
+
+def _period(freq: int, deform: int) -> int:
+    """The period a channel steps with: the frequency register through the
+    deform register's multipliers, applied at once (real HB-F1XD + SCC-I
+    SCCDEF part B, 2026-12-14: the deform written after the period still
+    gives 437 Hz for FMLT1, 6990 Hz for FMLT0 and 437 Hz for both at period
+    &HFFF). openMSX SCC::setFreqVol applies them only at the next frequency
+    write."""
+    if deform & DEFORM_FMLT1:
+        return freq & 0xFF
+    if deform & DEFORM_FMLT0:
+        return freq >> 8
+    return freq
 
 
 def _amp_table(wave: list[int], volume: int, enabled: int) -> list[int]:

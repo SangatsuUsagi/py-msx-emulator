@@ -65,7 +65,7 @@ The bank register ignores bit 3, so block N mirrors block N+8. This reproduces a
 
 `--extension1`/`--extension2 scc_plus_lower`: the same cartridge with the RAM layout of the author's real cartridge. The RAM is in blocks 0-7 only. Blocks 8-15 read 0xFF and drop writes, and there is no mirror. Software that expects RAM in blocks 8-15 does not work with it. Use `scc_plus` unless you want to see the behavior of this cartridge variant.
 
-> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available information. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register is not emulated.
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available information. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register's frequency multipliers and counter reset also come from runs on this cartridge. Waveform rotation is not emulated.
 
 ## Sony HBI-J1
 
