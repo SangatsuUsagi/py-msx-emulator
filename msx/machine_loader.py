@@ -823,6 +823,8 @@ def _wire_post_construction_attrs(
     machine.cpu._clock = clock
     machine.vdp._clock = clock
     machine.psg._clock = clock
+    if machine.scc is not None:
+        machine.scc._clock = clock  # in-frame SCC write timing
     if machine.ppi is not None:
         machine.ppi._clock = clock
     if dac is not None:

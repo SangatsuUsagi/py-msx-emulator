@@ -135,7 +135,7 @@ A 5-channel wavetable synthesizer. The emulator mixes its output into the audio 
 
 - Implementation: `msx/scc.py`
 - Known limitations:
-  - The emulator does not implement the deform/test register (frequency-multiply calibration bits, counter reset, and hardware waveform auto-rotation).
+  - The deform/test register implements the frequency-multiply bits (FMLT0, FMLT1) and the counter reset (CNTRES). It does not implement the hardware waveform auto-rotation (bits 6 and 7) or the side effect of a read of the register.
 
 ### SCC-I cartridge ("SCC+")
 
@@ -145,7 +145,7 @@ The cartridge has 64 KB of physical bank-switched RAM, addressed as if it were 1
 
 A mode register selects the Compatible or Plus mode of the SCC chip on the cartridge. The cartridge also has per-window RAM-write control.
 
-> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available technical documentation. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register is not emulated.
+> **Note**: the author owns a real SCC-I cartridge (the one that comes with Snatcher). The SCC level against the PSG comes from a measurement of this cartridge on a real HB-F1XD. The rest of the implementation uses publicly available technical documentation. The `scc_plus_lower` RAM layout and the reset and power-on state of the SCC also come from runs on this cartridge. The deform register's frequency multipliers and counter reset also come from runs on this cartridge. Waveform rotation is not emulated.
 
 | Item                | Detail                                                                                                                                      |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |

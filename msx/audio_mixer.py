@@ -55,7 +55,7 @@ class AudioMixer:
         """Mix n samples of every present source and hold the result.
 
         frame_start/frame_end are the frame's cycle window for the
-        cycle-stamped sources (PSG, DAC, key click). A DAC or key click that
+        cycle-stamped sources (PSG, SCC, DAC, key click). A DAC or key click that
         is silent for the frame returns None and adds nothing, so an idle
         machine keeps the PSG-only path.
         """
@@ -63,7 +63,7 @@ class AudioMixer:
         main_bufs = []
         cart_bufs = []
         if scc is not None:
-            cart_bufs.append(scc.generate_samples(n))
+            cart_bufs.append(scc.generate_samples(n, frame_start, frame_end))
         if dac is not None:
             dac_buf = dac.generate_samples(n, frame_start, frame_end)
             if dac_buf is not None:

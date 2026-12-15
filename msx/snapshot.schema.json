@@ -1965,10 +1965,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 44099
+        },
+        "deform": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
         "clk_frac",
+        "deform",
         "enable",
         "freq",
         "phase_cnt",
