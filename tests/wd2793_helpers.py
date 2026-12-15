@@ -7,7 +7,7 @@ a test moves `wd._clock.cycle` itself.
 from __future__ import annotations
 
 from msx.clock import CPU_CLOCK_HZ
-from msx.fdc.wd2793 import WD2793, Type1Phase
+from msx.fdc.wd2793 import INDEX_NEVER, INDEX_PERIOD_CYCLES, WD2793, Type1Phase
 
 # A seek of 255 steps is the longest Type I command that ends by itself.
 _MAX_EVENTS = 300
@@ -16,6 +16,19 @@ _MAX_EVENTS = 300
 def ms(milliseconds: float) -> int:
     """CPU cycles in `milliseconds`."""
     return int(CPU_CLOCK_HZ * milliseconds / 1000)
+
+
+def at_ms(wd: WD2793, start: int, milliseconds: float) -> None:
+    """Set the controller's clock to `milliseconds` after cycle `start`."""
+    wd._clock.cycle = start + ms(milliseconds)
+
+
+def turn_past_index(wd: WD2793, past_index_ms: float, stop_ms: float | None = None) -> None:
+    """Index window from now: the disk is `past_index_ms` past an index
+    edge, and turns until `stop_ms` from now (None: no stop)."""
+    now = wd._clock.cycle
+    end = INDEX_NEVER if stop_ms is None else now + ms(stop_ms)
+    wd.set_index_window(now, ms(past_index_ms) % INDEX_PERIOD_CYCLES, end)
 
 
 def wait_ms(wd: WD2793, milliseconds: float) -> None:

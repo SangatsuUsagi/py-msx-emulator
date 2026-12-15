@@ -12,12 +12,11 @@ from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.wd2793 import (
     BUSY,
     INDEX_NEVER,
-    INDEX_PERIOD_CYCLES,
     SEEK_ERROR,
     WD2793,
 )
 from tests.disk_factories import dsk_image
-from tests.wd2793_helpers import finish_type1, ms
+from tests.wd2793_helpers import finish_type1, ms, turn_past_index
 
 
 def _wd(tmp_path: Path) -> WD2793:
@@ -30,12 +29,6 @@ def _wd(tmp_path: Path) -> WD2793:
     return wd
 
 
-def _turn(wd: WD2793, past_index_ms: float, stop_ms: float | None = None) -> None:
-    now = wd._clock.cycle
-    end = INDEX_NEVER if stop_ms is None else now + ms(stop_ms)
-    wd.set_index_window(now, ms(past_index_ms) % INDEX_PERIOD_CYCLES, end)
-
-
 def _verify(wd: WD2793) -> int:
     """SEEK with V (0x14) to the current track; return the write cycle."""
     wd.set_data(0)
@@ -45,7 +38,7 @@ def _verify(wd: WD2793) -> int:
 
 def test_a_verify_waits_for_the_next_id_field(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
-    _turn(wd, 0)
+    turn_past_index(wd, 0)
     start = _verify(wd)
     wd._clock.cycle = start + ms(44.9)
     assert wd.get_status() & BUSY
@@ -58,7 +51,7 @@ def test_a_verify_waits_for_the_next_id_field(tmp_path: Path) -> None:
 
 def test_a_verify_on_a_stopped_drive_waits(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
-    _turn(wd, 0, stop_ms=20)
+    turn_past_index(wd, 0, stop_ms=20)
     start = _verify(wd)
     wd._clock.cycle = start + ms(10_000)
     assert wd.get_status() & BUSY
@@ -66,7 +59,7 @@ def test_a_verify_on_a_stopped_drive_waits(tmp_path: Path) -> None:
 
 def test_a_save_during_the_verify_wait_keeps_it(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
-    _turn(wd, 0)
+    turn_past_index(wd, 0)
     start = _verify(wd)
     wd._clock.cycle = start + ms(40)
     wd.catch_up()
