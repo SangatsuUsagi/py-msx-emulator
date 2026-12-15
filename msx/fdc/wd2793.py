@@ -5,8 +5,9 @@ sector buffer and paced by DRQ per byte (the MSX DISK ROM polls STATUS/DRQ, not
 T-states), so the model is deterministic rather than cycle-accurate. Type I
 commands are the exception: their step, settle and verify times run on the
 machine clock (msx/clock.py), and the state catches up at each register
-access. Status-bit constants and command decode follow openMSX
-``WD2793.cc`` and the WD279X data sheet
+access. With an index input, READ SECTOR, WRITE SECTOR and READ ADDRESS
+also wait on that clock for their field on the turning disk. Status-bit
+constants and command decode follow openMSX ``WD2793.cc`` and the WD279X data sheet
 (references/docs/WESTERN_DIGITAL_WD279X.md).
 
 The status byte's bit meanings depend on the command type:
@@ -21,7 +22,7 @@ from enum import Enum
 from typing import TypedDict
 
 from msx.clock import CPU_CLOCK_HZ, CoreClock
-from msx.fdc.disk_drive import DiskDrive
+from msx.fdc.disk_drive import MAX_SECTOR_ID, DiskDrive
 from msx.snapshot_schema import (
     SAFE_INT_MAX,
     check_bool,
@@ -38,6 +39,7 @@ class Mode(Enum):
     READ = 1
     WRITE = 2
     WRITE_TRACK = 3
+    SEARCH = 4  # BUSY, no DRQ: a Type II/III command waits for its field
 
 
 class Type1Phase(Enum):
@@ -112,6 +114,45 @@ HEAD_UNLOAD_PULSES: int = 16
 VERIFY_FAIL_PULSES: int = 6
 
 
+def _us_to_cycles(us: int) -> int:
+    return CPU_CLOCK_HZ * us // 1000000
+
+
+# The sector ID fields on a turning disk, as angles after an index edge.
+# Fitted to a real HB-F1XD (RADDR3.BAS, 2026-12-14): IDs 1-9 in order, about
+# 20 ms apart, 39 ms from ID 9 to ID 1 across the index gap. 8 steps + 39 ms
+# fill the 200 ms turn. ID 1 sits after the IBM layout's gap 4a, sync, index
+# mark, gap 1, sync and ID mark (162 bytes at 32 us), not measured. The data
+# field's first byte comes 45 bytes after the ID's C byte (C H R N CRC CRC,
+# gap 2 22, sync 12, data mark 4, the byte itself).
+ID_FIRST_CYCLES: int = _us_to_cycles(5184)
+ID_STEP_CYCLES: int = _us_to_cycles(20125)
+ID_TO_DATA_CYCLES: int = _us_to_cycles(1440)
+# _search_angle for a READ ADDRESS: the next ID field of any sector.
+_ANY_ID: int = -1
+
+
+def _id_angle(sector: int) -> int:
+    """The angle at which the C byte of sector `sector`'s ID field has
+    passed the head (1 <= sector <= MAX_SECTOR_ID)."""
+    return ID_FIRST_CYCLES + (sector - 1) * ID_STEP_CYCLES
+
+
+def _id_crc(c: int, h: int, r: int, n: int) -> int:
+    """CRC-CCITT (polynomial 0x1021, start 0xFFFF) of an ID field: the
+    three A1 sync marks, the FE address mark, then C H R N. Matches the CRC
+    bytes a real HB-F1XD reads (RADDR3.BAS: 00 01 08 02 gives 47C7)."""
+    crc = 0xFFFF
+    for value in (0xA1, 0xA1, 0xA1, 0xFE, c & 0xFF, h & 0xFF, r & 0xFF, n & 0xFF):
+        crc ^= value << 8
+        for _bit in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
 def _is_type1(command: int) -> bool:
     """Type I (positioning) or FORCE INTERRUPT -- both read STATUS the same way."""
     return (command & 0x80) == 0 or (command & 0xF0) == 0xD0
@@ -157,6 +198,14 @@ class WD2793State(TypedDict):
     index_wait_left: int
     # A FORCE INTERRUPT with the index condition waits for its pulse.
     index_irq_armed: bool
+    # With an index input, a Type II/III command in mode SEARCH: no ID field
+    # matches (it ends at a counted index pulse, index_wait_left) ...
+    search_miss: bool
+    # ... else the angle of its first DRQ (-1: the next ID field of any
+    # sector, a READ ADDRESS) ...
+    search_angle: int
+    # ... which comes strictly after this many cycles from the save.
+    search_delay: int
 
 
 # PORT-NOTE: key set read from the TypedDict at import time (see
@@ -236,6 +285,12 @@ class WD2793:
     # FORCE INTERRUPT 0xD4: INTRQ at the first pulse after _index_irq_from.
     _index_irq_armed: bool = False
     _index_irq_from: int = 0
+    # Mode SEARCH: a miss ends at a counted index pulse (_index_left); else
+    # the first DRQ comes at the first cycle after _search_from where the
+    # disk angle is _search_angle (_ANY_ID: any ID field on the track).
+    _search_miss: bool = False
+    _search_angle: int = 0
+    _search_from: int = 0
 
     def __post_init__(self) -> None:
         self.reset()
@@ -403,6 +458,8 @@ class WD2793:
             self._index_from = base
         if self._index_irq_from < base:
             self._index_irq_from = base
+        if self._search_from < base:
+            self._search_from = base
 
     def _angle_at(self, cycle: int) -> int:
         # cycle >= _index_base: the window is set before any later access.
@@ -500,11 +557,18 @@ class WD2793:
         controller has been idle for 15 index pulses. Every register access
         runs it; the interface also runs it before a drive or side select,
         so due steps reach the drive selected when they were due."""
-        if self._phase is Type1Phase.NONE and not self._hld and not self._index_irq_armed:
-            return  # no Type I event pending, no head to unload, no 0xD4
+        if (
+            self._phase is Type1Phase.NONE
+            and not self._hld
+            and not self._index_irq_armed
+            and self._mode is not Mode.SEARCH
+        ):
+            return  # no Type I event, no head to unload, no 0xD4, no search
         now = self._clock.cycle
         if self._index_irq_armed:
             self._catch_up_index_irq(now)
+        if self._mode is Mode.SEARCH:
+            self._catch_up_search(now)
         if self._phase is Type1Phase.NO_INDEX and self._index_pulses():
             self._phase = Type1Phase.NONE
             self._verify_search(now)  # a disk is in: the search starts now
@@ -669,12 +733,18 @@ class WD2793:
     def _read_sector(self) -> None:
         if not self._start_transfer(_TYPE2_CLEAR):
             return
-        data = self._sector_on_head_track()
-        if data is None:
+        if self.index_input:
+            self._start_sector_search()
+        elif self._sector_found(self.sector_reg):
+            self._begin_read()
+        else:
             self.status_reg |= RECORD_NOT_FOUND
             self._end_command()
-            return
-        assert self.drive is not None  # the sector came from this drive
+
+    def _begin_read(self) -> None:
+        """Start the READ SECTOR transfer of the addressed sector (found)."""
+        data = self._sector_on_head_track()
+        assert data is not None and self.drive is not None  # _sector_found
         self._crc_error_pending = self.drive.sector_has_crc_error(
             self.drive.track, self.drive.side, self.sector_reg
         )
@@ -692,10 +762,15 @@ class WD2793:
             self.status_reg |= WRITE_PROTECTED
             self._end_command()
             return
-        if not self._sector_found(self.sector_reg):
+        if self.index_input:
+            self._start_sector_search()
+        elif self._sector_found(self.sector_reg):
+            self._begin_write()
+        else:
             self.status_reg |= RECORD_NOT_FOUND
             self._end_command()
-            return
+
+    def _begin_write(self) -> None:
         self._buffer = bytearray()
         self._index = 0
         self._mode = Mode.WRITE
@@ -718,22 +793,103 @@ class WD2793:
     def _read_address(self) -> None:
         if not self._start_transfer(_TYPE3_CLEAR):
             return
-        assert self.drive is not None
-        track = self.drive.track
-        if not self.drive.has_sector(track, self.drive.side, 1):
+        if not self._track_has_ids():
             self.status_reg |= RECORD_NOT_FOUND  # no sector IDs on this track
             self._end_command()
-            return
-        # 6-byte ID field: track, side, sector, N (2 = 512 bytes), CRC hi, CRC lo.
-        # The track is the head's own. Functional-model simplification: this
-        # model has no rotation, so it always reports sector 1 (rather than
-        # "whichever sector passes the head next") and CRC 0/0.
-        self._buffer = bytearray([track & 0xFF, self.drive.side & 1, 1, 2, 0, 0])
+        elif self.index_input:
+            self._search_miss = False
+            self._search_angle = _ANY_ID
+            self._search_from = self._clock.cycle
+            self._mode = Mode.SEARCH
+        else:
+            self._begin_read_address(1)  # no rotation: sector 1
+
+    def _track_has_ids(self) -> bool:
+        assert self.drive is not None  # a ready drive
+        return self.drive.has_sector(self.drive.track, self.drive.side, 1)
+
+    def _begin_read_address(self, sector: int) -> None:
+        """Transfer the ID field of `sector` on the head's track: C H R N
+        and its CRC. SECTOR gets C, as on the real WD2793."""
+        assert self.drive is not None
+        track = self.drive.track & 0xFF
+        side = self.drive.side & 1
+        crc = _id_crc(track, side, sector, 2)
+        self._buffer = bytearray([track, side, sector & 0xFF, 2, crc >> 8, crc & 0xFF])
         self._index = 0
         self._mode = Mode.READ
         self._drq = True
         self.status_reg = BUSY | S_DRQ
-        self.sector_reg = track & 0xFF  # WD quirk: SECTOR gets the ID's track
+        self.sector_reg = track
+
+    # -- Sector search on a turning disk (index input) ---------------------
+
+    def _start_sector_search(self) -> None:
+        """READ SECTOR / WRITE SECTOR with an index input: wait for the data
+        field of the addressed sector, or count index pulses to a miss."""
+        now = self._clock.cycle
+        self._mode = Mode.SEARCH
+        if self._sector_found(self.sector_reg):
+            self._search_miss = False
+            data_angle = _id_angle(self.sector_reg) + ID_TO_DATA_CYCLES
+            self._search_angle = data_angle % INDEX_PERIOD_CYCLES
+            # The ID field must pass after the write: the data comes after
+            # the write plus the ID-to-data time.
+            self._search_from = now + ID_TO_DATA_CYCLES
+        else:
+            self._search_miss = True
+            self._start_index_wait(now, VERIFY_FAIL_PULSES)
+
+    def _next_angle_after(self, start: int, angle: int) -> int:
+        """The first cycle after `start` where the disk is at `angle`, or -1
+        when it does not come (no disk, or the drive stops first)."""
+        if not self._index_pulses():
+            return -1
+        delta = (angle - self._angle_at(start)) % INDEX_PERIOD_CYCLES
+        if delta == 0:
+            delta = INDEX_PERIOD_CYCLES
+        cycle = start + delta
+        if cycle >= self._index_end:
+            return -1
+        return cycle
+
+    def _search_due(self) -> tuple[int, int]:
+        """(cycle, sector) of the first DRQ of a found search, or (-1, 0)
+        when it does not come with this window."""
+        if self._search_angle != _ANY_ID:
+            return self._next_angle_after(self._search_from, self._search_angle), self.sector_reg
+        assert self.drive is not None
+        best = -1
+        best_sector = 0
+        for sector in range(1, MAX_SECTOR_ID + 1):
+            if not self.drive.has_sector(self.drive.track, self.drive.side, sector):
+                continue
+            cycle = self._next_angle_after(self._search_from, _id_angle(sector))
+            if cycle >= 0 and (best < 0 or cycle < best):
+                best = cycle
+                best_sector = sector
+        return best, best_sector
+
+    def _catch_up_search(self, now: int) -> None:
+        """End a search that is due by `now`: start the transfer, or end
+        with RECORD NOT FOUND at the counted index pulse."""
+        if self.drive is None or not self.drive.has_disk:
+            return  # no disk turns: the search waits
+        if self._search_miss:
+            if self._index_wait_due(now) >= 0:
+                self.status_reg |= RECORD_NOT_FOUND
+                self._end_command()
+            return
+        due, sector = self._search_due()
+        if due < 0 or due > now:
+            return
+        high = self.command_reg & 0xF0
+        if high == 0xC0:
+            self._begin_read_address(sector)
+        elif high in (0x80, 0x90):
+            self._begin_read()
+        else:
+            self._begin_write()
 
     def _force_interrupt(self, value: int) -> None:
         # The index-pulse condition (bit 2) raises INTRQ at the next index
@@ -812,6 +968,9 @@ class WD2793:
             "crc_error_pending": self._crc_error_pending,
             "index_wait_left": self._index_left,
             "index_irq_armed": self._index_irq_armed,
+            "search_miss": self._search_miss,
+            "search_angle": self._search_angle,
+            "search_delay": max(0, self._search_from - self._clock.cycle),
         }
 
     def parse_state(self, obj: object, label: str) -> WD2793State:
@@ -830,7 +989,7 @@ class WD2793:
             "status_reg": check_int(fields["status_reg"], f"{label}.status_reg", 0, 0xFF),
             "intrq": check_bool(fields["intrq"], f"{label}.intrq"),
             "drq": check_bool(fields["drq"], f"{label}.drq"),
-            "mode": check_int(fields["mode"], f"{label}.mode", 0, 3),
+            "mode": check_int(fields["mode"], f"{label}.mode", 0, len(Mode) - 1),
             "buffer": check_bytes(fields["buffer"], f"{label}.buffer", max_length=SECTOR_SIZE),
             "index": check_int(fields["index"], f"{label}.index", 0, TRACK_BYTES),
             "step_dir": check_choice(fields["step_dir"], f"{label}.step_dir", (-1, 1)),
@@ -852,6 +1011,13 @@ class WD2793:
                 fields["index_wait_left"], f"{label}.index_wait_left", 1, HEAD_UNLOAD_PULSES
             ),
             "index_irq_armed": check_bool(fields["index_irq_armed"], f"{label}.index_irq_armed"),
+            "search_miss": check_bool(fields["search_miss"], f"{label}.search_miss"),
+            "search_angle": check_int(
+                fields["search_angle"], f"{label}.search_angle", _ANY_ID, INDEX_PERIOD_CYCLES - 1
+            ),
+            "search_delay": check_int(
+                fields["search_delay"], f"{label}.search_delay", 0, ID_TO_DATA_CYCLES
+            ),
         }
 
     def apply_state(self, state: WD2793State) -> None:
@@ -878,3 +1044,6 @@ class WD2793:
         self._index_from = self._clock.cycle
         self._index_irq_armed = state["index_irq_armed"]
         self._index_irq_from = self._clock.cycle
+        self._search_miss = state["search_miss"]
+        self._search_angle = state["search_angle"]
+        self._search_from = self._clock.cycle + state["search_delay"]

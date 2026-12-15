@@ -2668,6 +2668,19 @@
         },
         "index_irq_armed": {
           "type": "boolean"
+        },
+        "search_miss": {
+          "type": "boolean"
+        },
+        "search_angle": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 715908
+        },
+        "search_delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5154
         }
       },
       "required": [
@@ -2684,6 +2697,9 @@
         "index_wait_left",
         "intrq",
         "mode",
+        "search_angle",
+        "search_delay",
+        "search_miss",
         "sector_reg",
         "status_reg",
         "step_dir",

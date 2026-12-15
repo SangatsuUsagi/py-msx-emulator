@@ -16,6 +16,7 @@ from msx.boundary import (
     slot_sram_id,
     subslot_sram_id,
 )
+from msx.clock import CPU_CLOCK_HZ
 from msx.fdc.disk_drive import DiskDrive
 from msx.fdc.disk_image import SECTOR_SIZE
 from msx.fdc.interface import SonyPhilipsInterface
@@ -238,7 +239,12 @@ def test_set_disk_crc_errors_marks_the_sectors() -> None:
     wd.drive.side = 1
     wd.set_track(0)
     wd.set_sector(6)
+    m.fdc.attach_clock(wd._clock)  # one clock for the interface and the WD2793
+    m.fdc.write_mem(0x7FFD, 0x80)  # motor on: the disk turns
+    wd._clock.cycle += CPU_CLOCK_HZ // 2  # past the spin-up
+    m.fdc.write_mem(0x7FFD, 0x80)  # READY follows the motor model again
     wd.set_command(0x80)
+    wd._clock.cycle += CPU_CLOCK_HZ // 4  # one turn: the data field passes
     for _ in range(SECTOR_SIZE):
         wd.get_data()
     assert wd.get_status() & 0x08
