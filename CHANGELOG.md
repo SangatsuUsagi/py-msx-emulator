@@ -31,6 +31,7 @@
   - Golden: `msx2-disk-breakout` audio and video changed (disk drive spin-up READY model).
   - Golden: `msx2-disk-breakout` key presses and checkpoints moved 150 frames later (to frames 950, 1250 and 1550), because the disk now loads later. Its audio and video changed (disk rotation model).
   - Golden: `msx2-disk-breakout` audio changed at frames 1250 and 1550 (WD2793 ID angles fitted to a real HB-F1XD).
+  - Golden: `msx2-disk-breakout` audio and video changed at frame 1250, and audio at frame 1550 (a stopped drive keeps the disk angle where it stopped).
   - **Breaking:** the save-state format version is 30. It adds the seconds carry that the RTC holds during a timer stop, the WD2793 spin and index state, and the SCC deform register. Save states from v2.14.0 and earlier cannot be loaded.
   - C ABI 1.12: no new declaration. It goes with MachineConfig format 11.
   - MachineConfig format 11: adds `machine.psg_volume_table` and `machine.fdc_motor_timing` (`timed` or `instant`). Formats 1 to 10 still load, with the ayumi table and `timed`.

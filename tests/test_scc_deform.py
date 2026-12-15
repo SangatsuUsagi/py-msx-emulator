@@ -60,6 +60,17 @@ def test_the_052539_decodes_c0_df_in_plus_mode() -> None:
     assert scc._deform == 0x02
 
 
+def test_the_052539_ignores_a0_bf_in_compatible_mode() -> None:
+    # Compatible mode: 0xA0-0xBF is no register on a write (openMSX
+    # Mode::Compatible), so neither the deform register nor the sound
+    # registers change.
+    scc = SCC(is_052539=True)
+    scc.write(0xA0, 0x40)
+    scc.write(0xBF, 0x20)
+    assert scc._deform == 0x00
+    assert scc._freq == [0] * 5 and scc._vol == [0] * 5 and scc._enable == 0
+
+
 def test_the_051649_decodes_e0_ff() -> None:
     scc = SCC()
     scc.write(0xC0, 0x01)
@@ -198,6 +209,23 @@ def test_a_rewrite_over_one_step_steps_once_a_write() -> None:
     # a square flips every 16 steps.
     writes, flips = _rewrite_every(1029)
     assert abs(flips - writes / 16) <= 1
+
+
+def test_a_held_period_written_inside_a_sample_holds_the_wave() -> None:
+    # A frequency write inside a sample that gives a held period (0..8):
+    # the wave stays where the write left it, as _play_index has it
+    # (review 2026-12-15: a negative count moved the index backward).
+    scc, clock = _windowed_tone(0x100)
+    for cyc in (_FRAME // 2 + 40, _FRAME // 2 + 41, _FRAME // 2 + 80):
+        scc, clock = _windowed_tone(0x100)
+        scc._phase_idx[0] = 10
+        scc._phase_cnt[0] = 0
+        clock.cycle = cyc
+        scc.write(0x81, 0x00)  # period 0x000: held
+        at_write = scc._play_index(0, cyc)
+        scc.generate_samples(_SAMPLES, 0, _FRAME)
+        assert scc._phase_idx[0] == at_write
+        assert scc._phase_cnt[0] == 0
 
 
 def test_the_registers_end_as_written() -> None:

@@ -334,11 +334,10 @@ class SCC:
         # &HBFC0 and &HBFDF reach it, &H98E0, &H9FE0 and &HB8E0 do not;
         # openMSX Mode::Compatible and Mode::Plus), 0xE0-0xFF on the 051649
         # (openMSX Mode::Real and references/docs/"Konami SCC Sound
-        # Chip.md"; not measured). Everything else here has no function.
-        if self.is_052539:
-            if addr < 0xE0:
-                self._record(_OP_DEFORM, 0, value)
-        elif addr >= 0xE0:
+        # Chip.md"; not measured). Everything else here has no function,
+        # 0xA0-0xBF in Compatible mode on the 052539 included (openMSX
+        # Mode::Compatible ignores it).
+        if self._is_deform_offset(addr):
             self._record(_OP_DEFORM, 0, value)
 
     def _record(self, op: int, index: int, value: int) -> None:
@@ -537,14 +536,18 @@ class SCC:
         ticks after the write (real SCCCNT, 2026-12-15: a rewrite 1015 T
         after the last is silent, 1029 T steps once). `before` is at most
         81 and the sample renders at least 81 ticks, so the count is not
-        negative after it."""
+        negative after it. A held period (FREQ_HOLD_MAX or less) does not
+        count, so its count stays 0, as _play_index has it.
+        PORT-NOTE: _render's divide then never sees a negative count, so a
+        truncating divide gives the same steps as Python's floor divmod."""
         cnt, idx = _advance(
             self._phase_cnt[ch], self._phase_idx[ch],
             _period(self._freq[ch], self._deform), before,
         )
         self._phase_idx[ch] = idx
         self._apply(_OP_FREQ, ch, value)
-        self._phase_cnt[ch] -= before
+        if _period(value, self._deform) > FREQ_HOLD_MAX:
+            self._phase_cnt[ch] -= before
 
     def _render(self, out: bytearray, lo: int, hi: int) -> None:
         """Render samples lo to hi - 1 of out with the current registers.

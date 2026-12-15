@@ -736,6 +736,9 @@ class SonyPhilipsInterface(FloppyDiskBase[WD2793State, SonyPhilipsConnectionStat
         cycle = self._clock.cycle
         if cycle > self._index_end:
             cycle = self._index_end
+        if cycle < self._index_base:
+            # A stopped drive rebased after its stop: no more turning.
+            cycle = self._index_base
         return (self._index_angle + cycle - self._index_base) % INDEX_PERIOD_CYCLES
 
     def _rebase_index(self) -> None:
