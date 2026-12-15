@@ -1,7 +1,8 @@
 """WD2793 verify on a turning disk (fdc-wd2793 "A verify waits for an ID
 field of TRACK", "Type I verify"). The model: after the settle time a
 matching verify ends when the next ID field's CRC bytes have passed (ID
-angle + 0.16 ms). Not yet measured on a real HB-F1XD (RADDR4.BAS)."""
+angle + 0.26 ms). Real HB-F1XD RADDR4.BAS (2026-12-15) part B ends each
+verify at an ID field."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -46,9 +47,9 @@ def test_a_verify_waits_for_the_next_id_field(tmp_path: Path) -> None:
     wd = _wd(tmp_path)
     _turn(wd, 0)
     start = _verify(wd)
-    wd._clock.cycle = start + ms(45.5)
+    wd._clock.cycle = start + ms(44.9)
     assert wd.get_status() & BUSY
-    wd._clock.cycle = start + ms(45.7)
+    wd._clock.cycle = start + ms(45.0)
     assert wd.get_irq() is True
     status = wd.get_status()
     assert not status & BUSY
@@ -79,9 +80,9 @@ def test_a_save_during_the_verify_wait_keeps_it(tmp_path: Path) -> None:
     other.apply_state(other.parse_state(saved, "wd"))
     load = clock.cycle
     other.set_index_window(load, ms(40), INDEX_NEVER)
-    clock.cycle = load + ms(5.5)
+    clock.cycle = load + ms(4.9)
     assert other.get_status() & BUSY
-    clock.cycle = load + ms(5.7)
+    clock.cycle = load + ms(5.0)
     assert not other.get_status() & BUSY
 
 
