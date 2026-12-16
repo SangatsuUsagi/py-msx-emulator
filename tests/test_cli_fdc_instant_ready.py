@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from msx.boundary import FrameOutput
 from msx.machine import Machine
 from tests.test_cli_trace_flags import _FRAME_DONE, _run_main
@@ -47,6 +49,9 @@ def test_without_the_flag_the_timing_is_timed() -> None:
 
 
 def _run_benchmarks():  # type: ignore[no-untyped-def]
+    if not _SCRIPT.exists():
+        pytest.skip("scripts/run_benchmarks.py is not in this tree "
+                    "(the public mirror strips scripts/)")
     spec = importlib.util.spec_from_file_location("_run_benchmarks", _SCRIPT)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
