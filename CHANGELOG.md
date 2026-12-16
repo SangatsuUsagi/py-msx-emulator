@@ -2,6 +2,7 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+- **v2.15.1** (2026-12-16): Test fix: the two checks of the benchmark script skip in a source tree without that script, as in the public repository, where they failed.
 - **v2.15.0** (2026-12-16): PSG (per-machine volume tables), SCC (level, reset, RAM layout, deform register, waveform rotation and write timing), RP5C01 (divider during a timer stop), HB-F1XD disk drive (spin-up and sector timing) and V9938 command fixes (also register writes while a command runs), from runs on a real HB-10, HB-F1XD and SCC-I, and save-state format 30.
   - PSG, from measurements on a real HB-10 and HB-F1XD: `hb_10`, `hb_10_64k`, `hb_f1xd` and `hb_f1xd_256k` use the volume levels measured on the real machines, for fixed volumes and the envelope. Each level is within 0.15 dB of the measurement. Low volumes are quieter than before: volume 1 is -54.80 dB (HB-10) and -57.84 dB (HB-F1XD) against volume 15, before -40.06 dB. Volume 15 does not change. `fs_a1f` uses the HB-F1XD levels, because it has the same S1985 MSX-ENGINE (not verified on a real FS-A1F). The C-BIOS machines keep the ayumi AY-3-8910 table.
   - The machine YAML sets the table with the `psg_ay8910` option `volume_db`.
